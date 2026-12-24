@@ -17,6 +17,9 @@ public protocol AnnotationPresenting: AnyObject, Sendable {
   /// mark's earlier one.
   func transform(_ changes: [AnnotationID: DrawingTransform])
 
+  /// Lets marks fly together. `middle` is the centre of all of them.
+  func fly(_ ids: [AnnotationID], around middle: ScreenPoint, _ flight: Flight)
+
   /// Turns, repaints or rebuilds 3D objects where they are.
   func reshape(_ models: [AnnotationID: SpatialModel])
 
@@ -97,6 +100,16 @@ public protocol SoundPlaying: Sendable {
 }
 
 extension AnnotationPresenting {
+  /// For a presenter that can't fly: straight to the end.
+  public func fly(_ ids: [AnnotationID], around middle: ScreenPoint, _ flight: Flight) {
+    guard let end = flight.points.last else { return }
+    let step = DrawingTransform(around: middle, dx: end.x - middle.x, dy: end.y - middle.y)
+    transform(
+      Dictionary(
+        uniqueKeysWithValues: annotations.filter { ids.contains($0.id) }
+          .map { ($0.id, $0.transform.then(step)) }))
+  }
+
   /// For a presenter that can't change an object in place.
   public func reshape(_ models: [AnnotationID: SpatialModel]) {
     add(

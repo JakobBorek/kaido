@@ -188,8 +188,13 @@ public struct Annotation: Sendable, Hashable, Identifiable {
       geometry = .path((shape.points ?? []).map { frame.screenPoint(for: $0) })
     case .model, .picture: return nil
     case .badge, .text, .note, .pencil:
-      guard let anchor = shape.anchor else { return nil }
-      geometry = .anchor(frame.screenPoint(for: anchor))
+      if shape.kind == .pencil, let rect = shape.rect {
+        // As high as the print it continues, and on the same line.
+        geometry = .rect(frame.screenRect(for: rect))
+      } else {
+        guard let anchor = shape.anchor else { return nil }
+        geometry = .anchor(frame.screenPoint(for: anchor))
+      }
     }
     id = shape.id ?? .unique()
     kind = shape.kind

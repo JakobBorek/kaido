@@ -17,6 +17,8 @@ final class BarRecorder: BarHost {
     var actions = ShellActions()
     actions.submit = { [unowned self] in calls.append("submit \($0)") }
     actions.stop = { [unowned self] in calls.append("stop") }
+    actions.pause = { [unowned self] in calls.append("pause") }
+    actions.openHistory = { [unowned self] in calls.append("history") }
     actions.resume = { [unowned self] in calls.append("resume") }
     actions.minimize = { [unowned self] in calls.append("minimize") }
     actions.toggleVoice = { [unowned self] in calls.append("voice") }
@@ -137,7 +139,7 @@ struct BarModelTests {
     bar.run(.paused(.userPaused), .acting, .paused(.userPaused))
     let ids = state.tasks.map(\.id)
     let order: [BarFocus] =
-      [.field, .microphone, .resume, .stop, .minimize] + ids.map { .chip($0) }
+      [.field, .microphone, .resume, .stop, .history, .minimize] + ids.map { .chip($0) }
     #expect(model.focusOrder == order)
     model.beginTyping()
     for next in order.dropFirst() {
@@ -164,10 +166,10 @@ struct BarModelTests {
     model.beginTyping()
     #expect(!model.handle(BarKey.press), "the field handles its own keys")
     bar.run(.acting)
-    model.focus(on: .stop)
+    model.focus(on: .pause)
     _ = bar.take()
     #expect(model.handle(BarKey.press))
-    #expect(bar.take() == ["stop"])
+    #expect(bar.take() == ["pause"])
     #expect(model.handle(BarKey.leave) && model.focus == nil)
     #expect(bar.take() == ["release"])
   }
@@ -211,7 +213,7 @@ struct BarModelTests {
     #expect(model.iconHelp == "Mute")
     state.isMuted = true
     #expect(
-      model.iconHelp == "Talk to \(AppIdentity.name)"
+      model.iconHelp == "Unmute"
         && model.whisper == "Muted. ⌥M or a click to talk")
     model.press(.field)
     #expect(model.isTyping && model.showsField, "the keyboard button leads to typing")
@@ -251,15 +253,94 @@ struct BarModelTests {
   }
 
   @Test func theIconKeepsItsPlaceBetweenTheButtons() {
-    #expect(
-      model.compactButtons.leading == [.field] && model.compactButtons.trailing == [.minimize])
+    #expect(model.compactButtons.leading == [.field, .history])
+    #expect(model.compactButtons.trailing == [.minimize])
     bar.run(.acting)
-    #expect(model.compactButtons.trailing == [.stop, .minimize])
+    #expect(model.compactButtons.trailing == [.minimize], "nothing moves while it works")
     state.corner = .topLeft
     #expect(model.compactButtons.leading.isEmpty, "it stays in the corner")
+    #expect(model.compactButtons.trailing == [.field, .history, .minimize])
     state.corner = .topRight
     #expect(model.compactButtons.trailing.isEmpty)
-    #expect(model.compactButtons.leading == [.field, .stop, .minimize])
+    #expect(model.compactButtons.leading == [.field, .history, .minimize])
+  }
+
+  @Test func oneButtonPausesAndGoesOn() {
+    #expect(model.lineActions.isEmpty && !model.showsLine)
+    bar.run(.thinking)
+    #expect(model.lineActions == [.pause] && model.isWorking && model.showsLine)
+    model.press(.pause)
+    #expect(bar.take() == ["pause"])
+    bar.run(.paused(.userPaused))
+    #expect(model.lineActions == [.resume, .stop] && !model.isWorking && model.showsLine)
+    #expect(model.whisper == "Paused")
+    // The user clicks around. It goes on by itself, so it looks as if it were working.
+    bar.run(.paused(.userTookOver))
+    #expect(model.lineActions == [.pause] && model.isWorking)
+    #expect(model.whisper == "Waiting for you")
+    bar.run(.finished(summary: "Done"))
+    #expect(!model.showsLine)
+  }
+
+  /// "It bugs left and right": the buttons come and go, and the drop stays where it is.
+  @Test func theDropNeverMoves() {
+    for corner in [BarCorner.topLeft, .topCenter, .topRight] {
+      state.corner = corner
+      let sizes = [false, true].map { isHovering in
+        let host = NSHostingView(
+          rootView: BarPill(model: model, isHovering: .constant(isHovering)))
+        return host.fittingSize
+      }
+      #expect(sizes[0] == sizes[1], "\(corner)")
+      #expect(sizes[0].width == sizes[0].height && sizes[0].width == BarMetrics().barHeight)
+    }
+  }
+
+  /// Every step on the way, not only the ends: a red mark that's fastened to the drop, in pixels.
+  @Test func theDropStaysWhileThePillOpens() throws {
+    for corner in [BarCorner.topLeft, .topCenter, .topRight] {
+      state.corner = corner
+      let places = try stride(from: 0.0, through: 1.0, by: 0.1).map { open in
+        let row = PillRow(
+          open: open, model: model, isHovering: false,
+          recordingDot: Color(red: 1, green: 0, blue: 0).frame(width: 10, height: 10))
+        let renderer = ImageRenderer(
+          content: row.frame(width: 500, height: 60).background(.white))
+        renderer.scale = 2
+        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        var (sum, count) = (0.0, 0.0)
+        for x in 0..<bitmap.pixelsWide {
+          for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+            guard let color = bitmap.colorAt(x: x, y: y) else { continue }
+            if color.redComponent - color.blueComponent > 0.6 {
+              (sum, count) = (sum + Double(x), count + 1)
+            }
+          }
+        }
+        try #require(count > 100, "the mark is there")
+        return sum / count
+      }
+      let (least, most) = (try #require(places.min()), try #require(places.max()))
+      #expect(most - least < 1, "\(corner): \(places)")
+    }
+  }
+
+  @Test func ownWordsStayHiddenUnlessWanted() {
+    state.said = "how is the weather"
+    bar.run(.thinking)
+    #expect(model.userWords == nil)
+    state.showsOwnWords = true
+    #expect(model.userWords == "how is the weather")
+  }
+
+  @Test func quickStepsStayLongEnoughToRead() {
+    var line = CalmLine()
+    let start = MonotonicTime(nanoseconds: 5_000_000_000)
+    #expect(line.wait(for: "Thinking", at: start) == .zero, "the first one is there at once")
+    line.show("Thinking", at: start)
+    #expect(line.wait(for: "Thinking", at: start) == .zero)
+    #expect(line.wait(for: "Opening Safari", at: start + .milliseconds(100)) == .milliseconds(420))
+    #expect(line.wait(for: "Clicking Play", at: start + .seconds(1)) == .zero)
   }
 
   @Test func everyButtonDoesItsJob() {
@@ -267,8 +348,9 @@ struct BarModelTests {
     model.press(.resume)
     model.press(.stop)
     model.press(.minimize)
+    model.press(.history)
     model.press(.chip(state.tasks[0].id))
-    #expect(bar.take() == ["resume", "stop", "minimize", "task"])
+    #expect(bar.take() == ["resume", "stop", "minimize", "history", "task"])
   }
 
   // MARK: What the field shows
@@ -314,6 +396,7 @@ struct BarModelTests {
 @MainActor @Suite struct ConversationTests {
   @Test func theAnswerIsShownUnderTheQuestion() {
     let state = ShellState()
+    state.showsOwnWords = true
     let model = BarModel(state: state, actions: ShellActions())
     state.inputMode = .voice
     func say(_ text: String, isFinal: Bool) {
@@ -338,6 +421,40 @@ struct BarModelTests {
     #expect(model.speech == "Sunny, 21 degrees.", "talking doesn't hide the answer")
     model.dismissSpeech()
     #expect(state.said == nil)
+  }
+
+  /// "The box that answers you just doesn't disappear after some time."
+  @Test func anAnswerGoesByItselfAndDoesNotComeBack() throws {
+    let state = ShellState()
+    var actions = ShellActions()
+    actions.dismissReply = { state.reply = nil }
+    let model = BarModel(state: state, actions: actions)
+    var task = TaskSnapshot(title: "Weather", request: "Weather", state: .thinking)
+    state.apply(.taskAdded(task))
+    state.apply(.reply(task.id, Reply(text: "Sunny, 21 degrees.")))
+    #expect(model.speechTime == nil, "it's still at work")
+    task.state = .finished(summary: "Sunny, 21 degrees.")
+    state.apply(.taskChanged(task))
+    let short = try #require(model.speechTime)
+    #expect(short <= .seconds(5))
+    #expect(model.passingResult == nil, "the answer is there already")
+    model.dismissSpeech()
+    #expect(model.speech == nil && model.whisper.isEmpty, "not once more as a small line")
+    state.apply(.reply(task.id, Reply(text: String(repeating: "word ", count: 400))))
+    #expect(try #require(model.speechTime) <= .seconds(30))
+  }
+
+  @Test func aResultWithoutAnAnswerIsNewsForAMoment() throws {
+    let state = ShellState()
+    let model = BarModel(state: state, actions: ShellActions())
+    var task = TaskSnapshot(title: "Safari", request: "Safari", state: .acting)
+    state.apply(.taskAdded(task))
+    #expect(model.passingResult == nil)
+    task.state = .finished(summary: "Opened Safari")
+    state.apply(.taskChanged(task))
+    #expect(model.whisper == "Opened Safari")
+    model.resultWasSeen(try #require(model.passingResult))
+    #expect(model.whisper.isEmpty && model.passingResult == nil)
   }
 
   @Test func itSaysThatMacOSIsAsking() {
@@ -421,6 +538,7 @@ struct BarModelTests {
   /// The box keeps its width while somebody speaks, and never gets shorter.
   @Test @MainActor func theBoxOnlyGrowsDownwards() {
     let state = ShellState()
+    state.showsOwnWords = true
     state.inputMode = .voice
     let model = BarModel(state: state, actions: ShellActions())
     let sentence =

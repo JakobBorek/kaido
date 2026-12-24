@@ -2,6 +2,9 @@
 /// left for the model.
 enum Phrases {
   static let instant = """
+    close all windows = press alt+super+w
+    close everything = quitAll(except: [])
+    quit everything = quitAll(except: [])
     open Safari = open Safari
     Open safari. = open Safari
     open up Safari = open Safari
@@ -274,13 +277,10 @@ enum Phrases {
     switch the lights off
     close the deal
     close all the tabs except this one
-    close all windows
-    close everything
     close the dialog
     close the popup
     close it
     quit
-    quit everything
     quit smoking tips
     exit the building
     new

@@ -1,20 +1,26 @@
 """Writes the film's music and sounds, all of it computed: no samples, nothing to license.
 
     python3 scripts/sound.py public/sfx/film.wav
+
+`moments.json` holds when what happens in each recording, in seconds; `src/shots.json` how long each shot is.
 """
+import json
+import pathlib
 import sys
 import wave
 
 import numpy as np
 
-RATE, FPS, BEAT = 48_000, 60, 0.5
+RATE, FPS = 48_000, 30
+HERE = pathlib.Path(__file__).parent
+shots = json.loads((HERE / "../src/shots.json").read_text())
+moments = json.loads((HERE / "moments.json").read_text())
 random = np.random.default_rng(7)
-scenes = dict(hook=270, meet=210, message=330, write=330, teach=270, maths=300, ship=330, voice=150, providers=120, limit=150, letgo=120, end=270)
 start, total = {}, 0
-for name, length in scenes.items():
+for name, shot in shots.items():
     start[name] = total / FPS
-    total += length
-LENGTH = total / FPS + 0.5
+    total += shot["length"]
+LENGTH = total / FPS
 out = np.zeros((int(LENGTH * RATE), 2))
 wet = np.zeros_like(out)
 
@@ -111,81 +117,63 @@ def chime(notes, at, gain=0.3, gap=0.05):
     for i, n in enumerate(notes): put(pluck(n, 1.4, 2.4), at + i * gap, gain, (-1) ** i * 0.4, 0.8)
 
 
-def frame(scene, f): return start[scene] + f / FPS
+def at(scene, moment):
+    """When something in a recording is on the screen in the film."""
+    value = moments[scene][moment]
+    return [start[scene] + v for v in value] if isinstance(value, list) else start[scene] + value
 
 
-# Hook: the clicking gets faster to the ear because it climbs, then it all falls down.
-for i in range(14):
-    put(click(1 + i * 0.045), i * 11 / FPS, 0.55, (-0.5, 0.4, -0.2, 0.6)[i % 4], 0.1)
-    put(thock(), i * 11 / FPS, 0.16 + i * 0.012)
-put(pad([38, 45], 2.9, 500, 1.6), 0, 0.5)
-put(whoosh(0.5, up=False), frame("hook", 158), 0.8)
-put(impact(1.2), frame("hook", 176), 0.42, 0, 0.3)
-for i in range(5): put(pluck(50 + i, 0.3), frame("hook", 180 + i * 5), 0.16, 0, 0.4)
+# The music: one slow chord after the other, a soft pulse from the first task on, and it opens up towards the rocket.
+BEAT = 60 / 96
+chords = [([50, 57, 62, 65, 69], 38), ([46, 58, 62, 65, 70], 34), ([53, 60, 65, 69, 72], 41), ([48, 55, 60, 64, 67], 36)]
+first, last = start["dinner"], start["end"]
+put(pad([38, 50, 57], first + 0.6, 700, 1.4), 0, 0.55, 0, 0.5)
+bars = int(np.ceil((last - first) / (4 * BEAT)))
+for bar in range(bars):
+    t0 = first + bar * 4 * BEAT
+    chord, root = chords[bar % 4]
+    length = min(4 * BEAT + 0.35, last - t0 + 0.2)
+    if length < 0.5: continue
+    rise = min(1, bar / 9)
+    put(pad(chord, length, 1000 + 1300 * rise, 0.35), t0, 0.62, 0, 0.5)
+    for step in range(8):
+        when = t0 + step * BEAT / 2
+        if when > last - 0.2: break
+        if step % 4 == 0 and bar >= 1: put(kick(), when, 0.34 + 0.14 * rise)
+        if step in (2, 6) and bar >= 3: put(clap(), when, 0.10 + 0.10 * rise, 0, 0.3)
+        if step % 2 == 1 and bar >= 2: put(hat(0.03), when, 0.07 + 0.05 * rise, 0.3)
+        if step in (0, 3, 5): put(bass(root, 0.42), when, 0.30 + 0.08 * rise)
+        note = [chord[2], chord[4], chord[3] + 12, chord[4], chord[2] + 12, chord[4], chord[3] + 12, chord[1] + 12][step]
+        put(pluck(note, 0.7, 1.1), when, 0.10 + 0.05 * rise, 0.5 * (-1) ** step, 0.7)
 
-# Meet: a warm chord, words, then the name.
-put(whoosh(0.35), start["meet"] - 0.2, 0.7)
-put(pad([53, 57, 60, 64, 67], 3.6, 1900, 0.25), start["meet"], 0.95, 0, 0.5)
-chime([65, 72, 76], start["meet"], 0.34)
-for i, n in enumerate([72, 74, 76, 79, 76, 81]): put(pluck(n, 0.5, 1.6), frame("meet", 16 + i * 6), 0.24, 0.3 * (-1) ** i, 0.5)
-put(whoosh(0.6), frame("meet", 104), 0.75)
-put(impact(1.6), frame("meet", 132), 0.55, 0, 0.35)
-chime([77, 81, 84, 88], frame("meet", 134), 0.3, 0.06)
-for i in range(8): put(clap(), frame("meet", 180) + i * 0.0625, 0.08 + i * 0.035)
+# The two keys that start it, and the light that answers.
+for f, p in ((34, 0.1), (40, 0.35)): put(thock(), f / FPS, 1.5, p, 0.12); put(click(0.55), f / FPS, 0.7, p, 0.1)
+for f, p in ((54, 0.1), (55, 0.35)): put(click(0.8), f / FPS, 0.25, p, 0.1)
+chime([74, 81], 41 / FPS, 0.26, 0.07)
 
-# The beat, from the first task on. The storm gets a rest.
-chords = [([50, 57, 60, 65, 69], 38), ([46, 53, 58, 62, 69], 34), ([41, 57, 60, 65, 67], 41), ([48, 55, 60, 64, 67], 36)]
-lead = [74, 77, 81, 77, 79, 77, 74, 72]
-first, last = start["message"], start["end"]
-calm = (start["ship"], start["ship"] + 3.5)
-for step in range(int((last - first) / (BEAT / 2))):
-    at = first + step * BEAT / 2
-    chord, root = chords[int((at - first) // 2) % 4]
-    quiet = calm[0] - 0.01 <= at < calm[1]
-    beat = step % 8
-    if not quiet:
-        if step % 2 == 0: put(kick(), at, 0.62)
-        if beat in (2, 6): put(clap(), at, 0.36, 0, 0.15)
-        put(hat(0.03 if step % 2 == 0 else 0.07), at, 0.12 if step % 2 == 0 else 0.2, 0.25)
-        put(hat(0.02), at + BEAT / 4, 0.07, -0.3)
-        if beat in (0, 3, 5, 6): put(bass(root if beat != 5 else root + 12, 0.24), at, 0.5)
-    if step % 8 == 0: put(pad(chord, 2.3, 1700 if not quiet else 900, 0.06), at, 0.55, 0, 0.4)
-    if not quiet or step % 2 == 0:
-        put(pluck(lead[beat] + (0 if step % 16 < 8 else (5 if beat == 7 else 0)), 0.4, 1.2), at, 0.17 if not quiet else 0.1, 0.45 * (-1) ** step, 0.55)
+for name in moments:
+    # The bar comes down and listens.
+    if "opens" in moments[name]: chime([81, 86], at(name, "opens"), 0.13, 0.08)
+    if "closes" in moments[name]:
+        put(whoosh(0.34, up=False), at(name, "closes") - 0.05, 0.85); put(thock(), at(name, "closes") + 0.22, 0.7, 0, 0.3)
+    for t in moments[name].get("clicks", []): put(click(), start[name] + t, 0.6, 0.1)
+    for a, b in moments[name].get("typing", []):
+        t = a
+        while t < b: put(click(0.66 + random.random() * 0.16), start[name] + t, 0.16, 0.15); t += 0.055 + random.random() * 0.035
+    for t, n in moments[name].get("marker", []): put(scratch(n), start[name] + t, 0.42, 0.25)
+    for t, n in moments[name].get("pencil", []): put(scratch(n, True), start[name] + t, 0.42, -0.1)
+    if "done" in moments[name]: chime([77, 81, 86], at(name, "done"), 0.2, 0.07)
+put(whoosh(0.5), at("dinner", "sent"), 0.55)
+flight = at("rocket", "flies")
+rumble = band(noise(3.0), 50, 420) * np.sin(np.linspace(0, np.pi, int(3.0 * RATE))) ** 0.7
+put(rumble, flight - 0.15, 1.5, -0.2, 0.4)
+put(whoosh(1.6), flight + 0.7, 0.8, 0.3, 0.3)
 
-for name in list(scenes)[2:]: put(whoosh(0.32), start[name] - 0.17, 0.55)
-
-# What happens on screen.
-for f in (146, 238): put(click(), frame("message", f), 0.7)
-for i in range(18): put(click(0.7 + random.random() * 0.15), frame("message", 158 + i * 3), 0.13, 0.2)
-put(whoosh(0.22), frame("message", 242), 0.5)
-chime([81, 86], frame("message", 250), 0.32, 0.09)
-for i in range(14): put(click(0.62 + random.random() * 0.1), frame("write", 72 + i * 3), 0.12, 0.2)
-for f in (122, 134): put(scratch(0.24), frame("write", f), 0.55, 0.1)
-put(whoosh(0.25, up=False), frame("write", 156), 0.4)
-for i in range(20): put(click(0.8 + random.random() * 0.2), frame("write", 176 + i * 3), 0.13, 0.2)
-for f, n in ((244, 24), (262, 16), (274, 8)): put(scratch(n / FPS), frame("write", f), 0.4, 0.2)
-chime([77, 81, 86], frame("write", 238), 0.28, 0.07)
-for f, n in ((104, 30), (140, 20), (158, 10), (162, 24), (186, 26)): put(scratch(n / FPS), frame("teach", f), 0.42, 0.2)
-for f in (98, 108, 116, 122, 130, 140, 148, 158, 168, 178, 186, 200, 216, 226, 234, 252, 264): put(scratch(0.17, True), frame("maths", f), 0.36, 0.1)
-chime([77, 81, 84], frame("maths", 272), 0.26, 0.07)
-rumble = band(noise(2.4), 40, 260) * np.exp(-time(2.4) * 1.4)
-put(band(noise(5.2), 200, 900) * np.sin(np.linspace(0, np.pi, int(5.2 * RATE))) * 0.16, start["ship"], 1.0, 0, 0.3)
-put(rumble, frame("ship", 126), 2.4, -0.3, 0.4)
-put(whoosh(0.8), frame("ship", 166), 0.7)
-put(impact(), frame("ship", 206), 0.7, 0, 0.3)
-for i in range(8): put(click(0.8 + i * 0.05), frame("providers", 10 + i * 12), 0.4)
-t = time(1.15)
-put(np.sin(2 * np.pi * (220 * t + 190 * t ** 2)) * np.minimum(1, t * 20) * 0.12, frame("limit", 24), 0.8)
-put(thock(), frame("limit", 94), 1.0, 0, 0.2)
-put(impact(0.9), frame("limit", 94), 0.45)
-for f in (24, 40): put(thock(), frame("letgo", f), 1.0, 0.3, 0.1)
-
-# The end rings out.
-put(impact(2.6), last, 0.7, 0, 0.4)
-put(pad([41, 53, 57, 60, 64, 67, 72], 4.4, 2300, 0.03), last, 1.15, 0, 0.6)
-chime([77, 81, 84, 88, 93], last + 0.15, 0.34, 0.09)
-chime([84, 89], last + 1.1, 0.24, 0.12)
+# The lid closes, and the end rings out.
+put(thock(), last + 58 / FPS, 1.3, 0, 0.4)
+put(impact(2.4), last + 26 / FPS, 0.42, 0, 0.5)
+put(pad([41, 53, 57, 60, 64, 67, 72], LENGTH - last - 0.1, 2000, 0.4), last, 0.95, 0, 0.6)
+chime([77, 81, 84, 88], last + 30 / FPS, 0.26, 0.09)
 
 # A room, then loudness.
 tail = time(1.7)
@@ -196,9 +184,8 @@ for side in range(2):
     out[:, side] += np.fft.irfft(np.fft.rfft(wet[:, side], size) * np.fft.rfft(impulse, size), size)[:len(out)] * 0.42
 out = np.tanh(out / np.percentile(np.abs(out), 99.7) * 0.95)
 fade = np.ones(len(out))
-n = int(1.1 * RATE)
-fade[-n - int(0.3 * RATE):-int(0.3 * RATE)] = np.linspace(1, 0, n) ** 1.5
-fade[-int(0.3 * RATE):] = 0
+n = int(0.9 * RATE)
+fade[-n:] = np.linspace(1, 0, n) ** 1.5
 out *= fade[:, None] * 0.7
 with wave.open(sys.argv[1], "wb") as file:
     file.setnchannels(2)

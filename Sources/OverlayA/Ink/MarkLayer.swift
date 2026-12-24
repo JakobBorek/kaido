@@ -150,6 +150,21 @@ final class MarkLayer {
     root.add(glide, forKey: "move")
   }
 
+  /// Handed over whole, so it's smooth however busy this process is.
+  func fly(_ way: [CGAffineTransform], seconds: Double, repeats: Bool) {
+    guard let end = way.last else { return }
+    Self.still { root.transform = CATransform3DMakeAffineTransform(end) }
+    root.removeAnimation(forKey: "move")
+    guard way.count > 1 else { return }
+    let flight = CAKeyframeAnimation(keyPath: "transform")
+    flight.values = way.map { NSValue(caTransform3D: CATransform3DMakeAffineTransform($0)) }
+    flight.duration = seconds
+    flight.calculationMode = .linear
+    flight.repeatCount = repeats ? .infinity : 1
+    flight.preferredFrameRateRange = CursorLayer.fullRate
+    root.add(flight, forKey: "move")
+  }
+
   // MARK: Drawing and erasing
 
   /// Draws the mark from `start` on. Core Animation does the rest without this process.

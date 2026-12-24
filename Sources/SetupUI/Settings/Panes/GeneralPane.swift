@@ -40,6 +40,12 @@ struct GeneralPane: View {
           Text("Dark").tag(AppAppearance.dark)
         }
         .pickerStyle(.segmented)
+        Toggle(isOn: settings.binding(\.showsOwnWords)) {
+          Text("Show what I say")
+          Text(
+            "Your words appear above the answer while you speak. Off: only what \(AppIdentity.name) does and says."
+          )
+        }
       }
       Section {
         SettingRow("Custom instructions", detail: instructions) {

@@ -96,6 +96,9 @@ extension AppCoordinator {
     }
     let previous = state.tasks
     state.apply(event)
+    // "Should I open the page?" at the end of an answer is one, too.
+    let isAsked = state.question != nil || state.reply?.text.contains("?") == true
+    expect { $0.isAnswering = isAsked }
     switch event {
     case .taskAdded(let task):
       if !canWork { Task { [agent] in await agent.pause(task.id, reason: .userPaused) } }

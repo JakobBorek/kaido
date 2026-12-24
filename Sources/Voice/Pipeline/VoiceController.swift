@@ -38,6 +38,8 @@ public actor VoiceController: VoiceControlling {
   private var context = SpokenContext()
   private let isCommon: @MainActor @Sendable (String) -> Bool
   private let own: OwnVoice?
+  /// Nil with a source that has no loudspeaker beside it.
+  private let echo: EchoGuard?
 
   public init(
     settings: any SettingsStoring, source: (any AudioSource)? = nil,
@@ -59,6 +61,7 @@ public actor VoiceController: VoiceControlling {
     speaker = synthesizer
     self.isCommon = isCommon
     self.own = own
+    echo = source == nil ? EchoGuard() : nil
     self.notice = notice
   }
 
@@ -146,7 +149,8 @@ public actor VoiceController: VoiceControlling {
     }
     let start = Task { [source] in try await source.start() }
     opening = start
-    let audio = try await start.value
+    let raw = try await start.value
+    let audio = echo?.clean(raw) ?? raw
     guard generation == ticket else { return }
     opening = nil
     try Task.checkCancellation()
@@ -218,6 +222,12 @@ public actor VoiceController: VoiceControlling {
       guard !finalSeen else { return }
       finalSeen = update.isFinal
       guard filter.allows(update) else { return }
+      // A scrap of a song now and then looks like a word. Somebody who wants something says more than that.
+      if echo?.isActive == true, !context.isDeciding, !context.isAnswering,
+        SongScraps.isOne(update.text)
+      {
+        return
+      }
       update.utterance = utterance
       let vocabulary = Vocabulary.ofUser(settings.current)
       update.stableText = vocabulary.corrected(update.stableText)

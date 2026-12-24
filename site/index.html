@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kaido: say it, and your Mac does it</title>
-  <meta name="description" content="Kaido listens, looks at your screen and works in your real apps while you watch. Free and open source for Mac, with your own AI key and your own spending limit.">
+  <meta name="description" content="Press ⌥↑ and talk. Kaido clicks, types, writes and draws in your real apps. Free and open source for Mac, with your own AI key and limit.">
   <meta name="theme-color" content="#2f6bf6">
   <link rel="canonical" href="https://kaido-assistant.vercel.app/">
   <meta property="og:title" content="Kaido: say it, and your Mac does it">
@@ -40,195 +40,70 @@
     <div class="top">
       <a class="brand" href="#main"><svg aria-hidden="true"><use href="#orb"/></svg>Kaido</a>
       <nav aria-label="Main">
-        <a href="#does">What it does</a>
-        <a href="#money">Price</a>
-        <a href="#remix">Remix</a>
-        <a href="#versions">Versions</a>
+        <a href="{{REPO}}">GitHub</a>
+        <a class="button light small" href="{{DMG}}">Download</a>
       </nav>
-      <a class="button light small" href="{{DMG}}">Download</a>
     </div>
-    <h1><span>Say it.</span> <span>Watch it <span class="mark">happen.<svg viewBox="0 0 600 30" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M8 20 C140 8 300 12 592 14"/></svg></span></span></h1>
+    <h1>Say it.<br>Your Mac does it.</h1>
     <div class="pitch">
-      <p>Kaido listens, looks at your screen and works in the apps you already have. It clicks, types, writes and draws, while you watch.</p>
+      <p>Press <kbd>⌥</kbd><kbd>↑</kbd> in any app and talk. Kaido clicks, types, writes and draws for you, while you watch.</p>
       <div class="get">
-        <div>
-          <a class="button light" href="{{DMG}}">Download for Mac</a>
-          <a class="button line" href="#film">Watch the film</a>
-        </div>
-        <small>Free and open source. Apple silicon, macOS 26 or later, {{DMG_SIZE}}.</small>
+        <a class="button light" href="{{DMG}}">Download for Mac</a>
+        <small>Free and open source. Apple silicon, macOS 26, {{DMG_SIZE}}.</small>
       </div>
     </div>
   </div>
 </header>
 
 <main id="main">
-  <section class="demo wide on-paper" aria-label="Try what you can say">
-    <div class="mac" id="mac" aria-hidden="true">
-      <div class="stage">
-        <div class="scene anna on">
-          <div class="window"><header>Anna</header>
-            <div class="chat"><p>Table for two at seven?</p><p class="mine">Perfect, see you there.</p><p>I’m here already, by the window</p><p class="mine new">Running ten minutes late, sorry!</p></div>
-            <div class="write"><span></span><b>Send</b></div>
-          </div>
-        </div>
-        <div class="scene mail">
-          <div class="window big"><header>New message</header>
-            <div class="field"><span>To</span>Anna</div><div class="field"><span>Subject</span>Dinner</div>
-            <div class="letter"><p class="stiff"><span></span></p><p class="own"></p></div>
-          </div>
-        </div>
-        <div class="scene export">
-          <div class="window big" style="overflow:visible"><header>Holiday film</header>
-            <div class="tools"><span>Library · Titles · Sound</span><div><b>Undo</b><b>Preview</b><b>Share
-              <svg class="ink" viewBox="0 0 430 300"><path pathLength="1" d="M350 12 C296 8 288 34 296 56 C306 84 402 86 416 54 C428 20 372 4 318 16"/><path pathLength="1" style="--d:.55s" d="M196 210 C250 190 312 150 346 96"/><path pathLength="1" style="--d:.95s" d="M308 108 L348 92 L350 136"/><text style="--d:1.1s" x="0" y="246">Click here,</text><text style="--d:1.4s" x="6" y="294">then “Export”</text></svg>
-            </b></div></div>
-            <div class="view"></div>
-            <div class="strip"><i style="--w:3;--c:#8fb4ff"></i><i style="--w:5;--c:#5e8df5"></i><i style="--w:2;--c:#f6b26b"></i><i style="--w:6;--c:#8fb4ff"></i><i style="--w:3;--c:#c98bc1"></i></div>
-          </div>
-        </div>
-        <div class="scene solve">
-          <div class="window big"><header>Fractions, page 4</header>
-            <div class="sheet"><strong>Work out. Write your answer as a mixed number.</strong>
-              <div class="sum"><span>1<i></i>2</span>+<span>3<i></i>4</span>=<div class="pencil"><span>2<i></i>4</span><b>+</b><span>3<i></i>4</span><b>=</b><span>5<i></i>4</span><b>=</b><b>1</b><span>1<i></i>4</span></div></div>
-              <hr><hr></div>
-          </div>
-        </div>
-        <div class="scene ship"><div class="picture"><img src="assets/ship-1.svg" alt=""><img src="assets/ship-2.svg" alt=""></div></div>
-        <div class="menubar"><i></i><b>File</b><span>Edit</span><span>View</span><span>Window</span><span>9:41</span></div>
-        <div class="listen"><svg><use href="#orb"/></svg><div class="heard" id="heard">Tell Anna I’m ten minutes late</div></div>
-        <svg class="pointer" id="pointer" viewBox="0 0 32 32"><path d="M3 2 L27 13.2 Q29 14.3 26.8 15.2 L17 18.4 L13 28 Q12 30 11 27.9 Z" fill="#3D7BFF" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg>
-      </div>
+  <section class="film wide on-paper" id="film" aria-label="The film">
+    <div class="player" id="player">
+      <video src="assets/film.mp4" poster="assets/poster.jpg" preload="metadata" muted loop playsinline></video>
+      <button class="sound" id="sound">Play with sound</button>
     </div>
-    <div class="say" id="say">
-      <span class="hint">pick one <svg viewBox="0 0 50 32" aria-hidden="true"><path d="M3 20 C16 26 30 24 45 13 M33 9 L46 12 L41 25"/></svg></span>
-      <button class="heard" data-scene="anna" aria-pressed="true">Tell Anna I’m ten minutes late</button>
-      <button class="heard" data-scene="mail" aria-pressed="false">Thank Anna for dinner</button>
-      <button class="heard" data-scene="export" aria-pressed="false">How do I export this?</button>
-      <button class="heard" data-scene="solve" aria-pressed="false">Solve this one for me</button>
-      <button class="heard" data-scene="ship" aria-pressed="false">Draw me a ship in a storm</button>
-    </div>
+    <p class="note">{{FILM_SECONDS}} seconds. Kaido’s bar, pointer, handwriting and rocket are the real app, recorded. The laptop and the other apps are made up, and the waiting is shortened.</p>
   </section>
 
-  <section class="film" id="film">
+  <section class="facts on-paper">
     <div class="wide">
-      <div class="head"><h2>Kaido in {{FILM_SECONDS}} seconds.</h2>
-        <p>The scenes are re-enacted and shortened. The ship is a real drawing by Kaido, made with Claude Opus.</p></div>
-      <div class="player" id="player">
-        <video src="assets/film.mp4" poster="assets/poster.jpg" preload="none" playsinline></video>
-        <button class="play" aria-label="Play the film"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5 L21 12 L5 21.5 Z" stroke="#3D7BFF" stroke-width="2" stroke-linejoin="round"/></svg></span></button>
-      </div>
-    </div>
-  </section>
-
-  <section class="does on-paper" id="does">
-    <div class="wide">
-      <h2>Things to say to it.</h2>
-      <dl>
-        <div><dt><span class="heard">Tell him Friday works</span></dt><dd>It uses your real apps and presses their real buttons. When you tell it to send something, it sends it. You don’t get a draft and a question.</dd></div>
-        <div><dt><span class="heard">Write her a thank-you email</span></dt><dd>It writes like you. Paste a few of your own texts once, and Kaido learns your greeting, your rhythm and your words. You can read the style it learned and change it.</dd></div>
-        <div><dt><span class="heard">Show me where that is</span></dt><dd>It circles the button on your screen and writes the next step beside it, with a marker you can see through.</dd></div>
-        <div><dt><span class="heard">Do page four in pencil</span></dt><dd>It writes right on the page, with proper fractions and small raised powers. The ink is only on your screen, not in the file.</dd></div>
-        <div><dt><kbd>⌥</kbd><kbd>D</kbd> <span class="heard">one half plus three quarters</span></dt><dd>Dictate into any app. Names and buttons on your screen are spelled right, and sums turn into ½ + ¾.</dd></div>
-        <div><dt><span class="heard">Volume to 40 percent</span></dt><dd>It sets the volume of the whole Mac, not the slider in a video. So do “louder”, “a bit quieter” and “mute”.</dd></div>
-        <div><dt><span class="heard">Learn the word Kaido</span></dt><dd>It remembers names, words and how you like things done, until you tell it to forget them.</dd></div>
-      </dl>
-    </div>
-  </section>
-
-  <section class="speed waiting" id="speed">
-    <div class="wide">
-      <div class="head"><h2>These bars run in real time.</h2><button class="button line" id="again">Run again</button></div>
-      <ul>
-        <li>Listens after you press the shortcut<div class="track" style="--s:.2"><i></i><b>0.2 s</b></div></li>
-        <li>“Please go away” and it’s gone<div class="track" style="--s:.8"><i></i><b>0.8 s</b></div></li>
-        <li>Sets a level, picks a priority and ticks a box<div class="track" style="--s:1.9"><i></i><b>1.9 s</b></div></li>
-        <li>Solves a fraction in pencil<div class="track" style="--s:2.2"><i></i><b>2.2 s</b></div></li>
-        <li>Shows the first layer of a big drawing<div class="track" style="--s:16"><i></i><b>16 s</b></div></li>
+      <ul class="lines" aria-label="Things you can say">
+        <li>Thank Anna for dinner</li>
+        <li>Close every app but Spotify</li>
+        <li>Skip to one minute twenty</li>
+        <li>How do I export this?</li>
+        <li>Draw a rocket and let it fly</li>
+        <li>Switch to a better model</li>
       </ul>
-      <p class="note">Single runs on an M1 Pro on 24 December 2026, in Kaido’s practice window. The tasks used Claude Haiku 5.5, the drawing Claude Opus 5.6. Your connection, your model and the app you’re in change these times.</p>
-    </div>
-  </section>
-
-  <section class="wheel">
-    <div class="wide">
-      <h2>You keep the wheel.</h2>
-      <div class="grid">
-        <ul>
-          <li><div class="keys"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 2 L27 13.2 Q29 14.3 26.8 15.2 L17 18.4 L13 28 Q12 30 11 27.9 Z" fill="#fff"/></svg></div><div><strong>Move the mouse and it pauses</strong><span>Your hand always goes first.</span></div></li>
-          <li><div class="keys"><kbd>esc</kbd><kbd>esc</kbd></div><div><strong>Press Esc twice and it stops</strong><span>From any app, in the middle of anything.</span></div></li>
-          <li><div class="keys"><kbd>⌥</kbd><kbd>M</kbd></div><div><strong>Mute it from anywhere</strong><span>Press it again when you want to talk.</span></div></li>
-        </ul>
-        <figure><img src="assets/card-review-message.jpg" alt="Kaido’s approval card: Send “See you at eight” to Anna, with the buttons Cancel and Approve" width="1080" height="800" loading="lazy">
-          <figcaption>Before it pays, shares, deletes for good or gives a permission, it asks. Say “approve” or press Return.</figcaption></figure>
-      </div>
-    </div>
-  </section>
-
-  <section class="money on-paper" id="money">
-    <div class="wide">
-      <h2>Kaido is free.<br>Your key, your limit.</h2>
-      <p class="lead">You bring a key from Claude, OpenAI, Google, OpenRouter, xAI, Mistral or Groq, or use a server on your own Mac. You pay that provider for what you use and nobody else.</p>
-      <div class="pair">
-        <figure><img src="assets/settings-usage-daily.jpg" alt="Kaido’s settings: 6.35 dollars of 20 used this week, with a weekly budget and a daily limit of 5 dollars" width="1600" height="1200" loading="lazy">
-          <figcaption><h3>It stops where you say</h3><p>Set a budget for the week and a limit for the day. Kaido tells you as it fills up, asks at half, and stops when it’s used up.</p></figcaption></figure>
-        <figure><img src="assets/settings-engine-provider.jpg" alt="Kaido’s settings: provider OpenAI, a saved key, a chosen model and its price" width="1600" height="1200" loading="lazy">
-          <figcaption><h3>Choose who thinks</h3><p>Pick the provider and the model. It needs one that sees pictures and uses tools. Kaido is tuned on Claude, so others can be slower or less exact.</p></figcaption></figure>
-      </div>
-    </div>
-  </section>
-
-  <section class="privacy">
-    <div class="wide">
-      <h2>What leaves your Mac, and what doesn’t.</h2>
-      <div class="pair">
-        <div><h3>Stays here</h3><ul><li>Your voice. Speech becomes text on your Mac.</li><li>Your key, in the macOS Keychain</li><li>Your settings, your writing style and what Kaido remembers</li><li>The logs</li></ul></div>
-        <div><h3>Goes out</h3><ul><li>While a task runs: screenshots, text on the screen and what you asked, to the provider you chose</li><li>Once a day: a look at this website for a new version. You can switch it off.</li><li>Once: the download of the speech model</li></ul></div>
-      </div>
+      <dl>
+        <div><dt>It writes like you.</dt><dd>Paste a few of your own texts once. Kaido picks up your greeting, your rhythm and your words.</dd></div>
+        <div><dt>You keep working.</dt><dd>Take the mouse whenever you like: it waits, then goes on. Esc twice stops everything.</dd></div>
+        <div><dt>Your key, your limit.</dt><dd>Use Claude, OpenAI, Google, OpenRouter, xAI, Mistral, Groq or a server of your own. You pay them directly, and Kaido stops at the daily limit you set.</dd></div>
+        <div><dt>Your voice stays here.</dt><dd>Speech becomes text on your Mac. While a task runs, pictures of your screen and your request go to the provider you chose.</dd></div>
+      </dl>
     </div>
   </section>
 
   <section class="install on-paper" id="install">
     <div class="wide">
-      <h2>Three steps to the first sentence.</h2>
       <ol>
-        <li><h3>Drag it into Applications</h3><p>Open the downloaded file and pull Kaido onto the folder beside it.</p></li>
-        <li><h3>Let macOS open it</h3><p>Kaido isn’t registered with Apple, so the first time macOS stops it. Open <b>System Settings, Privacy &amp; Security</b>, scroll down and press <b>Open Anyway</b>. The whole source is public if you’d rather look first.</p></li>
-        <li><h3>Add your key</h3><p>The setup shows you where to get one, and what to allow so Kaido can see and click. Then press <b>⌥ ↑</b> and talk.</p></li>
+        <li><h3>Drag it over</h3><p>Open the download and pull Kaido onto the Applications folder.</p></li>
+        <li><h3>Let macOS open it</h3><p>Kaido isn’t registered with Apple, so macOS stops it once. Go to System Settings, Privacy &amp; Security, and press <b>Open Anyway</b>.</p></li>
+        <li><h3>Add your key and talk</h3><p>The setup shows you where to get one. Pick another shortcut there if you like.</p></li>
       </ol>
-      <div class="get"><div><a class="button blue" href="{{DMG}}">Download for Mac</a></div><small>Version {{VERSION}}, {{DMG_SIZE}}. Apple silicon, macOS 26 or later.</small></div>
-    </div>
-  </section>
-
-  <section class="remix" id="remix">
-    <div class="wide">
-      <h2>Take it apart. Make it yours.</h2>
-      <p class="lead">Everything is on GitHub under the MIT License. One command gives you your own app with your own name, next to the original. Developer mode shows you every step it takes, live.</p>
-      <div class="command"><code id="command">git clone {{REPO}}.git &amp;&amp; cd kaido &amp;&amp; scripts/remix.sh "My Assistant"</code><button class="button light small" id="copy">Copy</button></div>
-      <div class="get"><div><a class="button line" href="{{REPO}}">Follow it on GitHub</a></div></div>
-    </div>
-  </section>
-
-  <section class="versions on-paper" id="versions">
-    <div class="wide pair">
-      <div>
-        <h2>Don’t like the new one? Go back.</h2>
-        <p>Kaido finds new versions by itself and installs one when you say so. Every version stays in the list, and going back is one click.</p>
-        <ol>{{VERSIONS}}</ol>
-      </div>
-      <figure><img src="assets/settings-updates.jpg" alt="Kaido’s settings with a list of versions, each with a button to update or go back" width="1600" height="1200" loading="lazy">
-        <figcaption>An example with made-up versions, to show how it looks.</figcaption></figure>
+      <div class="get"><a class="button blue" href="{{DMG}}">Download Kaido {{VERSION}}</a></div>
+      <details><summary>Build your own version</summary>
+        <p>Everything is on <a href="{{REPO}}">GitHub</a> under the MIT License. One command gives you your own app with your own name, beside the original.</p>
+        <div class="command"><code id="command">git clone {{REPO}}.git &amp;&amp; cd kaido &amp;&amp; scripts/remix.sh "My Assistant"</code><button class="button blue small" id="copy">Copy</button></div></details>
+      <details><summary>All versions</summary>
+        <p>Kaido finds new versions by itself and installs one when you say so. Going back is one click in Settings.</p>
+        <ol class="versions">{{VERSIONS}}</ol></details>
     </div>
   </section>
 </main>
 
-<footer>
+<footer class="on-paper">
   <div class="wide">
-    <a class="brand" href="#main"><svg aria-hidden="true"><use href="#orb"/></svg>Kaido</a>
-    <div>
-      <p>Kaido is an independent open-source project. It doesn’t belong to any of the companies named here, and none of them endorse it.</p>
-      <p>It’s built on Parakeet by NVIDIA (CC BY 4.0), Silero VAD (MIT), FluidAudio (Apache 2.0), CAM++ from 3D-Speaker (Apache 2.0) and the typefaces Funnel and Caveat (SIL OFL).</p>
-      <p>This page sets no cookies and counts nobody.</p>
-    </div>
+    <p>Kaido is an independent open-source project and doesn’t belong to any of the companies named here. Built on Parakeet by NVIDIA (CC BY 4.0), Silero VAD (MIT), FluidAudio (Apache 2.0), CAM++ from 3D-Speaker (Apache 2.0), Funnel and Caveat (SIL OFL). No cookies, no counting.</p>
   </div>
 </footer>
 </body>

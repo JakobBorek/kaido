@@ -31,6 +31,7 @@ struct BarPanelTests {
     actions.openSettings = { log.calls.append("settings") }
     actions.resume = { log.calls.append("resume") }
     actions.stop = { log.calls.append("stop") }
+    actions.pause = { log.calls.append("pause") }
     actions.moved = {
       log.corners.append($0)
       log.spots.append($1)
@@ -202,7 +203,7 @@ struct BarPanelTests {
     press(kVK_Space, " ")
     press(kVK_Tab, "\t")
     press(kVK_Return, "\r")
-    #expect(log.calls == ["voice", "stop"])
+    #expect(log.calls == ["voice", "pause"])
     press(kVK_Tab, "\u{19}", .shift)
     press(kVK_Tab, "\u{19}", .shift)
     #expect(controller.model.isTyping)

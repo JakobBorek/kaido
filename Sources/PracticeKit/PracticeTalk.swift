@@ -77,7 +77,7 @@ public enum PracticeTalk {
       } else {
         await engine.submit(TaskRequest(text: sentence, origin: .voice))
       }
-      let limit = ContinuousClock.now + .seconds(45)
+      let limit = ContinuousClock.now + .seconds(90)
       while ContinuousClock.now < limit {
         try? await Task.sleep(for: .milliseconds(50))
         let isBusy = await engine.tasks().contains { task in

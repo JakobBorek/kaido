@@ -6,6 +6,8 @@ import Foundation
 public struct SpokenContext: Sendable, Equatable {
   /// An approval card is open, so a word on its own is most likely the answer to it.
   public var isDeciding: Bool
+  /// A question is open, so a single word can be the answer.
+  public var isAnswering = false
   /// What can be pressed, as it's written on the screen.
   public var buttons: [String]
   /// Words on the screen that are in no dictionary: people, products, files.

@@ -183,6 +183,20 @@ public enum InputAction: Sendable, Hashable {
   }
 }
 
+/// Which apps to close.
+public struct QuitRequest: Sendable, Hashable {
+  public var names: [String]
+  /// Every app but those in `except`.
+  public var isAll: Bool
+  public var except: [String]
+
+  public init(names: [String] = [], isAll: Bool = false, except: [String] = []) {
+    self.names = names
+    self.isAll = isAll
+    self.except = except
+  }
+}
+
 /// Everything a model can ask for: the 17 toolset members plus Wingsuit's own tools.
 public enum AgentAction: Sendable, Hashable {
   case computer(ComputerAction)
@@ -195,6 +209,8 @@ public enum AgentAction: Sendable, Hashable {
   case quitSelf
   /// The Mac's own volume, not an app's.
   case changeVolume(VolumeChange)
+  case media(MediaCommand)
+  case quitApps(QuitRequest)
   /// Nil clears everything.
   case clearAnnotations(ids: [AnnotationID]?)
   case requestReview(ReviewDeclaration)
@@ -221,6 +237,8 @@ public enum AgentAction: Sendable, Hashable {
     case .draw: "draw"
     case .quitSelf: "quit_yourself"
     case .changeVolume: "set_volume"
+    case .media: "media"
+    case .quitApps: "quit_app"
     case .clearAnnotations: "clear_annotations"
     case .requestReview: "request_review"
     case .say: "say"

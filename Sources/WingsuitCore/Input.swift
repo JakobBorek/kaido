@@ -141,6 +141,7 @@ public protocol TakeoverMonitoring: Sendable {
   func stopSignals() -> AsyncStream<StopSignal>
 
   /// Time since the last physical input.
+  /// Since the last click, key, drag or turn of the wheel. Moving the pointer doesn't count.
   var idleTime: Duration { get }
 
   /// While true, Esc belongs to Wingsuit's text field, so `escapeTwice` isn't sent.

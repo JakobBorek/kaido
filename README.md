@@ -1,7 +1,7 @@
 # Kaido
 
 Say what you want, and your Mac does it. Kaido listens, looks at your screen and works in your real apps while you
-watch: it clicks, types, writes in your style and draws on the screen. Move the mouse and it pauses. Press Esc twice and
+watch: it clicks, types, writes in your style and draws on the screen. Use the mouse yourself and it waits, then goes on. Press Esc twice and
 it stops.
 
 [**Download for Mac**](https://github.com/JakobBorek/kaido/releases/latest/download/Kaido.dmg) ·

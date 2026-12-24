@@ -85,15 +85,17 @@ private func summary(_ metric: LatencyMetric, _ samples: [Double]) -> String {
       let task = await rig.run("type")
       let reply = await provider.next()
       reply.call(.type("a long text"))
-      await rig.waitForState("typing", of: task) { $0 == .acting }
-      try await Task.sleep(for: .milliseconds(5))
+      await rig.wait("typing") { rig.actuator.begun.value > 0 }
       let before = rig.actuator.interruptions.value
       let start = MonotonicTime.now()
       rig.monitor.simulate(
         UserInput(kind: .mouseDown(.left, clicks: 1), location: ScreenPoint(x: 1, y: 1), at: start))
       untilInterrupted.append(MonotonicTime.now().milliseconds(since: start))
       #expect(rig.actuator.interruptions.value == before + 1)
-      while await rig.state(of: task) != .paused(.userTookOver) { await Task.yield() }
+      while await rig.state(of: task) != .paused(.userTookOver) {
+        try #require(MonotonicTime.now() - start < .seconds(5))
+        await Task.yield()
+      }
       untilPaused.append(MonotonicTime.now().milliseconds(since: start))
       await rig.engine.stop(nil, cause: .quit)
     }

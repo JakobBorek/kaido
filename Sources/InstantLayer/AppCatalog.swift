@@ -8,6 +8,7 @@ protocol AppWorkspace: Sendable {
   func launch(_ url: URL) async throws -> AppInfo
   func frontmostPID() async -> Int32?
   func quit(bundleID: String?, url: URL) async -> Bool
+  func quitAll(except kept: [AppCandidate]) async -> (closed: [String], open: [String])
   func open(_ url: URL) async -> Bool
 }
 
@@ -67,6 +68,10 @@ public final class AppCatalog: AppCataloging {
     guard await workspace.quit(bundleID: app.bundleID, url: app.url) else {
       throw AppLaunchError.failed("\(app.name) isn't running.")
     }
+  }
+
+  public func quitAll(except kept: [AppCandidate]) async -> (closed: [String], open: [String]) {
+    await workspace.quitAll(except: kept)
   }
 
   public func openURL(_ url: URL) async throws {
@@ -171,6 +176,22 @@ struct SystemWorkspace: AppWorkspace {
       $0.bundleURL == url || (bundleID != nil && $0.bundleIdentifier == bundleID)
     }
     return running.map { $0.terminate() }.contains(true)
+  }
+
+  func quitAll(except kept: [AppCandidate]) async -> (closed: [String], open: [String]) {
+    let apps = NSWorkspace.shared.runningApplications.filter { app in
+      app.activationPolicy == .regular && app.processIdentifier != getpid()
+        && app.bundleIdentifier != "com.apple.finder"
+        && !kept.contains { $0.bundleID == app.bundleIdentifier || $0.url == app.bundleURL }
+    }
+    for app in apps { app.terminate() }
+    // Most are gone within a second. Whoever has unsaved work asks and stays.
+    let end = ContinuousClock.now + .seconds(2)
+    while apps.contains(where: { !$0.isTerminated }), ContinuousClock.now < end {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    let name = { (app: NSRunningApplication) in app.localizedName ?? "An app" }
+    return (apps.filter(\.isTerminated).map(name), apps.filter { !$0.isTerminated }.map(name))
   }
 
   func open(_ url: URL) async -> Bool { NSWorkspace.shared.open(url) }

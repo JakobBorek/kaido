@@ -21,6 +21,9 @@ enum BarGallery {
       state.tasks = [task("Open Safari", .acting, status: "Opening Safari", step: 3)]
     },
     bar("bar-paused") { state in
+      state.tasks = [task("Open Safari", .paused(.userPaused), step: 3)]
+    },
+    bar("bar-you-have-the-mouse") { state in
       state.tasks = [task("Open Safari", .paused(.userTookOver), step: 3)]
     },
     bar("bar-review") { state in
@@ -148,7 +151,7 @@ enum BarGallery {
       let controller = present(on: stage) { state in
         state.tasks = [task("Open Safari", .acting, status: "Opening Safari", step: 3)]
       }
-      controller.model.focus(on: .stop)
+      controller.model.focus(on: .pause)
     },
   ]
 
@@ -193,18 +196,21 @@ enum BarGallery {
       state.reply = Reply(text: "Hi! I'm good, thanks. What can I do for you?", isFinal: true)
     },
     bar("bar-you-speak") { state in
+      state.showsOwnWords = true
       state.isListening = true
       state.micLevel = 0.6
       hear("How long does the train to", "Vienna take", in: state)
     },
     bar("bar-you-asked") { state in
       state.isListening = true
+      state.showsOwnWords = true
       state.said = "How long does the train to Vienna take?"
       state.tasks = [task("Train to Vienna", .thinking, step: 1)]
       state.focusedTaskID = state.tasks.first?.id
     },
     bar("bar-you-got-it") { state in
       state.isListening = true
+      state.showsOwnWords = true
       state.said = "How long does the train to Vienna take?"
       state.reply = Reply(text: "**4 hours 30 minutes**, direct. The next one leaves at 08:15.")
     },
@@ -237,6 +243,15 @@ enum BarGallery {
     },
     hovered("bar-hover-left") { state in state.corner = .topLeft },
     hovered("bar-hover-right") { state in state.corner = .topRight },
+    // The light on its way from left to right.
+    GalleryScene(id: "bar-glimmer", size: CGSize(width: 520, height: 300)) {
+      VStack(alignment: .leading, spacing: 14) {
+        ForEach([0.1, 0.3, 0.5, 0.7, 0.9], id: \.self) { place in
+          Glimmer(text: "Searching for chill music", isMoving: true, fixed: place)
+        }
+      }
+      .font(.title3).padding(40).background(.black)
+    },
     // The same words typed and heard: the lines have to match.
     GalleryScene(id: "bar-field-metrics", size: CGSize(width: 900, height: 420)) {
       let model = BarModel(state: ShellState(), actions: ShellActions())

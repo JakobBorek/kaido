@@ -80,7 +80,10 @@ final class ChatModel {
     load?.cancel()
   }
 
-  func open(_ source: ChatTranscript) {
+  func open(_ source: ChatTranscript) { open([source]) }
+
+  /// Adds what the agent did to what was kept, and opens the newest of it.
+  func open(_ sources: [ChatTranscript]) {
     stop()
     load?.cancel()
     isLoading = true
@@ -91,24 +94,29 @@ final class ChatModel {
       guard let self, !Task.isCancelled else { return }
       isLoading = false
       chats = history
-      var chat = source
-      if dependencies.safety.containsSecret(chat.title) != nil { chat.title = "Conversation" }
-      for i in chat.messages.indices
-      where dependencies.safety.containsSecret(chat.messages[i].text) != nil {
-        chat.messages[i].text = "Private information removed."
-      }
-      // Opening the same task again must not discard follow-up messages.
-      if let saved = history.first(where: { $0.id == chat.id }) {
-        let visible = chat.messages.map(\.text)
-        if saved.messages.map(\.text).starts(with: visible) {
-          chat = saved
-        } else if !visible.starts(with: saved.messages.map(\.text)) {
-          chat.id = UUID()
-        }
-      }
-      focus(chat.id)
-      put(chat)
+      // The newest last, so it ends up on top.
+      for source in sources.reversed() { add(source, to: history) }
+      focus(sources.isEmpty ? selected ?? history.first?.id : chats.first?.id)
     }
+  }
+
+  private func add(_ source: ChatTranscript, to history: [ChatTranscript]) {
+    var chat = source
+    if dependencies.safety.containsSecret(chat.title) != nil { chat.title = "Conversation" }
+    for i in chat.messages.indices
+    where dependencies.safety.containsSecret(chat.messages[i].text) != nil {
+      chat.messages[i].text = "Private information removed."
+    }
+    // Opening the same task again must not discard follow-up messages.
+    if let saved = history.first(where: { $0.id == chat.id }) {
+      let visible = chat.messages.map(\.text)
+      if saved.messages.map(\.text).starts(with: visible) {
+        chat = saved
+      } else if !visible.starts(with: saved.messages.map(\.text)) {
+        chat.id = UUID()
+      }
+    }
+    put(chat)
   }
 
   func focus(_ id: UUID?) {

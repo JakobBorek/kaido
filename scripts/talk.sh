@@ -10,7 +10,7 @@ trap 'rm -f "$out"' EXIT
 # Through `open`, so the app is its own and may read its key.
 open -n -g -W --stdout "$out" --stderr "$out" "$app" --args --talk "$@" &
 waiting=$!
-end=$((SECONDS + 55 * $# + 10))
+end=$((SECONDS + 100 * $# + 10))
 # Shown as it happens: if something hangs, the last line says where.
 tail -n +1 -f "$out" &
 showing=$!

@@ -4,7 +4,7 @@ import WingsuitCore
 
 /// How the drop looks and moves in one phase.
 struct OrbLook: Equatable, Sendable {
-  enum Tint: Equatable, Sendable { case signal, amber }
+  enum Tint: Equatable, Sendable { case signal, amber, grey }
 
   var tint = Tint.signal
   /// Relative to the orb's size.
@@ -40,6 +40,9 @@ struct OrbLook: Equatable, Sendable {
         followsVoice: true)
     }
   }
+
+  /// Muted and with nothing to do: flat, grey and motionless, so nobody has to wonder whether it hears them.
+  static let muted = OrbLook(tint: .grey, scale: 0.8, period: 7, current: 0.12)
 
   /// Slow movement looks just as smooth at half the rate, and it runs all day.
   var isCalm: Bool { period >= 7 }
@@ -125,6 +128,7 @@ enum DropShape {
 /// The icon in the bar: one drop of liquid that flows from state to state.
 struct OrbView: View {
   var phase: ShellPhase
+  var isMuted = false
   var level: Double
   var pitch = 0.4
   /// False while the bar is hidden: then nothing runs at all.
@@ -133,9 +137,11 @@ struct OrbView: View {
   @Environment(\.displayPreferences) private var preferences
 
   var body: some View {
+    // Work goes on while it's muted, and is still to be seen.
+    let isResting = isMuted && (phase == .idle || phase == .listening)
     Drop(
-      look: .look(for: phase), level: level, pitch: pitch,
-      isActive: isActive,
+      look: isResting ? .muted : .look(for: phase), level: isResting ? 0 : level, pitch: pitch,
+      isActive: isActive && !isResting,
       reduceMotion: preferences.reduceMotion, size: size
     )
     // The glow reaches past the orb.
@@ -366,6 +372,11 @@ final class DropView: NSView {
           main: DesignTokens.Palette.skySignal, deep: RGBAColor(hex: 0x2A56E8),
           light: RGBAColor(hex: 0xB9E6FF), dark: RGBAColor(hex: 0x3A2BD6),
           fresh: RGBAColor(hex: 0x35C8FF))
+      case .grey:
+        Palette(
+          main: RGBAColor(hex: 0x7F8AA8), deep: RGBAColor(hex: 0x68738F),
+          light: RGBAColor(hex: 0xB4BDD4), dark: RGBAColor(hex: 0x5A6480),
+          fresh: RGBAColor(hex: 0x98A3C0))
       case .amber:
         Palette(
           main: DesignTokens.Palette.reviewAmber, deep: RGBAColor(hex: 0xF07A12),

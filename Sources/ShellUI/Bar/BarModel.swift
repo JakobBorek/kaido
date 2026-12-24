@@ -4,7 +4,7 @@ import WingsuitCore
 
 /// The parts of the bar that can hold the keyboard.
 enum BarFocus: Hashable {
-  case field, microphone, resume, stop, minimize
+  case field, history, microphone, pause, resume, stop, minimize
   case chip(TaskID)
 }
 
@@ -65,6 +65,7 @@ final class BarModel {
 
   /// The user's own words: live while they speak, then the request that's being answered.
   var userWords: String? {
+    guard state.showsOwnWords else { return nil }
     if let live = liveWords { return live }
     guard let said = state.said, !said.isEmpty else { return nil }
     let isBusy = state.focusedTask.map { !$0.state.isTerminal } ?? false
@@ -92,6 +93,8 @@ final class BarModel {
 
   func dismissSpeech() {
     state.said = nil
+    // Its result is the same sentence once more.
+    if state.focusedTask?.state.isTerminal == true { state.readTaskID = state.focusedTask?.id }
     if state.problem != nil { state.problem = nil } else { actions.dismissReply() }
   }
 
@@ -104,15 +107,25 @@ final class BarModel {
     return true
   }
 
-  /// How long an answer stays: enough to look over and read it. Questions and problems stay.
+  /// How long an answer stays: a moment to look over, and then 200 words a minute. Only what waits for the user stays.
   var speechTime: Duration? {
-    guard !state.isWaitingForKeychain, state.question == nil, state.problem == nil,
-      let reply = state.reply?.text
-    else {
+    guard !state.isWaitingForKeychain, state.question == nil, !isWorking, let text = speech else {
       return nil
     }
-    return .seconds(min(90, max(8, 6 + Double(reply.count) * 0.09)))
+    if state.problem != nil { return .seconds(20) }
+    let words = text.split(whereSeparator: \.isWhitespace).count
+    return .seconds(min(30, max(4.5, 3 + Double(words) * 0.3)))
   }
+
+  /// What a task came to, in the line below the drop, when it had nothing to say. It's news for a moment only.
+  var passingResult: TaskID? {
+    guard speech == nil, let task = state.focusedTask, task.state.isTerminal,
+      task.id != state.readTaskID
+    else { return nil }
+    return task.id
+  }
+
+  func resultWasSeen(_ id: TaskID) { state.readTaskID = id }
 
   /// One short line under the icon: what's happening.
   var whisper: String {
@@ -130,8 +143,8 @@ final class BarModel {
   /// What a click on the icon does.
   var iconHelp: String {
     if showsField { return "Talk instead" }
-    if state.showsContinue, state.question == nil { return "Continue" }
-    return state.isListening && !state.isMuted ? "Mute" : "Talk to \(AppIdentity.name)"
+    guard state.isListening else { return "Talk to \(AppIdentity.name)" }
+    return state.isMuted ? "Unmute" : "Mute"
   }
 
   var fieldContent: FieldContent {
@@ -156,21 +169,37 @@ final class BarModel {
   /// Everything Tab stops at, in reading order.
   var focusOrder: [BarFocus] {
     var order: [BarFocus] = [.field, .microphone]
-    if state.showsContinue { order.append(.resume) }
-    if state.showsStop { order.append(.stop) }
-    order.append(.minimize)
+    order += lineActions + [.history, .minimize]
     return order + chips.map { .chip($0.id) }
   }
 
-  /// The buttons around the icon while the field is hidden. The icon never moves away from the pointer:
-  /// in the middle it has them on both sides, and in a corner it stays in the corner.
+  /// The buttons around the icon while the field is hidden. The icon is the microphone and never moves away from
+  /// the pointer, and in a corner it stays in the corner. Pausing and going on belong to the line below, next to
+  /// what they're about (D-088).
   var compactButtons: (leading: [BarFocus], trailing: [BarFocus]) {
-    let work: [BarFocus] =
-      (state.showsContinue ? [.resume] : []) + (state.showsStop ? [.stop] : [])
-    return switch state.side {
-    case .topCenter: ([.field], work + [.minimize])
-    case .topLeft: ([], [.field] + work + [.minimize])
-    case .topRight: ([.field] + work + [.minimize], [])
+    switch state.side {
+    case .topCenter: ([.field, .history], [.minimize])
+    case .topLeft: ([], [.field, .history, .minimize])
+    case .topRight: ([.field, .history, .minimize], [])
+    }
+  }
+
+  /// The round buttons at the end of the line that says what's going on. Always the same place: what pauses
+  /// becomes what goes on, and only then can the task be dropped for good.
+  var lineActions: [BarFocus] {
+    guard state.phase != .needsReview, state.question == nil else { return [] }
+    if state.showsContinue { return [.resume, .stop] }
+    return isWorking ? [.pause] : []
+  }
+
+  /// A task has the box to itself: what it does right now, and the button beside it.
+  var showsLine: Bool { isWorking || !lineActions.isEmpty }
+
+  /// A task is under way, so the line moves.
+  var isWorking: Bool {
+    switch state.focusedTask?.state {
+    case .queued, .thinking, .acting, .paused(.userTookOver): state.phase != .needsReview
+    default: false
     }
   }
 
@@ -291,7 +320,9 @@ final class BarModel {
     case .field:
       beginTyping()
       actions.typeInstead()
+    case .history: actions.openHistory()
     case .microphone: pressMicrophone()
+    case .pause: actions.pause()
     case .resume:
       endTyping()
       actions.resume()
@@ -303,14 +334,10 @@ final class BarModel {
     if let focus, !focusOrder.contains(focus) { endTyping() }
   }
 
-  /// A click on the drop. With the field open it goes back to talking: the field closes, the drop is alone
+  /// A click on the drop mutes and unmutes. With the field open it goes back to talking: the field closes, the drop is alone
   /// again, and it stays that way until somebody wants to type.
   func pressIcon() {
-    guard showsField else {
-      // Paused by a click on the screen: a click on the drop goes on.
-      if state.showsContinue, state.question == nil { return actions.resume() }
-      return pressMicrophone()
-    }
+    guard showsField else { return pressMicrophone() }
     isDraftAside = true
     endTyping()
     if state.inputMode == .typing || !state.isListening {

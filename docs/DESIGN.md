@@ -55,7 +55,8 @@ baseline jitter per glyph. SF Mono appears only in latency readouts.
 ### Command bar
 By default only a small icon: a 44 pt disc with the orb, 12 pt below the menu bar, centred on the active
 display or in a corner. It listens as soon as it opens. While Wingsuit works the orb trembles by half a
-point; Reduce Motion turns that off. The pointer brings out microphone, Stop, Continue and close beside it.
+point; Reduce Motion turns that off. The pointer brings out typing, history and
+close beside it, and the microphone on it. The round button that pauses and goes on is in the line below (D-088).
 
 Below it one short line in white on a small dark capsule (74 % black): what was heard so far, "Got it, on it
 now", or what's happening. No step numbers. It cross-fades in 200 ms and is gone when there's nothing to say.

@@ -34,7 +34,7 @@ features='Perception|Watcher|Actuation|OverlayA|OverlayB|Overlay|Voice|Speculati
 # Indented imports count too: they hide inside `#if canImport`.
 bad="$(grep -rnE "^[[:space:]]*((@testable|@preconcurrency|public|package|internal|private|fileprivate) )*import ($features)([[:space:]]|\$)" \
   Sources --include='*.swift' |
-  grep -vE '^Sources/(WingsuitApp|Bench|BenchKit|PracticeKit|WingsuitFixture|Gallery)/' |
+  grep -vE '^Sources/(WingsuitApp|Bench|BenchKit|PracticeKit|WingsuitFixture|Gallery|FilmSet)/' |
   grep -vE '^Sources/AppCore/.*import ShellUI$' || true)"
 [[ -z "$bad" ]] || fail "these imports break the module boundaries:"$'\n'"$bad"
 

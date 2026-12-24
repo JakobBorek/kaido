@@ -166,13 +166,32 @@ public enum ToolCodec {
         (edit.around, edit.tilt) = (turn[0], turn[1])
       }
       edit.spins = fields.object["spin"]?.boolValue
+      if let value = fields.object["path"], !value.isNull {
+        let points = (value.arrayValue ?? []).compactMap { pair -> ImagePoint? in
+          guard let numbers = pair.arrayValue?.compactMap(\.doubleValue), numbers.count == 2,
+            numbers.allSatisfy({ abs($0) < 20_000 })
+          else { return nil }
+          return ImagePoint(x: numbers[0], y: numbers[1])
+        }
+        guard (1...60).contains(points.count), points.count == value.arrayValue?.count else {
+          throw .invalid(tool: name, field: "path", reason: "must be a list of 1 to 60 [x, y]")
+        }
+        edit.path = points
+        edit.seconds = min(max(fields.object["seconds"]?.doubleValue ?? 3, 0.2), 60)
+        edit.repeats = fields.object["repeat"]?.boolValue ?? false
+        edit.front = try fields.optionalString("front").flatMap(Flight.Front.init)
+      }
       for (field, text) in [("color", edit.color), ("fill", edit.fill)] {
         if let text, AnnotationColor(parsing: text) == nil {
           throw .invalid(tool: name, field: field, reason: "isn't a colour I know")
         }
       }
-      guard edit.movesAnything || edit.turnsModels || edit.color != nil || edit.fill != nil else {
-        throw .missing(tool: name, field: "move, to, scale, rotate, turn, spin, color or fill")
+      guard
+        edit.movesAnything || edit.turnsModels || edit.color != nil || edit.fill != nil
+          || edit.path != nil
+      else {
+        throw .missing(
+          tool: name, field: "move, to, scale, rotate, path, turn, spin, color or fill")
       }
       return .editDrawing(edit)
     case "show_3d":
@@ -252,6 +271,39 @@ public enum ToolCodec {
       return .askModel(
         question: try fields.string("question"), context: try fields.optionalString("context"))
     case "quit_yourself": return .quitSelf
+    case "quit_app":
+      func list(_ key: String) -> [String] {
+        fields.object[key]?.arrayValue?.compactMap(\.stringValue)
+          ?? fields.object[key]?.stringValue.map { [$0] } ?? []
+      }
+      let request = QuitRequest(
+        names: list("names") + list("name"), isAll: fields.object["all"]?.boolValue ?? false,
+        except: list("except"))
+      guard request.isAll || !request.names.isEmpty else {
+        throw .missing(tool: name, field: "names or all")
+      }
+      return .quitApps(request)
+    case "media":
+      let action = try fields.string("action")
+      let seconds = fields.object["seconds"]?.doubleValue
+      switch action {
+      case "play_pause", "play", "pause": return .media(.playPause)
+      case "next": return .media(.next)
+      case "previous": return .media(.previous)
+      case "seek", "skip":
+        guard let seconds else { throw .missing(tool: name, field: "seconds") }
+        guard abs(seconds) < 100_000 else {
+          throw .invalid(tool: name, field: "seconds", reason: "is too large")
+        }
+        return .media(action == "seek" ? .seek(max(0, seconds)) : .skip(seconds))
+      case "search":
+        return .media(
+          .search(try fields.string("query"), app: try fields.optionalString("app")))
+      default:
+        throw .invalid(
+          tool: name, field: "action",
+          reason: "must be play_pause, next, previous, seek, skip or search")
+      }
     case "set_volume":
       if let percent = try fields.optionalInt("percent") {
         guard (0...100).contains(percent) else {
@@ -446,7 +498,33 @@ public enum ToolCodec {
         object["turn"] = .array([number(edit.around), number(edit.tilt)])
       }
       if let spins = edit.spins { object["spin"] = .bool(spins) }
+      if let path = edit.path {
+        object["path"] = .array(path.map { .array([number($0.x), number($0.y)]) })
+        object["seconds"] = number(edit.seconds)
+        if edit.repeats { object["repeat"] = true }
+        if let front = edit.front { object["front"] = .string(front.rawValue) }
+      }
     case .quitSelf: break
+    case .quitApps(let request):
+      if !request.names.isEmpty { object["names"] = .array(request.names.map { .string($0) }) }
+      if request.isAll { object["all"] = true }
+      if !request.except.isEmpty { object["except"] = .array(request.except.map { .string($0) }) }
+    case .media(let command):
+      switch command {
+      case .playPause: object["action"] = "play_pause"
+      case .next: object["action"] = "next"
+      case .previous: object["action"] = "previous"
+      case .seek(let seconds):
+        object["action"] = "seek"
+        object["seconds"] = number(seconds)
+      case .skip(let seconds):
+        object["action"] = "skip"
+        object["seconds"] = number(seconds)
+      case .search(let query, let app):
+        object["action"] = "search"
+        object["query"] = .string(query)
+        if let app { object["app"] = .string(app) }
+      }
     case .changeVolume(let change):
       switch change {
       case .to(let percent): object["percent"] = .int(percent)

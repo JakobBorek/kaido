@@ -50,7 +50,7 @@ import WingsuitMocks
     let rig = rig(provider)
     let task = await rig.run("tidy up")
     let turn = await provider.next()
-    rig.touchMouse()
+    await rig.engine.pause(task, reason: .userPaused)
     await rig.wait("the rest") { rig.frames.configuration == nil }
     turn.finish()
     await rig.engine.resume(task)

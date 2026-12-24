@@ -400,3 +400,55 @@ itself.
 **D-086 — Volume means the Mac's.** "Volume to 40 percent", "turn it up a bit" and the like are understood without the model, and the model
 has `set_volume`. Before, everything but a few exact phrases went to the model, which moved the slider of whatever was playing. "Volume up
 20 percent" is 20 points more, "volume up to 20 percent" is 20. They wait for the end of the sentence, because the number comes last.
+
+**D-087 — The user's mouse only makes it wait.** The user clicks around while Wingsuit works and expects it to go on. It still lets go within
+milliseconds, but one second after the last movement or key it continues by itself. If something else is on the screen by then, the
+model is told so and brings back what it needs. A button is only needed after a deliberate pause. Stopping for good is Esc twice, "stop"
+or the menu. This replaces the rule that a changed screen waits for Continue.
+
+**D-088 — One button for each thing.** The drop is the microphone: a click mutes and unmutes, the microphone appears on it for a moment and
+under the pointer, and while muted the drop is grey and still. The line below says what's going on and holds one round button that pauses
+and then goes on; beside it, only while paused, a small cross drops the task. Around the drop the pointer brings out typing, history and
+close. Stop and play side by side confused the user.
+
+**D-089 — What it does, live, with a light through it.** Each step appears in the line below the drop in plain words, pushed in from below, and
+stays at least half a second so it can be read. A band of light runs through it from left to right while something is going on; with Reduce
+Motion it doesn't. The line also stays under an answer that comes in the middle of a task.
+
+**D-090 — The user's own words are hidden.** Only what the app does and says is shown. Settings, General, "Show what I say" brings them back.
+An answer goes as soon as something happens about newer words.
+
+**D-091 — Direct ways before clicks.** Quitting one, several or all apps, skipping to a time in a song, next and previous are done without looking for
+buttons, and quitting asks no question: the app itself asks about unsaved changes. "Close every app" leaves Finder and Wingsuit. Songs are moved
+by Apple events in Spotify and Music, which macOS lets the user allow once; everything else by the media keys.
+
+**D-092 — What the Mac plays isn't heard.** While another app makes sound, that sound is recorded as well (with the Screen Recording permission that's
+there already, never stored) and taken out of the microphone's by an adaptive filter in the frequency domain; what's left of it is turned
+down per tone. It counts as the user only if it's clearly more than an echo in several ranges of pitch; the last 120 ms wait, so no first
+syllable is cut off. Recognition still makes "okay" or "good morning" of the faint rest now and then, so while something plays, one or two words
+count only if they begin like a request, except as an answer. While nothing plays, sound goes straight through. Tried with a made-up song and
+computer voices through the real recognition: without the filter, loud lyrics left nothing of the user's sentence; with it no line of the song came
+through and the sentence was whole at normal loudness, with one word wrong when the song was as loud as the user. Not tried in a real room.
+
+**D-093 — The model by voice.** "Switch to a better model", "use Opus", "back to the normal model", alone or in the same sentence as a task. It
+changes the setting, because it's the user's own sentence; the model itself still can't change settings. A task that had only been thought about begins
+anew with the new model. Without a choice, better means Opus for everything, then Fable.
+
+**D-094 — Drawings can fly.** `edit_drawing` takes a path, a duration, repetition and where the front is. The way is one smooth curve at an even
+speed, and the drawing turns with it.
+
+**D-095 — The user's hands go first, without stopping anything.** Replaces most of D-087. Only while its own hands are on the mouse or keyboard does a
+click or key of the user interrupt a step. While it thinks, reads, draws or plays music, they cost nothing: before, each click threw away the answer that
+was on its way. Before each step of its own it waits until the user has let go for half a second, and if they changed what's on the screen it looks again.
+Moving the pointer is no input at all; it used to prolong the wait for as long as somebody looked around. The bar shows "Waiting for you" only
+when that takes longer than 0.9 s, with the same moving light and the same button as always, never as something that has stopped.
+
+**D-096 — The drop has a fixed place.** The buttons around it lie beside it outside of the layout and only become visible. Before, they were part of the
+row, and two animations had to cancel each other out for the drop to stay where it was.
+
+**D-097 — An answer goes by itself.** After 3 seconds and then 200 words a minute, at most 30 seconds; a problem after 20. Moving the pointer over it starts the time
+again, a pointer that only lies there doesn't. The result of the same task no longer comes back as a small line, and a result without an answer
+("Opened Safari") goes after 4.5 seconds. Questions stay.
+
+**D-098 — Handwriting as big as the print.** The pencil of `annotate` takes a rectangle: the free place beside the print, as high as that line. The text is written
+exactly that high and in the middle of it, so the lines of its fractions meet those of the exercise. Before, it was always 23 points.

@@ -13,7 +13,7 @@ public final class InstantCommands: InstantHandling {
   /// from event injection. New commands default to unavailable in this mode.
   public convenience init(previewCatalog catalog: any AppCataloging) {
     self.init(
-      catalog: catalog, actuator: nil, sound: SystemSoundOutput(), media: SystemMediaKeys(),
+      catalog: catalog, actuator: nil, sound: SystemSoundOutput(), media: SystemMedia(),
       clearDrawings: {})
   }
 
@@ -23,7 +23,7 @@ public final class InstantCommands: InstantHandling {
     clearDrawings: @escaping @Sendable () async -> Void
   ) {
     self.init(
-      catalog: catalog, actuator: actuator, sound: SystemSoundOutput(), media: SystemMediaKeys(),
+      catalog: catalog, actuator: actuator, sound: SystemSoundOutput(), media: SystemMedia(),
       clearDrawings: clearDrawings)
   }
 
@@ -31,7 +31,7 @@ public final class InstantCommands: InstantHandling {
     catalog: any AppCataloging, actuator: (any Actuating)?, sound: any SoundOutput,
     media: any MediaControlling, clearDrawings: @escaping @Sendable () async -> Void
   ) {
-    grammar = InstantGrammar { catalog.resolve($0) }
+    grammar = InstantGrammar(resolve: { catalog.resolve($0) }, canSeek: { media.canSeek })
     self.catalog = catalog
     self.actuator = actuator
     self.sound = sound
@@ -44,7 +44,8 @@ public final class InstantCommands: InstantHandling {
   public func execute(_ command: InstantCommand) async throws {
     if actuator == nil {
       switch command {
-      case .openApp, .volumeUp, .volumeDown, .setVolume, .changeVolume, .mute, .unmute, .playPause:
+      case .openApp, .volumeUp, .volumeDown, .setVolume, .changeVolume, .mute, .unmute, .playPause,
+        .media:
         break
       default:
         throw ActuationError.failed(
@@ -55,6 +56,7 @@ public final class InstantCommands: InstantHandling {
     switch command {
     case .openApp(let app): try await catalog.open(app)
     case .quitApp(let app): try await catalog.quit(app)
+    case .quitAll(let kept): _ = await catalog.quitAll(except: kept)
     case .scroll(let direction, let pages):
       let clicks = max(1, Int((pages * Self.clicksPerPage).rounded()))
       try await perform(.scroll(direction, amount: clicks, at: nil, modifiers: []))
@@ -69,7 +71,8 @@ public final class InstantCommands: InstantHandling {
     case .setVolume(let percent): try sound.setVolume(to: Float(percent) / 100)
     case .mute: try sound.setMuted(true)
     case .unmute: try sound.setMuted(false)
-    case .playPause: try media.playPause()
+    case .playPause: try await media.run(.playPause)
+    case .media(let command): try await media.run(command)
     case .type(let text): try await perform(.type(text))
     case .clearDrawings: await clearDrawings()
     default: throw ActuationError.failed("Unknown instant command.")

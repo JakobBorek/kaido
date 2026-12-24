@@ -16,8 +16,7 @@ import WingsuitMocks
     let first = await provider.next()
     first.call(.type(String(repeating: "long ", count: 200)))
     first.call(.type("never"))
-    await rig.waitForState("typing", of: task) { $0 == .acting }
-    try await Task.sleep(for: .milliseconds(20))
+    await rig.wait("typing") { rig.actuator.begun.value > 0 }
 
     let before = rig.actuator.interruptions.value
     rig.touchMouse()
@@ -42,19 +41,22 @@ import WingsuitMocks
     #expect(rig.states(of: task).filter(isDriving).count == 1)
   }
 
+  /// In the middle of something it lets go at once, and it doesn't go on before the user is through.
   @Test func itWaitsUntilTheUserHasLetGo() async throws {
     let provider = StagedProvider()
     let rig = EngineRig(provider: provider)
+    rig.actuator.duration.value = .seconds(20)
     let task = await rig.run("go")
     let first = await provider.next()
     first.call(.type("a"))
-    await rig.wait("typing") { rig.actuator.performed.value.count == 1 }
+    await rig.wait("typing") { rig.actuator.begun.value > 0 }
     rig.touchMouse()
     await rig.waitForState("the pause", of: task, isDriving)
     // Ten times the quiet time, but the user never stops.
     try await Task.sleep(for: .milliseconds(150))
     #expect(await rig.state(of: task) == .paused(.userTookOver))
     #expect(provider.requests.value.count == 1)
+    rig.actuator.duration.value = .zero
     rig.letGo()
     let second = await provider.next()
     second.call(.done)
@@ -73,50 +75,51 @@ import WingsuitMocks
     #expect(order == ["took over", "paused", "idle", "resumed"])
   }
 
-  @Test func aChangedScreenWaitsForContinue() async throws {
+  /// "It should still work when I'm clicking on the computer."
+  @Test func clicksWhileItThinksCostNothing() async throws {
     let provider = StagedProvider()
     let rig = EngineRig(provider: provider)
     let task = await rig.run("go")
     let first = await provider.next()
+    for _ in 0..<5 { rig.touchMouse() }
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(!first.isCancelled.value && provider.requests.value.count == 1)
+    #expect(!rig.allEvents.contains { if case .userTookOver = $0 { true } else { false } })
+    // Its own step waits for the user's hand, and comes as soon as that rests.
     first.call(.type("a"))
-    await rig.wait("typing") { rig.actuator.performed.value.count == 1 }
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(rig.actuator.performed.value.isEmpty, "not into whatever the user is clicking")
+    rig.letGo()
+    await rig.wait("typing") { rig.actuator.performed.value == [.type("a")] }
+    #expect(!rig.states(of: task).contains(where: isDriving))
+    first.call(.done)
+    first.finish()
+    await rig.waitForEnd(of: task)
+    #expect(provider.requests.value.count == 1, "no time lost on a second request")
+  }
+
+  /// "It should still work when I'm clicking on the computer."
+  @Test func aChangedScreenDoesNotEndTheWork() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("go")
+    let first = await provider.next()
+    try await Task.sleep(for: .milliseconds(60))
     rig.touchMouse()
-    await rig.waitForState("the pause", of: task, isDriving)
     rig.accessibility.tree.update {
       $0?.app = AppInfo(bundleID: "com.apple.mail", name: "Mail", pid: 200)
       $0?.windowTitle = "Inbox"
     }
-    rig.letGo()
-    await rig.wait("the user to be idle") {
-      rig.allEvents.contains { if case .userWentIdle = $0 { true } else { false } }
-    }
-    try await Task.sleep(for: .milliseconds(50))
-    #expect(await rig.state(of: task) == .paused(.userTookOver))
-    #expect(provider.requests.value.count == 1)
-
-    await rig.engine.resume(task)
+    first.call(.type("a"))
+    // Long enough to go on, and after the picture the step was planned on.
+    rig.monitor.idle.value = .milliseconds(600)
+    // Nobody has to press anything. It looks again, and is told to bring back what it needs.
     let second = await provider.next()
-    #expect(second.request.context.contains("pressed Continue"))
+    #expect(rig.actuator.performed.value.isEmpty, "not into the wrong app")
+    #expect(second.request.lastUserTurn?.results.first?.result == .notExecuted)
     second.call(.done)
     second.finish()
     first.finish()
-    await rig.waitForEnd(of: task)
-  }
-
-  @Test func beforeAnyCallTheRequestIsTakenBack() async throws {
-    let provider = StagedProvider()
-    let rig = EngineRig(provider: provider)
-    let task = await rig.run("go")
-    let first = await provider.next()
-    rig.touchMouse()
-    await rig.wait("the request to be cancelled") { first.isCancelled.value }
-    rig.letGo()
-    let second = await provider.next()
-    #expect(second.request.instructions == ["go"], "nothing of the request is lost")
-    #expect(second.request.turn == 1)
-    #expect(second.request.conversation.items.count == 1)
-    second.call(.done)
-    second.finish()
     await rig.waitForEnd(of: task)
   }
 
@@ -140,6 +143,8 @@ import WingsuitMocks
     first.call(.type("a"))
     try await move()
     first.call(.type("b"))
+    // Scrolling is a hand on the Mac, too: it waits for the end of it, but it stops nothing.
+    rig.letGo()
     await rig.wait("both") { rig.actuator.performed.value.count == 2 }
     #expect(!rig.allEvents.contains { if case .userTookOver = $0 { true } else { false } })
     first.call(.done)
@@ -162,10 +167,11 @@ import WingsuitMocks
   @Test func newWordsResumeAtOnce() async throws {
     let provider = StagedProvider()
     let rig = EngineRig(provider: provider)
+    rig.actuator.duration.value = .seconds(20)
     let task = await rig.run("go")
     let first = await provider.next()
     first.call(.type("a"))
-    await rig.wait("typing") { rig.actuator.performed.value.count == 1 }
+    await rig.wait("typing") { rig.actuator.begun.value > 0 }
     rig.touchMouse()
     await rig.waitForState("the pause", of: task, isDriving)
     #expect(await rig.run("use the other field") == task)
@@ -224,6 +230,9 @@ import WingsuitMocks
     case .paused:
       await rig.engine.pause(task, reason: .userPaused)
     case .takenOver:
+      rig.actuator.duration.value = .seconds(20)
+      reply?.call(.type("x"))
+      await rig.wait("typing") { rig.actuator.begun.value > 0 }
       rig.touchMouse()
       await rig.waitForState("the pause", of: task) { $0 == .paused(.userTookOver) }
     }
@@ -359,8 +368,9 @@ import WingsuitMocks
     _ = await rig.run("go")
     let first = await provider.next()
     first.call(.type("a"))
-    await rig.wait("typing") { rig.actuator.performed.value.count == 1 }
-    try await Task.sleep(for: .milliseconds(20))
+    await rig.wait("the end of typing") {
+      rig.allEvents.contains { if case .actionFinished = $0 { true } else { false } }
+    }
     rig.watcher.send(dialog(rig))
     await rig.wait("the abort") {
       rig.allEvents.contains { if case .batchAborted = $0 { true } else { false } }

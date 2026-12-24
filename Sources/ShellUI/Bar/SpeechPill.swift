@@ -14,6 +14,8 @@ struct SpeechPill: View {
   var status = ""
   @State private var isHovering = false
   @State private var isCopied = false
+  /// When the pointer last moved over it.
+  @State private var lastMove: MonotonicTime?
   @Environment(\.barMetrics) private var metrics
   @Environment(\.displayPreferences) private var preferences
 
@@ -21,7 +23,8 @@ struct SpeechPill: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
-    let isLive = model.liveWords != nil
+    let isLive = words != nil && model.liveWords != nil
+    let isOneLine = words == nil && text == nil && !model.lineActions.isEmpty
     VStack(alignment: .leading, spacing: DesignTokens.Space.s) {
       if let words { userWords(words, isLive: isLive).transition(.opacity) }
       if let text {
@@ -31,35 +34,59 @@ struct SpeechPill: View {
             ScrollView { AnswerText(text: text).frame(maxWidth: .infinity, alignment: .leading) }
           }
         }
-        .transition(.opacity)
-      } else if !isLive, !status.isEmpty {
-        WorkingLine(text: status).transition(.opacity)
+        .transition(.asymmetric(insertion: .opacity, removal: .identity))
       }
-      if isHovering, text != nil { buttons.transition(.opacity) }
+      // Also under something it says on the way: the work goes on, and so does this line.
+      if !isLive, !status.isEmpty, text == nil || model.showsLine {
+        HStack(spacing: DesignTokens.Space.s + 2) {
+          WorkingLine(text: status, isMoving: model.isWorking)
+          if words != nil || text != nil { Spacer(minLength: 0) }
+          let actions = model.lineActions
+          if !actions.isEmpty {
+            HStack(spacing: DesignTokens.Space.xs) {
+              ForEach(actions, id: \.self) { RoundAction(model: model, action: $0) }
+            }
+          }
+        }
+        .frame(minHeight: metrics.roundAction)
+        // Gone at once. Fading out while the answer fades in, both lay on top of each other.
+        .transition(.asymmetric(insertion: .opacity, removal: .identity))
+      }
+      // Always there, only quieter. When they came with the pointer, the box grew and shrank under it.
+      if text != nil, !isLive, !model.showsLine { buttons }
     }
     // One width for the whole conversation. It grows downwards only, however the words change.
     .frame(maxWidth: words == nil ? nil : .infinity, alignment: .leading)
     .font(Font(metrics.chipFont).leading(.standard))
     .foregroundStyle(.white.opacity(preferences.increaseContrast ? 1 : 0.94))
-    .padding(.horizontal, DesignTokens.Space.m + 2)
-    .padding(.vertical, words == nil ? DesignTokens.Space.s : DesignTokens.Space.m)
+    .padding(.leading, DesignTokens.Space.m + 2)
+    // As much room beside the round button as above and below it.
+    .padding(.trailing, isOneLine ? DesignTokens.Space.s - 1 : DesignTokens.Space.m + 2)
+    .padding(.vertical, words == nil ? DesignTokens.Space.s - 1 : DesignTokens.Space.m)
     .background(
       .black.opacity(preferences.reduceTransparency || preferences.increaseContrast ? 1 : 0.82),
       in: shape
     )
     .environment(\.colorScheme, .dark)
     .contentShape(shape)
-    .onHover { isHovering = $0 }
+    .modifier(LastingHover(isHovering: $isHovering))
     .onChange(of: text) { isCopied = false }
     // A new line makes room softly, without swinging past it.
     .animation(preferences.reduceMotion ? nil : .smooth(duration: 0.22), value: words)
     .animation(preferences.transition, value: text)
     .animation(preferences.transition, value: status)
     .animation(preferences.transition, value: isLive)
-    .animation(preferences.transition, value: isHovering)
-    .task(id: Reading(text: text, isHovering: isHovering, isLive: isLive)) {
-      // Read, and out of the way again. Not while the pointer rests on it or someone is speaking.
-      guard text != nil, !isHovering, !isLive, let time = model.speechTime else { return }
+    .animation(.easeOut(duration: 0.15), value: isHovering)
+    // Somebody who moves the pointer over it is reading or about to click. A pointer that only lies there isn't.
+    .onContinuousHover { phase in
+      guard case .active = phase, lastMove.map({ .now() - $0 > .milliseconds(400) }) ?? true else {
+        return
+      }
+      lastMove = .now()
+    }
+    .task(id: Reading(text: text, time: model.speechTime, lastMove: lastMove, isLive: isLive)) {
+      // Read, and out of the way again. Not while someone is speaking.
+      guard text != nil, !isLive, let time = model.speechTime else { return }
       do { try await Task.sleep(for: time) } catch { return }
       model.dismissSpeech()
     }
@@ -69,7 +96,8 @@ struct SpeechPill: View {
 
   private struct Reading: Equatable {
     var text: String?
-    var isHovering: Bool
+    var time: Duration?
+    var lastMove: MonotonicTime?
     var isLive: Bool
   }
 
@@ -107,28 +135,156 @@ struct SpeechPill: View {
       }
       if model.state.question == nil { Button("Close") { model.dismissSpeech() } }
     }
-    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.62))
+    .buttonStyle(.plain).foregroundStyle(.white.opacity(isHovering ? 0.95 : 0.5))
   }
 }
 
-/// "Thinking", with a light that runs through it, so it's clear that something is going on.
+/// What's going on, in a few words that change with every step. While something moves, a light runs through them from
+/// left to right. The next words push the last ones up and out.
 struct WorkingLine: View {
   var text: String
+  var isMoving = true
+  @State private var line = CalmLine()
   @Environment(\.displayPreferences) private var preferences
 
   var body: some View {
-    TimelineView(.animation(minimumInterval: 1 / 20, paused: preferences.reduceMotion)) { time in
-      let phase =
-        time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-      let glow = preferences.reduceMotion ? 1 : 0.55 + 0.45 * abs(cos(phase * .pi))
-      Text(verbatim: text).opacity(glow)
+    let shown = line.text ?? text
+    ZStack(alignment: .leading) {
+      Glimmer(text: shown, isMoving: isMoving && !preferences.reduceMotion)
+        .fontWeight(.medium)
+        .lineLimit(isMoving ? 1 : 3)
+        .fixedSize(horizontal: false, vertical: true)
+        .id(shown)
+        .transition(roll)
     }
-    .lineLimit(3)
-    .fixedSize(horizontal: false, vertical: true)
-    .contentTransition(.opacity)
+    .clipped()
+    .animation(preferences.reduceMotion ? nil : .smooth(duration: 0.24), value: shown)
+    .task(id: text) {
+      let wait = line.wait(for: text, at: .now())
+      if wait > .zero { do { try await Task.sleep(for: wait) } catch { return } }
+      line.show(text, at: .now())
+    }
+    .accessibilityElement()
     .accessibilityLabel("Status")
     .accessibilityValue(text)
     .accessibilityAddTraits(.updatesFrequently)
+  }
+
+  private var roll: AnyTransition {
+    preferences.reduceMotion
+      ? .identity
+      : .asymmetric(
+        insertion: .offset(y: 11).combined(with: .opacity),
+        removal: .offset(y: -11).combined(with: .opacity))
+  }
+}
+
+/// Some steps take a tenth of a second. Each line stays long enough to be read, and what's newest by then comes next.
+struct CalmLine: Equatable {
+  static let least = Duration.milliseconds(520)
+  private(set) var text: String?
+  private var shownAt = MonotonicTime(nanoseconds: 0)
+
+  func wait(for new: String, at now: MonotonicTime) -> Duration {
+    guard let text, text != new else { return .zero }
+    return max(.zero, Self.least - (now - shownAt))
+  }
+
+  mutating func show(_ new: String, at now: MonotonicTime) {
+    guard new != text else { return }
+    (text, shownAt) = (new, now)
+  }
+}
+
+/// Text with a band of light that runs through it from left to right, again and again.
+struct Glimmer: View {
+  var text: String
+  var isMoving: Bool
+  /// For pictures: where the light is, 0 to 1.
+  var fixed: Double?
+
+  static let period = 1.7
+
+  var body: some View {
+    if isMoving {
+      TimelineView(.animation(minimumInterval: 1 / 30, paused: fixed != nil)) { time in
+        let seconds = time.date.timeIntervalSinceReferenceDate
+        words(at: fixed ?? seconds.truncatingRemainder(dividingBy: Self.period) / Self.period)
+      }
+    } else {
+      Text(verbatim: text)
+    }
+  }
+
+  private func words(at time: Double) -> some View {
+    // From before the first letter to behind the last, with a short pause outside.
+    let center = -0.45 + 1.9 * time
+    return Text(verbatim: text).foregroundStyle(
+      LinearGradient(
+        stops: [
+          .init(color: .white.opacity(0.55), location: 0),
+          .init(color: .white, location: 0.5),
+          .init(color: .white.opacity(0.55), location: 1),
+        ],
+        startPoint: UnitPoint(x: center - 0.4, y: 0.5), endPoint: UnitPoint(x: center + 0.4, y: 0.5)
+      ))
+  }
+}
+
+/// The white round button at the end of the line. It pauses, and then the same button goes on.
+struct RoundAction: View {
+  let model: BarModel
+  var action: BarFocus
+  @State private var isHovering = false
+  @Environment(\.barMetrics) private var metrics
+  @Environment(\.displayPreferences) private var preferences
+
+  var body: some View {
+    let size = metrics.roundAction
+    // Dropping a paused task is there, but it isn't what the eye should land on.
+    let isQuiet = action == .stop
+    Button {
+      model.press(action)
+    } label: {
+      Image(systemName: symbol)
+        .font(.system(size: size * (isQuiet ? 0.42 : 0.4), weight: .heavy))
+        .foregroundStyle(isQuiet ? .white.opacity(isHovering ? 1 : 0.65) : .black)
+        .frame(width: size, height: size)
+        .background(.white.opacity(isQuiet ? (isHovering ? 0.22 : 0) : 1), in: .circle)
+        .contentShape(.circle)
+        .scaleEffect(isHovering && !isQuiet && !preferences.reduceMotion ? 1.08 : 1)
+    }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .overlay { FocusRing(shape: .circle, isOn: model.focusedControl == action) }
+    .onHover { isHovering = $0 }
+    .animation(.easeOut(duration: 0.12), value: isHovering)
+    .help(help)
+    .accessibilityLabel(label)
+  }
+
+  private var symbol: String {
+    switch action {
+    case .resume: "play.fill"
+    case .stop: "xmark"
+    default: "stop.fill"
+    }
+  }
+
+  private var label: String {
+    switch action {
+    case .resume: "Continue"
+    case .stop: "Drop it"
+    default: "Pause"
+    }
+  }
+
+  private var help: String {
+    switch action {
+    case .resume: "Go on"
+    case .stop: "Forget about it"
+    default: "Pause. Esc twice stops everything"
+    }
   }
 }
 

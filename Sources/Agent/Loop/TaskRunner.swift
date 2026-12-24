@@ -38,6 +38,8 @@ actor TaskRunner {
     var needsPermission: @Sendable () -> Void = {}
     /// The task waits for the user, so nobody needs to look at the screen for it.
     var paused: @Sendable () -> Void = {}
+    /// The user has changed something on the screen, so it looks again as soon as they have let go.
+    var touched: @Sendable () -> Void = {}
   }
 
   /// The request that's out, and what's known about its reply.
@@ -76,6 +78,8 @@ actor TaskRunner {
   let engine: EngineKind
   /// Whether it counts against the spending limits.
   let isPaid: Bool
+  /// The last thing it did was typing, so more text belongs behind it.
+  var hasTyped = false
   let speed: ModelSpeed
   /// Teaching that was asked for outright can't be talked out of.
   let isTeachingFixed: Bool
@@ -111,6 +115,10 @@ actor TaskRunner {
   var holdsInput = false
   var lockWork: Task<Void, Never>?
   var isTouching = false
+  /// Its hands are on the mouse or keyboard at this moment. Only then does a touch of the user interrupt anything.
+  var isAtWork = false
+  /// The app that was in front after its last step.
+  var frontAfterAction: Int32?
   var isButtonHeld = false
   var typed = TypedText()
   var repetition = RepetitionWatch()
@@ -358,9 +366,6 @@ actor TaskRunner {
     let state = machine.state
     var line = status
     if case .paused(let reason) = state { line = StatusWords.paused(reason) }
-    if case .paused(.userTookOver) = state, sceneBeforeTakeover == nil, takeoverAt != nil {
-      line = "Paused, because the screen has changed"
-    }
     let snapshot = TaskSnapshot(
       id: id, title: title, request: request, state: state,
       statusLine: state.isTerminal ? "" : line, step: turn + (sent == nil ? 0 : 1), app: app,
@@ -379,6 +384,9 @@ actor TaskRunner {
 
   func budgetResolved() { lift { $0 == .budget } }
 
+  /// Only thought so far, so it can begin anew without doing anything twice.
+  var hasDoneNothing: Bool { history.isEmpty && doneCommands.isEmpty && commands.isEmpty }
+
   func setStatus(_ text: String) {
     status = text
     publish()
@@ -386,7 +394,7 @@ actor TaskRunner {
 
   func updateExposure() {
     gate.setExposed(
-      machine.isRunning && holdsInput && !isTeaching && !machine.isReviewing)
+      machine.isRunning && isAtWork && !isTeaching && !machine.isReviewing)
   }
 
   func letGoOfButtons() {

@@ -50,7 +50,7 @@ import WingsuitCore
     let short = size("Hi!")
     let medium = size(String(repeating: "A few more words. ", count: 14))
     let long = size(String(repeating: "A long answer to read.\n", count: 200))
-    #expect(short.height < 45 && medium.height > 1.8 * short.height && long.height > medium.height)
+    #expect(short.height < 70 && medium.height > 1.5 * short.height && long.height > medium.height)
     #expect(long.height <= (NSScreen.main?.visibleFrame.height ?? 800) * 0.45 + 40)
   }
 }

@@ -1,0 +1,10 @@
+{
+  "keys": { "length": 78 },
+  "dinner": { "length": 300, "said": "Thank Anna for dinner", "from": 36, "pace": 7, "until": 104, "then": "In your own words", "thenAt": 134 },
+  "close": { "length": 126, "said": "Close every app", "from": 32, "pace": 7, "until": 104 },
+  "export": { "length": 180, "said": "How do I export this?", "from": 32, "pace": 7, "until": 98, "then": "It shows you where", "thenAt": 112 },
+  "maths": { "length": 174, "said": "Solve the first one in pencil", "from": 32, "pace": 7, "until": 150 },
+  "rocket": { "length": 262, "said": "Draw a rocket and let it fly", "from": 32, "pace": 7, "until": 168 },
+  "shortcut": { "length": 84, "then": "Or pick your own shortcut", "thenAt": 10 },
+  "end": { "length": 132 }
+}

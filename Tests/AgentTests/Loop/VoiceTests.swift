@@ -270,7 +270,7 @@ import WingsuitMocks
   }
 
   @Test func quittingAppsNeverStartsFromUnfinishedSpeech() async throws {
-    let rig = EngineRig(provider: StagedProvider(), reviews: .cancel)
+    let rig = EngineRig(provider: StagedProvider())
     let quit = InstantCommand.quitApp(
       AppCandidate(name: "Mail", bundleID: nil, url: URL(filePath: "/Applications/Mail.app")))
     rig.speculation.decisions.value = [.start(.instant(quit)), .start(.instant(quit))]
@@ -278,11 +278,44 @@ import WingsuitMocks
     try await Task.sleep(for: .milliseconds(20))
     #expect(await rig.engine.tasks().isEmpty)
     say(rig, "quit Mail", isFinal: true)
-    await rig.wait("the review") { rig.reviewer.sessions.value.count == 1 }
-    await rig.wait("the end") {
-      await rig.engine.tasks().first?.state == .finished(summary: "Cancelled")
+    // Without a card: the user said it, and the app itself asks about unsaved work.
+    await rig.wait("it to happen") { rig.instant.executed.value == [quit] }
+    #expect(rig.reviewer.sessions.value.isEmpty)
+  }
+
+  @Test func theModelIsSwitchedByVoice() async throws {
+    let rig = EngineRig(provider: StagedProvider())
+    rig.speculation.decisions.value = [.start(.model("switch to a better model"))]
+    say(rig, "switch to a")
+    say(rig, "switch to a better model")
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(rig.settings.current.claudeModel == nil, "not before the sentence is over")
+    say(rig, "switch to a better model", isFinal: true)
+    await rig.wait("the new model") { rig.settings.current.claudeModel == "claude-opus-5-6" }
+    await rig.wait("the answer") {
+      rig.allEvents.contains {
+        if case .reply(_, let reply) = $0 { reply.text.contains("Opus 5.6") } else { false }
+      }
     }
-    #expect(rig.instant.executed.value.isEmpty)
+    #expect(await rig.engine.tasks().isEmpty, "nothing for the model to do")
+  }
+
+  /// "Please do this task, switch to a higher model."
+  @Test func aTaskAndABetterModelInOneSentence() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    rig.speculation.decisions.value = [.start(.model("compare these hotels"))]
+    say(rig, "compare these hotels")
+    let first = await provider.next()
+    say(rig, "compare these hotels, switch to the best model", isFinal: true)
+    let second = await provider.next()
+    #expect(first.isCancelled.value, "what had begun with the other model")
+    #expect(second.request.modelOverride == "claude-fable-5-2")
+    #expect(second.request.instructions == ["compare these hotels"])
+    second.call(.done)
+    second.finish()
+    let task = try #require(await rig.engine.tasks().last).id
+    await rig.waitForEnd(of: task)
   }
 
   @Test func silenceClosesTheTask() async throws {

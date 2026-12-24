@@ -28,8 +28,22 @@ struct Lettering {
   var size: CGSize
 
   /// Lays text out so it stays readable and fits: wider before smaller, and cut only as a last resort.
-  init(_ text: String, style: Style, id: AnnotationID, fitting space: CGSize, scale: CGFloat) {
+  /// With a `height` it's written exactly that high, like the print beside it.
+  init(
+    _ text: String, style: Style, id: AnnotationID, height: CGFloat? = nil, fitting space: CGSize,
+    scale: CGFloat
+  ) {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let unrest: CGFloat = style == .label ? 0 : style == .note ? 1 : 1.7
+    var hand = Hand(id, part: 7)
+    if let height {
+      let trial = Typesetting(text, style: style, size: 40, width: 100_000)
+      let room = min(1, space.width / max(trial.usedWidth * height / trial.height, 1))
+      let size = min(max(40 * height / trial.height * room, 11), 120)
+      let setting = Typesetting(text, style: style, size: size, width: 100_000)
+      self.init(setting, hand: &hand, unrest: unrest, scale: scale)
+      return
+    }
     let full =
       switch style {
       case .note: DesignTokens.Ink.noteFontSize
@@ -53,8 +67,6 @@ struct Lettering {
       setting.cut(toHeight: space.height)
     }
     setting.balance()
-    var hand = Hand(id, part: 7)
-    let unrest: CGFloat = style == .label ? 0 : style == .note ? 1 : 1.7
     self.init(setting, hand: &hand, unrest: unrest, scale: scale)
   }
 

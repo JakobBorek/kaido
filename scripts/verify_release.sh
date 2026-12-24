@@ -6,7 +6,12 @@ site=https://kaido-assistant.vercel.app
 work="$(mktemp -d "${TMPDIR:-/tmp}/kaido-verify.XXXXXX")"
 mount="$work/mount"
 trap 'hdiutil detach -quiet "$mount" 2>/dev/null; rm -rf "$work"' EXIT
-curl -fsS "$site/updates/releases.json" -o "$work/releases.json"
+# A new website takes some seconds until it's there everywhere.
+for _ in {1..30}; do
+  curl -fsS "$site/updates/releases.json" -o "$work/releases.json"
+  cmp -s "$work/releases.json" site/updates/releases.json && break
+  sleep 3
+done
 curl -fsS "$site/updates/releases.json.sig" -o "$work/releases.json.sig"
 cmp "$work/releases.json" site/updates/releases.json || fail "The website has another list of versions."
 cmp "$work/releases.json.sig" site/updates/releases.json.sig || fail "The website has another signature."

@@ -3,10 +3,11 @@ import WingsuitCore
 /// Every limit of the loop in one place. All of them are upper bounds on waiting for an event, never
 /// a pause for its own sake: the watcher and the user decide when things go on.
 struct LoopTuning: Sendable {
-  /// How long the user must leave the mouse and keyboard alone before a task goes on (§2.14).
-  var quietAfterTakeover = Duration.milliseconds(1500)
-  /// Off: a click on the screen means "stop", so the task waits until the user lets it go on.
-  var resumesAfterTouch = false
+  /// How long the user must leave the mouse and keyboard alone before a task goes on (§2.14). A click isn't a
+  /// stop: that's what "stop", Esc twice and the hard stop are for (D-087).
+  var quietAfterTakeover = Duration.milliseconds(500)
+  /// Waiting for the user's hands is only worth a word when it takes longer than this.
+  var handsNotice = Duration.milliseconds(900)
 
   /// Before the first picture of a task the screen is usually still already.
   var firstSettle = Duration.milliseconds(250)

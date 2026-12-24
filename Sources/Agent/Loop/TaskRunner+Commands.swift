@@ -18,7 +18,7 @@ extension InstantCommand {
   /// Changes what's in front or posts keys, so it can't run while another task is driving.
   var usesInput: Bool {
     switch self {
-    case .volumeUp, .volumeDown, .setVolume, .changeVolume, .mute, .unmute, .playPause,
+    case .volumeUp, .volumeDown, .setVolume, .changeVolume, .media, .mute, .unmute, .playPause,
       .clearDrawings:
       false
     default: true
@@ -81,13 +81,12 @@ extension TaskRunner {
   private func performInstant(_ command: InstantCommand) async throws {
     var approved: (ApprovalReceipt, ReviewRequest)?
     var typing: (AgentAction, AXElementID?)?
-    if command.needsReview {
-      if case .quitApp(let candidate) = command, candidate.bundleID == AppIdentity.bundleID {
-        events.send(.quitRequested)
-        return
-      }
-      approved = try await review(command)
-    } else if let (action, input) = command.safetyInput {
+    // Quitting needs no card: the user said so, and an app with unsaved work asks by itself.
+    if case .quitApp(let candidate) = command, candidate.bundleID == AppIdentity.bundleID {
+      events.send(.quitRequested)
+      return
+    }
+    if let (action, input) = command.safetyInput {
       let front = await dependencies.accessibility.frontmostApp()
       var target = await finder.find(for: action, input: input, scene: nil)
       if input != nil, let known = target.app, known != front {
@@ -113,6 +112,12 @@ extension TaskRunner {
     guard !dependencies.session.suspended else {
       throw ActionStop.refused("The session is suspended. Nothing was posted.")
     }
+    if command.usesInput {
+      try await waitForHands()
+      isAtWork = true
+      updateExposure()
+    }
+    defer { handsOff() }
     try gate.pass()
     if let (receipt, request) = approved { try receipt.redeem(for: request) }
     isTouching = true
@@ -191,18 +196,5 @@ extension TaskRunner {
       draft.messages.insert(UserMessage(text: request, kind: .request), at: 0)
     }
     return false
-  }
-
-  private func review(
-    _ command: InstantCommand
-  ) async throws -> (ApprovalReceipt, ReviewRequest) {
-    var name = StatusWords.doing(command)
-    if case .quitApp(let app) = command { name = "Quit \(app.name)" }
-    let request = ReviewRequest(
-      taskID: id, summary: "\(name). Unsaved work could be lost.", kind: .delete,
-      targetDescription: name, app: app, source: .rule("instant command"))
-    let receipt = try await review(
-      request, of: ActionTarget(app: app), for: nil, input: nil, nil)
-    return (receipt, request)
   }
 }

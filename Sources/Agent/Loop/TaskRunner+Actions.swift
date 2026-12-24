@@ -470,6 +470,50 @@ extension TaskRunner {
 
   // MARK: Touching the Mac
 
+  /// The user is clicking or typing right now, so its own hands wait until they've let go. Everything else has gone on
+  /// meanwhile. If they changed what's on the screen, the step was planned on an old picture, and it looks again.
+  func waitForHands() async throws {
+    let takeover = dependencies.takeover
+    let began = clock.now()
+    var line: String?
+    while takeover.idleTime < tuning.quietAfterTakeover {
+      if line == nil, clock.now() - began >= tuning.handsNotice {
+        line = status
+        setStatus("Waiting for you")
+      }
+      let rest = tuning.quietAfterTakeover - takeover.idleTime
+      try await clock.sleep(min(max(rest, .milliseconds(5)), .milliseconds(100)))
+    }
+    if let line { setStatus(line) }
+    // Touched since the picture was taken?
+    guard let sent, takeover.idleTime < clock.now() - sent.pictureAt else { return }
+    if draft.actions.isEmpty {
+      if let scene = sent.scene, await isStillThere(scene) { return }
+    } else if await dependencies.accessibility.frontmostApp()?.pid == frontAfterAction {
+      // Its own steps have changed the picture since. What matters is that it's still in the same app.
+      return
+    }
+    try Task.checkCancellation()
+    gate.close(.takeover)
+    host.touched()
+    throw CancellationError()
+  }
+
+  private func isStillThere(_ scene: AXSnapshot) async -> Bool {
+    let accessibility = dependencies.accessibility
+    let now = await clock.within(tuning.snapshot) {
+      try? await accessibility.snapshot(AXSnapshotOptions(allowsCached: false))
+    }
+    guard let now = now ?? nil else { return false }
+    return SceneFingerprint(scene).matches(SceneFingerprint(now))
+  }
+
+  func handsOff() {
+    guard isAtWork else { return }
+    isAtWork = false
+    updateExposure()
+  }
+
   enum Deed: Sendable {
     case input(InputAction)
     case tool(any AgentTool, isBehind: Bool)
@@ -482,7 +526,9 @@ extension TaskRunner {
     clearance: Clearance
   ) async throws -> CallOutcome {
     let speed = dependencies.settings.current.actionSpeed
+    let isBehind = if case .tool(_, isBehind: true) = deed { true } else { false }
     if let time = nextActionAt, time > clock.now() { try await clock.sleep(time - clock.now()) }
+    if !isBehind { try await waitForHands() }
     var input: InputAction?
     if case .input(let posted) = deed { input = posted }
     if case .approved(let approval) = clearance {
@@ -499,12 +545,14 @@ extension TaskRunner {
     let watcher = dependencies.watcher
     let actuator = dependencies.actuator
     let before = episode.isWanted ? dependencies.frames.latestFrame : nil
-    let isBehind = if case .tool(_, isBehind: true) = deed { true } else { false }
 
     try Task.checkCancellation()
     guard !dependencies.session.suspended else {
       throw ActionStop.refused("The session is suspended. Nothing was posted.")
     }
+    isAtWork = !isBehind
+    updateExposure()
+    defer { handsOff() }
     try gate.pass()
     if case .approved(let approval) = clearance {
       self.approval = nil
@@ -544,7 +592,17 @@ extension TaskRunner {
     do {
       switch deed {
       case .input(let input):
+        if case .type = input, await replacesOldText() {
+          _ = try await actuator.perform(.key(chord: "super+a", count: 1), speed: speed)
+          try gate.pass()
+        }
         let receipt = try await actuator.perform(input, speed: speed)
+        if case .type = input {
+          hasTyped = true
+        } else if case .key = input {
+        } else {
+          hasTyped = false
+        }
         (postedAt, endedAt) = (receipt.firstEventAt, receipt.lastEventAt)
         if input == .mouseDown { isButtonHeld = true }
         if input == .mouseUp { isButtonHeld = false }
@@ -566,6 +624,7 @@ extension TaskRunner {
       throw error
     }
 
+    handsOff()
     noteFirstAction(at: postedAt)
     let seen = result.isError ? .noVisibleChange : await verdict()
     if result.isError { judging.cancel() }
@@ -574,6 +633,7 @@ extension TaskRunner {
     nextActionAt = endedAt + speed.pauseAfterAction
     draft.changesSince = min(draft.changesSince ?? start, start)
     draft.actions.append((Self.name(of: action), postedAt))
+    if !isBehind { frontAfterAction = await dependencies.accessibility.frontmostApp()?.pid }
     typed.record(action, in: target.element?.id)
     if let geometry = sent?.geometry { Task { await elementList.refresh(for: geometry) } }
     let outcome = judge(seen, result, action, effect: effect, target: target)
@@ -644,6 +704,24 @@ extension TaskRunner {
         draft.note("menu commands that may help: " + fitting.joined(separator: "; "))
       }
     }
+  }
+
+  /// Whether what's about to be typed takes the place of what's there. A search or address field holds one thing:
+  /// "chill music" after "Last Christmas" is a new search, not a longer one. In every other field, and right
+  /// after typing, text is added.
+  private func replacesOldText() async -> Bool {
+    guard !hasTyped, let field = await dependencies.accessibility.focusedElement(), !field.isSecure,
+      let old = field.value, !old.isEmpty
+    else { return false }
+    return Self.holdsOneThing(field)
+  }
+
+  static func holdsOneThing(_ field: AXElement) -> Bool {
+    guard ["TextField", "ComboBox", "SearchField"].contains(field.role) else { return false }
+    if field.subrole == "SearchField" || field.role == "SearchField" { return true }
+    let words = "\(field.label) \(field.placeholder ?? "")".lowercased()
+    return ["search", "address", "url", "suche", "adresse", "find", "what do you want"]
+      .contains(where: words.contains)
   }
 
   private func duration(of input: InputAction?, at speed: ActionSpeed) -> Duration {

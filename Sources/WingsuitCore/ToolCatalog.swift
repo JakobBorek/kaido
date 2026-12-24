@@ -41,8 +41,9 @@ public struct ToolDefinition: Sendable, Hashable {
 /// The computer toolset isn't listed: providers add it in their own format.
 public enum ToolCatalog {
   public static let all: [ToolDefinition] = [
-    openApp, openURL, axPress, axSetValue, switchDisplay, findFiles, revealInFinder, attachFile,
-    setVolume, annotate, draw, editDrawing, showModel, clearAnnotations, requestReview, say,
+    openApp, quitApp, openURL, axPress, axSetValue, switchDisplay, findFiles, revealInFinder,
+    attachFile,
+    setVolume, media, annotate, draw, editDrawing, showModel, clearAnnotations, requestReview, say,
     askUser, askModel,
     quitYourself, taskDone,
   ]
@@ -59,6 +60,43 @@ public enum ToolCatalog {
       ["name_or_bundle_id": string("App name such as Safari, or its bundle ID.")],
       required: ["name_or_bundle_id"]),
     access: .input)
+
+  public static let quitApp = ToolDefinition(
+    name: "quit_app",
+    description:
+      "Quit one app, several, or all of them at once, as ⌘Q would. Instant, also for apps that can't be seen. Always this for closing apps, never clicks or menus. Apps with unsaved work ask the user themselves.",
+    inputSchema: object(
+      [
+        "names": .object([
+          "type": "array", "items": .object(["type": "string"]),
+          "description": "App names such as Spotify. Leave out with all.",
+        ]),
+        "all": .object(["type": "boolean", "description": "Every open app."]),
+        "except": .object([
+          "type": "array", "items": .object(["type": "string"]),
+          "description": "With all: the apps that stay open.",
+        ]),
+      ], required: []),
+    access: .background)
+
+  public static let media = ToolDefinition(
+    name: "media",
+    description:
+      "Control what's playing, instantly and without clicking. Always this for skip to a time, forward, back, next, previous, play and pause, and to search in Spotify or Music. seek and skip work in Spotify and Music; for a player in a web page, click its progress bar.",
+    inputSchema: object(
+      [
+        "action": .object([
+          "type": "string",
+          "enum": ["play_pause", "next", "previous", "seek", "skip", "search"],
+        ]),
+        "seconds": .object([
+          "type": "number",
+          "description": "seek: from the start, so 1:20 is 80. skip: further, or back below zero.",
+        ]),
+        "query": string("search: only what to look for."),
+        "app": string("search: Spotify or Music."),
+      ], required: ["action"]),
+    access: .background)
 
   public static let openURL = ToolDefinition(
     name: "open_url",
@@ -130,7 +168,7 @@ public enum ToolCatalog {
   public static let annotate = ToolDefinition(
     name: "annotate",
     description:
-      "Draw on the user's screen to point something out or explain it. The marks stay until cleared. Positions are screenshot pixels. circle, rect, highlight and underline take rect; arrow takes from and to (the head is at to); stroke takes points; badge, text, note and pencil take from as their position, the top left corner, plus text (a badge's text is its number). pencil is grey handwriting without paper, about 20 points high, for filling in a page: it stays exactly where you put it. In pencil write 13/25 or (x + 1)/2 for a fraction, 1 2/5 for a mixed one and x^2 or 10^{-3} for powers: they appear as a real fraction with a horizontal line, about 40 points high, and as small raised numbers. Write a calculation of several lines as one pencil text with line breaks. Put text and notes where the screen is empty, never over words or controls, and use an arrow to connect them to what they're about. It's for pointing and labelling only. For anything to look at, such as a picture, a decoration, a chart, a character or lettering, use draw. Pictures don't show your drawings; their places are listed with each request. Change existing ones with edit_drawing instead of drawing them again.",
+      "Draw on the user's screen to point something out or explain it. The marks stay until cleared. Positions are screenshot pixels. circle, rect, highlight and underline take rect; arrow takes from and to (the head is at to); stroke takes points; badge, text and note take from as their position, the top left corner, plus text (a badge's text is its number). pencil is grey handwriting without paper for filling in a page: give it text and rect, the free place right beside the print it continues, exactly as high as that line of print from top to bottom, with its fractions. It's written just as big and on the same line, so after a printed 1/2 + 3/4 = the rect starts behind the = and is as high as the printed fractions. In pencil write 13/25 or (x + 1)/2 for a fraction, 1 2/5 for a mixed one and x^2 or 10^{-3} for powers: they appear as a real fraction with a horizontal line and as small raised numbers. Write a calculation of several lines as one pencil text with line breaks and a rect as high as all of them. Put text and notes where the screen is empty, never over words or controls, and use an arrow to connect them to what they're about. It's for pointing and labelling only. For anything to look at, such as a picture, a decoration, a chart, a character or lettering, use draw. Pictures don't show your drawings; their places are listed with each request. Change existing ones with edit_drawing instead of drawing them again.",
     inputSchema: object(
       [
         "shapes": .object([
@@ -186,7 +224,7 @@ public enum ToolCatalog {
   public static let editDrawing = ToolDefinition(
     name: "edit_drawing",
     description:
-      "Change drawings that are on screen, in place: move, resize, turn or recolour them. Use it for requests like \"a bit more to the right\", \"bigger\", \"into the corner\" or \"make it blue\". A bit is about 40 pixels. A group moves as one object.",
+      "Change drawings that are on screen, in place: move, resize, turn or recolour them, or let them fly. Use it for requests like \"a bit more to the right\", \"bigger\", \"into the corner\", \"make it blue\" or \"let it fly across the screen\". A bit is about 40 pixels. A group moves as one object.",
     inputSchema: object(
       [
         "names": .object([
@@ -200,6 +238,21 @@ public enum ToolCatalog {
         "rotate": .object(["type": "number", "description": "Degrees clockwise."]),
         "color": string("New colour of lines and text."),
         "fill": string("New fill of shapes, or colour behind text."),
+        "path": .object([
+          "type": "array",
+          "items": .object(["type": "array", "items": .object(["type": "number"])]),
+          "description":
+            "Animates it: flies smoothly from where it is through these [x, y] points. Three to eight make a good curve, a loop or an orbit. Points beyond the edges let it leave or come back.",
+        ]),
+        "seconds": .object([
+          "type": "number", "description": "How long the flight takes. 3 if left out.",
+        ]),
+        "repeat": .object(["type": "boolean", "description": "Flies the path again and again."]),
+        "front": .object([
+          "type": "string", "enum": .array(Flight.Front.allCases.map { .string($0.rawValue) }),
+          "description":
+            "Where its nose points as drawn, such as up for a rocket. It then flies nose first. Leave out for things without one.",
+        ]),
         "turn": numbers(
           "[around, tilt] in degrees, for 3D objects: how much further its front turns to the right and its top leans towards the viewer. [180, 0] shows the back."
         ),

@@ -6,6 +6,8 @@ import WingsuitCore
 struct InstantGrammar: Sendable {
   /// Finds an app by name. Only certain matches count here.
   var resolve: @Sendable (String) -> AppCandidate?
+  /// Whether "skip to 1:20" is about a player that can be told so.
+  var canSeek: @Sendable () -> Bool = { false }
 
   func parse(_ text: String) -> InstantParse? {
     guard text.count <= 400 else { return nil }
@@ -72,6 +74,15 @@ struct InstantGrammar: Sendable {
     let essential = texts.filter { !Self.articles.contains($0) }
     if let fixed = Self.phrases[essential.joined(separator: " ")] { return fixed }
     if let volume = VolumeGrammar.command(essential) { return volume }
+    if let (range, app) = MediaGrammar.search(texts) {
+      return .media(.search(sentence.text(of: words[range]), app: app))
+    }
+    if let media = MediaGrammar.command(essential) {
+      // "Next song" is a key on the keyboard. A time, or only "next", may be about something else.
+      let isKey = [.next, .previous].contains(media) && essential.count > 1
+      if isKey || canSeek() { return .media(media) }
+    }
+    if let kept = keptApps(texts, words, in: sentence) { return .quitAll(except: kept) }
     guard let verb = texts.first else { return nil }
     switch verb {
     case "scroll": return scroll(Array(essential.dropFirst()))
@@ -82,6 +93,46 @@ struct InstantGrammar: Sendable {
     case "type": return type(words, in: sentence)
     default: return app(words, texts, in: sentence)
     }
+  }
+
+  /// "Close every app", "quit everything except Spotify and Mail". Nil when it's about something else.
+  private func keptApps(
+    _ texts: [String], _ words: [Words.Word], in sentence: Words
+  ) -> [AppCandidate]? {
+    guard let verb = texts.first,
+      ["close", "quit", "exit", "kill", "beende", "schliesse"].contains(verb)
+    else { return nil }
+    let split = texts.firstIndex { ["except", "but", "apart", "besides", "ausser"].contains($0) }
+    let what = texts[1..<(split ?? texts.count)].filter {
+      ![
+        "of", "my", "the", "open", "running", "other", "down", "out", "at", "once", "these",
+        "those",
+      ].contains($0)
+    }
+    guard
+      [
+        ["everything"], ["all"], ["all", "apps"], ["every", "app"], ["every", "single", "app"],
+        ["all", "applications"], ["every", "application"], ["all", "programs"], ["apps"], ["alles"],
+        ["alle", "apps"], ["alle", "programme"],
+      ].contains(what)
+    else { return nil }
+    guard let split else { return [] }
+    var kept: [AppCandidate] = []
+    var start = split + 1
+    while start < texts.count, ["for", "from"].contains(texts[start]) { start += 1 }
+    var end = start
+    while end <= texts.count {
+      if end == texts.count || Self.connectors.contains(texts[end]) || texts[end] == "or" {
+        if end > start {
+          // An app it doesn't know must not be closed by mistake.
+          guard let app = resolve(sentence.text(of: words[start..<end])) else { return nil }
+          kept.append(app)
+        }
+        start = end + 1
+      }
+      end += 1
+    }
+    return kept.isEmpty ? nil : kept
   }
 
   private func app(

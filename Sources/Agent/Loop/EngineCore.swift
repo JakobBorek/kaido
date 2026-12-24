@@ -77,6 +77,15 @@ actor EngineCore {
   /// lets a task go on with the wrong thing. Only the user's own words get here, never the screen's.
   private func remember(_ text: String, during runner: TaskRunner?) async -> String {
     if let rest = learnWord(text) { return rest }
+    var text = text
+    if let request = ModelWish(text), dependencies.safety.containsSecret(text) == nil {
+      let answer = changeModel(request.kind)
+      guard !request.rest.isEmpty else {
+        dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
+        return ""
+      }
+      text = request.rest
+    }
     lastWords = text
     guard var wish = MemoryRequest(text) else { return text }
     var settings = dependencies.settings.current
@@ -118,6 +127,38 @@ actor EngineCore {
     }
     dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
     return rest
+  }
+
+  /// The user's own words, so it's their change to the settings. Whatever begins from now on uses it.
+  private func changeModel(_ wish: ModelWish.Kind) -> String {
+    var settings = dependencies.settings.current
+    let answer = settings.applyModel(wish)
+    let model = settings.claudeModel
+    if model != dependencies.settings.current.claudeModel {
+      dependencies.settings.update { $0.claudeModel = model }
+    }
+    return answer
+  }
+
+  /// "Compare these hotels, and use a better model for it."
+  private func hear(_ request: ModelWish, _ update: TranscriptUpdate) async {
+    let answer = changeModel(request.kind)
+    var begun = speech.task
+    // What was begun before the sentence was over begins anew, with the new model.
+    if let id = begun, let runner = runners[id], await runner.hasDoneNothing {
+      begun = nil
+      await runner.stop(.replaced)
+    }
+    let isNew = begun == nil
+    speech.task = begun
+    if isNew, !request.rest.isEmpty {
+      let id = await submit(
+        TaskRequest(text: request.rest, origin: .voice, createdAt: update.at))
+      await runners[id]?.setStatus(answer)
+    } else {
+      dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
+    }
+    await endSpeech()
   }
 
   /// "Learn the word Kaido", "no, I said Kaido". Nil when it's about something else, otherwise what's left to
@@ -167,7 +208,8 @@ actor EngineCore {
         charge: { [weak self] event in Task { await self?.charge(event) } },
         maySpend: { [weak self] in await self?.maySpend() ?? true },
         needsPermission: { [weak self] in Task { await self?.watchPermissions() } },
-        paused: { [weak self] in Task { await self?.restScreenSoon() } }))
+        paused: { [weak self] in Task { await self?.restScreenSoon() } },
+        touched: { [weak self] in Task { await self?.userTookOver() } }))
     runners[id] = runner
     order.append(id)
     setFocus(id)
@@ -232,6 +274,17 @@ actor EngineCore {
   func transcript(of id: TaskID) async -> ChatTranscript? {
     if let runner = runners[id] { return await runner.transcript() }
     return transcripts[id]
+  }
+
+  /// Everything since the start, the newest first.
+  func allTranscripts() async -> [ChatTranscript] {
+    var all = transcripts
+    for (id, runner) in runners { all[id] = await runner.transcript() }
+    return all.values.sorted { Self.lastWord($0) > Self.lastWord($1) }
+  }
+
+  private static func lastWord(_ transcript: ChatTranscript) -> Date {
+    transcript.messages.last?.at ?? .distantPast
   }
 
   private func isActive(_ id: TaskID) -> Bool {
@@ -316,7 +369,8 @@ actor EngineCore {
     dependencies.events.send(.taskRemoved(id))
     // Text only, but it shouldn't pile up either.
     if transcripts.count > 50 {
-      for old in transcripts.keys.prefix(transcripts.count - 50) where runners[old] == nil {
+      let oldest = transcripts.sorted { Self.lastWord($0.value) < Self.lastWord($1.value) }
+      for (old, _) in oldest.prefix(transcripts.count - 50) where runners[old] == nil {
         transcripts[old] = nil
       }
     }
@@ -485,6 +539,13 @@ actor EngineCore {
       dependencies.events.send(.quitRequested)
       return
     }
+    if let request = ModelWish(update.text),
+      dependencies.safety.containsSecret(update.text) == nil
+    {
+      guard update.isFinal else { return }
+      return await hear(request, update)
+    }
+    if speech.started == nil, !update.isFinal, ModelWish.mayBegin(update.text) { return }
     let running = focused.flatMap { isActive($0) ? runners[$0] : nil }
 
     if let running, speech.started == nil {

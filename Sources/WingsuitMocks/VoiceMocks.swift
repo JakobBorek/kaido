@@ -198,6 +198,11 @@ public final class MockAppCatalog: AppCataloging {
   }
 
   public func quit(_ app: AppCandidate) async throws { quitApps.update { $0.append(app.name) } }
+  public func quitAll(except kept: [AppCandidate]) async -> (closed: [String], open: [String]) {
+    let gone = apps.value.map(\.name).filter { name in !kept.contains { $0.name == name } }
+    quitApps.update { $0 += gone }
+    return (gone, [])
+  }
   public func openURL(_ url: URL) async throws { openedURLs.update { $0.append(url) } }
   public func refresh() async {}
 }

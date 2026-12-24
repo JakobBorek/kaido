@@ -13,6 +13,8 @@ public protocol AppWindows: AnyObject {
   func showOnboarding()
   func openSettings()
   func openChat(_ transcript: ChatTranscript)
+  /// Everything done before. The newest first.
+  func openHistory(_ recent: [ChatTranscript])
   func openLogFolder()
   func showDockIcon(_ visible: Bool)
 }
@@ -156,6 +158,7 @@ public final class AppCoordinator {
   func applySettings(_ settings: WingsuitSettings) {
     state.corner = settings.barCorner
     state.spot = settings.barSpot
+    state.showsOwnWords = settings.showsOwnWords
     windows.showDockIcon(settings.showsDockIcon)
     if settings.shortcut != registeredShortcut {
       do {

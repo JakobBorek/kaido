@@ -34,7 +34,7 @@ struct PromptTests {
 
   @Test func promptsAreShortAndClean() {
     // About 1,400 tokens. It's cached, but the model still has to keep all of it in mind.
-    #expect(Prompts.agent.count < 6_700)
+    #expect(Prompts.agent.count < 7_300)
     #expect(Prompts.assistant.count < 1_000)
     for prompt in [Prompts.agent, Prompts.assistant, Prompts.compaction, Prompts.afterRefusal] {
       #expect(!prompt.contains("\\"))

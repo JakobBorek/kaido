@@ -9,12 +9,15 @@ public final class MockActuator: Actuating {
   /// Thrown by the next actions, one each.
   public let errors = Locked<[ActuationError]>([])
   public let interruptions = Locked(0)
+  /// Counts up as each action begins.
+  public let begun = Locked(0)
   private let location = Locked<ScreenPoint?>(nil)
 
   public init(duration: Duration = .zero) { self.duration = Locked(duration) }
 
   public func perform(_ action: InputAction, speed: ActionSpeed) async throws -> ActuationReceipt {
     let start = MonotonicTime.now()
+    begun.update { $0 += 1 }
     if let error = errors.update({ $0.isEmpty ? nil : $0.removeFirst() }) { throw error }
     let before = interruptions.value
     let end = start + duration.value
@@ -62,7 +65,8 @@ public final class MockTakeoverMonitor: TakeoverMonitoring {
 
   /// The user touches the mouse or keyboard.
   public func simulate(_ input: UserInput) {
-    idle.value = .zero
+    // As in the real monitor: moving the pointer isn't touching anything.
+    if input.kind != .mouseMoved { idle.value = .zero }
     // As in the real monitor: only a press takes over.
     switch input.kind {
     case .mouseDown, .mouseDragged, .keyDown(_, _, isRepeat: false): handler.withLock { $0 }?(input)

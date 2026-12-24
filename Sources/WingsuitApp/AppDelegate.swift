@@ -43,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let windows = MacWindows(
       onboarding: { [weak self] in self?.showSetup() },
       settings: { [weak self] in self?.setup.settings.show() },
-      chat: { [weak self] in self?.chat?.open($0) })
+      chat: { [weak self] in self?.chat?.open($0) },
+      history: { [weak self] in self?.chat?.openHistory($0) })
     self.windows = windows
     let parts = dependencies(reviews: windows.reviewPresenter)
     (events, usage, log, safety) = (parts.events, parts.usage, parts.log, parts.safety)

@@ -48,7 +48,11 @@ struct TakeoverLogic: Sendable {
   var textFieldHasDraft = false {
     didSet { if textFieldHasDraft { firstEscapeAt = nil } }
   }
+  /// The last press, key, drag or turn of the wheel. Moving the pointer doesn't count: people do that all the time, and
+  /// it kept tasks waiting for as long as somebody looked around.
   private(set) var lastInputAt: MonotonicTime?
+  /// A button is down.
+  private(set) var isHolding = false
   /// The last click or key. The pointer doesn't count.
   private var lastTouchAt: MonotonicTime?
   private var isArmed = true
@@ -70,9 +74,10 @@ struct TakeoverLogic: Sendable {
     switch event.kind {
     case .moved(let distance):
       // The pointer passes over the screen all the time. That stopped tasks nobody wanted to stop.
-      isActivity = travelsFarEnough(distance, at: event.at)
-      startsTakeover = false
+      if travelsFarEnough(distance, at: event.at) { verdict.insert(.activity) }
+      return verdict
     case .dragged, .mouseDown:
+      isHolding = true
       (isActivity, startsTakeover) = (true, true)
     case .scrolled(let dx, let dy, let isMomentum):
       isActivity = !isMomentum && (dx != 0 || dy != 0)
@@ -83,12 +88,14 @@ struct TakeoverLogic: Sendable {
       // Half of a shortcut, perhaps the app's own.
       (isActivity, startsTakeover) = (true, false)
     case .mouseUp, .keyUp:
+      if case .mouseUp = event.kind { isHolding = false }
       // Letting go ends something that already counted.
       (isActivity, startsTakeover) = (true, false)
     }
     guard isActivity else { return verdict }
 
-    lastInputAt = max(event.at, lastInputAt ?? event.at)
+    // A click on the app's own window, such as Approve, isn't a hand it has to wait for.
+    if !event.isForUs { lastInputAt = max(event.at, lastInputAt ?? event.at) }
     verdict.insert(.activity)
     if startsTakeover, !event.isForUs {
       let wasQuiet = lastTouchAt.map { event.at - $0 >= Self.quietSpell } ?? true

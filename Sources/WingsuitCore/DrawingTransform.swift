@@ -89,6 +89,11 @@ public struct DrawingEdit: Sendable, Hashable {
   public var around: Double
   public var tilt: Double
   public var spins: Bool?
+  /// Points it flies through, from where it is.
+  public var path: [ImagePoint]?
+  public var seconds = 3.0
+  public var repeats = false
+  public var front: Flight.Front?
 
   public init(
     names: [String]? = nil, moveX: Double = 0, moveY: Double = 0, center: ImagePoint? = nil,

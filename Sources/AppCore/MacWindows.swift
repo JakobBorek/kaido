@@ -14,16 +14,19 @@ public final class MacWindows: AppWindows {
   private let onboarding: () -> Void
   private let settings: () -> Void
   private let chat: (ChatTranscript) -> Void
+  private let history: ([ChatTranscript]) -> Void
   /// Opens the list of versions.
   public var openUpdates: () -> Void = {}
 
   public init(
     onboarding: @escaping () -> Void, settings: @escaping () -> Void,
-    chat: @escaping (ChatTranscript) -> Void
+    chat: @escaping (ChatTranscript) -> Void,
+    history: @escaping ([ChatTranscript]) -> Void = { _ in }
   ) {
     self.onboarding = onboarding
     self.settings = settings
     self.chat = chat
+    self.history = history
   }
 
   public func install(actions: ShellActions) {
@@ -50,6 +53,7 @@ public final class MacWindows: AppWindows {
   public func showOnboarding() { onboarding() }
   public func openSettings() { settings() }
   public func openChat(_ transcript: ChatTranscript) { chat(transcript) }
+  public func openHistory(_ recent: [ChatTranscript]) { history(recent) }
   public func openLogFolder() { NSWorkspace.shared.open(AppPaths.logs) }
   public func showDockIcon(_ visible: Bool) { dock.setVisible(visible) }
 

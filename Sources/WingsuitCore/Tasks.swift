@@ -162,6 +162,12 @@ public protocol AgentControlling: Sendable {
 
   /// The task as a plain text conversation, for "Open in chat". Nil when the task is unknown.
   func transcript(of task: TaskID) async -> ChatTranscript?
+  /// Everything since the app was opened, the newest first.
+  func transcripts() async -> [ChatTranscript]
+}
+
+extension AgentControlling {
+  public func transcripts() async -> [ChatTranscript] { [] }
 }
 
 public struct ChatTranscript: Sendable, Hashable, Codable, Identifiable {

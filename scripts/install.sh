@@ -1,8 +1,9 @@
 #!/bin/bash
-# Installs "$APP" into /Applications and opens it. Builds it first when it's missing.
+# Installs "$APP" into /Applications and opens it. Builds it first when it's missing or older than the last commit.
 source "$(dirname "$0")/lib.sh"
 cd "$ROOT"
-[[ -d "$APP" ]] || scripts/build_app.sh --release
+built="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Contents/Info.plist" 2>/dev/null || echo 0)"
+[[ "$built" == "$(git rev-list --count HEAD)" ]] || scripts/build_app.sh --release
 target=/Applications/$APP_NAME.app
 if pgrep -f "$target/Contents/MacOS/Wingsuit" >/dev/null; then
   say "Quitting the running copy"

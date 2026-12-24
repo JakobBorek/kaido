@@ -66,6 +66,8 @@ public protocol SpeculativeStarting: Sendable {
 public enum InstantCommand: Sendable, Hashable {
   case openApp(AppCandidate)
   case quitApp(AppCandidate)
+  /// Every app with a window or a Dock icon, apart from these.
+  case quitAll(except: [AppCandidate])
   case closeTab, closeWindow, newTab, newWindow
   case reload, goBack, goForward
   case scroll(ScrollDirection, pages: Double)
@@ -77,6 +79,7 @@ public enum InstantCommand: Sendable, Hashable {
   /// 0 to 100, and points up or down.
   case setVolume(percent: Int)
   case changeVolume(points: Int)
+  case media(MediaCommand)
   case playPause
   case type(String)
   /// xdotool style, as in `ComputerAction.key`.
@@ -103,8 +106,8 @@ public enum InstantCommand: Sendable, Hashable {
     case .minimizeWindow: "super+m"
     case .takeScreenshot: "shift+super+3"
     case .press(let chord): chord
-    case .openApp, .quitApp, .scroll, .find, .type, .volumeUp, .volumeDown,
-      .setVolume, .changeVolume, .mute, .unmute, .playPause, .clearDrawings:
+    case .openApp, .quitApp, .quitAll, .scroll, .find, .type, .volumeUp, .volumeDown,
+      .setVolume, .changeVolume, .media, .mute, .unmute, .playPause, .clearDrawings:
       nil
     }
   }
@@ -112,7 +115,8 @@ public enum InstantCommand: Sendable, Hashable {
   /// Works without any permission: it never touches another app's window or posts a key.
   package var worksDuringSetup: Bool {
     switch self {
-    case .openApp, .volumeUp, .volumeDown, .setVolume, .changeVolume, .mute, .unmute, .playPause:
+    case .openApp, .volumeUp, .volumeDown, .setVolume, .changeVolume, .mute, .unmute, .playPause,
+      .media:
       true
     default: false
     }
@@ -122,15 +126,11 @@ public enum InstantCommand: Sendable, Hashable {
   /// may still come "to forty percent".
   package var requiresFinalSpeech: Bool {
     switch self {
-    case .press, .type, .find, .quitApp, .volumeUp, .volumeDown, .setVolume, .changeVolume: true
+    case .press, .type, .find, .quitApp, .quitAll, .volumeUp, .volumeDown, .setVolume,
+      .changeVolume, .media:
+      true
     default: false
     }
-  }
-
-  /// Must go through the review gate first.
-  public var needsReview: Bool {
-    if case .quitApp = self { return true }
-    return false
   }
 }
 
@@ -167,7 +167,7 @@ public protocol InstantHandling: Sendable {
   /// the model: a wrong instant action is worse than a slower right one. Under 5 ms.
   func parse(_ text: String) -> InstantParse?
 
-  /// Runs it. The caller has already cleared commands with `needsReview` through the gate.
+  /// Runs it. The caller has already cleared what `safetyInput` returns.
   func execute(_ command: InstantCommand) async throws
 }
 
@@ -190,6 +190,10 @@ public protocol AppCataloging: Sendable {
 
   /// Asks the app to quit, as ⌘Q would, so it can still ask about unsaved work.
   func quit(_ app: AppCandidate) async throws
+
+  /// Asks every app to quit at once, whether it can be seen or not. The Finder and Wingsuit stay. Returns the
+  /// names of those that are gone and of those still open, usually with a question about unsaved work.
+  func quitAll(except kept: [AppCandidate]) async -> (closed: [String], open: [String])
 
   func openURL(_ url: URL) async throws
 

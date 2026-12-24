@@ -62,10 +62,19 @@ public final class ShellState {
   public var heard: String?
   /// What the user said or typed last. It stays on top of the answer, so it's clear what is being answered.
   public var said: String?
+  /// How often the user has said or typed something, and how often they had when the answer came. An answer to older
+  /// words goes as soon as something happens about the new ones.
+  private var spoken = 0
+  private var answered = 0
+  /// Whether the user wants to see their own words at all (Settings → General).
+  public var showsOwnWords = false
 
   // Tasks
   public var tasks: [TaskSnapshot] = []
   public var focusedTaskID: TaskID?
+
+  /// The finished task whose result has been on the screen long enough.
+  var readTaskID: TaskID?
 
   // Cards
   public var reply: Reply?
@@ -102,6 +111,8 @@ public final class ShellState {
       case .acting: return .acting
       // It listens for the answer, so it looks like it.
       case .paused(.waitingForAnswer) where isListening && !isMuted: return .listening
+      // It goes on by itself in a moment, so nothing about it looks stopped.
+      case .paused(.userTookOver): return .acting
       case .paused: return .paused
       case .needsReview: return .needsReview
       case .finished, .stopped, .failed: break
@@ -113,8 +124,9 @@ public final class ShellState {
   /// Stop is shown only while something runs.
   public var showsStop: Bool { hasRunningTask }
 
+  /// While the user has the mouse it goes on by itself, so there's nothing to press.
   public var showsContinue: Bool {
-    if case .paused = focusedTask?.state { return true }
+    if case .paused(let reason) = focusedTask?.state { return reason != .userTookOver }
     return false
   }
 
@@ -122,7 +134,9 @@ public final class ShellState {
   public var statusLine: String {
     if isRecording { return "Watching you. Say “done” at the end" }
     if isDictating { return isMuted ? "Muted. ⌥M goes on" : "Writing what you say. ⌥D ends it" }
-    guard let task = focusedTask else { return isListening && !isMuted ? "Listening" : "" }
+    guard let task = focusedTask, !(task.state.isTerminal && task.id == readTaskID) else {
+      return isListening && !isMuted ? "Listening" : ""
+    }
     switch task.state {
     case .queued: return "Waiting for another task"
     case .thinking: return withStep(task.statusLine.isEmpty ? "Thinking" : task.statusLine, task)
@@ -138,7 +152,7 @@ public final class ShellState {
 
   public static func describe(_ reason: PauseReason) -> String {
     switch reason {
-    case .userTookOver: "Paused. Click me to go on"
+    case .userTookOver: "Waiting for you"
     case .userPaused: "Paused"
     case .budget: "Paused at half your weekly budget"
     case .waitingForAnswer: "Waiting for your answer"
@@ -172,6 +186,7 @@ public final class ShellState {
       guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
       tasks[index] = task
       if task.state.isTerminal, question?.task == task.id { question = nil }
+      if task.state.isRunning { clearOldAnswer() }
       // The words weren't meant for the app.
       if task.id == focusedTaskID, task.state == .finished(summary: "") { said = nil }
     case .taskRemoved(let id):
@@ -182,6 +197,7 @@ public final class ShellState {
     case .reply(let id, let reply):
       self.reply = reply
       replyTaskID = id
+      answered = spoken
     case .question(let id, let text): question = PendingQuestion(task: id, text: text)
     case .reviewOpened(let session):
       if session.outcomeIfResolved == nil && !reviews.contains(where: { $0.id == session.id }) {
@@ -204,6 +220,17 @@ public final class ShellState {
     }
   }
 
+  /// Something new from the user, spoken or typed.
+  public func userSaid(_ words: String) {
+    said = words
+    spoken += 1
+  }
+
+  private func clearOldAnswer() {
+    guard spoken > answered, reply != nil else { return }
+    (reply, replyTaskID) = (nil, nil)
+  }
+
   private func apply(_ event: VoiceEvent) {
     switch event {
     case .listening(let isListening):
@@ -223,7 +250,10 @@ public final class ShellState {
       if update.isFinal {
         // From here on the words belong to the request. Left as live speech, they once hid every answer.
         transcript = nil
-        if !update.text.isEmpty { (heard, said) = (update.text, update.text) }
+        if !update.text.isEmpty {
+          heard = update.text
+          userSaid(update.text)
+        }
       }
     case .speechStarted, .speechEnded, .speaking, .bargeIn: break
     case .failed(let error):
@@ -262,6 +292,8 @@ public struct ShellActions {
   public var dismissReply: () -> Void = {}
   public var resolveBudget: (_ continuing: Bool) -> Void = { _ in }
   public var openSettings: () -> Void = {}
+  /// Everything that was said and done before.
+  public var openHistory: () -> Void = {}
   /// The user dragged the bar to a corner, or to any other spot.
   public var moved: (BarCorner, BarSpot?) -> Void = { _, _ in }
   /// The keyboard button: the field opens and the microphone goes off.

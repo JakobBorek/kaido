@@ -235,7 +235,6 @@ extension LoopTuning {
   /// are far away, so only the waits that belong to the behaviour are left.
   static var patient: LoopTuning {
     var tuning = LoopTuning()
-    tuning.resumesAfterTouch = true
     tuning.targetLookup = .seconds(6000)
     tuning.snapshot = .seconds(6000)
     tuning.textRecognition = .seconds(6000)

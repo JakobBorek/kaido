@@ -9,10 +9,6 @@ protocol SoundOutput: Sendable {
   func setMuted(_ isMuted: Bool) throws
 }
 
-protocol MediaControlling: Sendable {
-  func playPause() throws
-}
-
 /// The volume of whatever the Mac is playing through. Needs no permission.
 struct SystemSoundOutput: SoundOutput {
   func changeVolume(by step: Float) throws {
@@ -75,25 +71,6 @@ struct SystemSoundOutput: SoundOutput {
   private func check(_ status: OSStatus) throws {
     guard status == noErr else {
       throw ActuationError.failed("This speaker sets its own volume. macOS can't change it.")
-    }
-  }
-}
-
-/// The play key, which reaches whichever app is playing.
-struct SystemMediaKeys: MediaControlling {
-  func playPause() throws {
-    guard CGPreflightPostEventAccess() else { throw ActuationError.notPermitted }
-    let playKey = 16
-    for (state, flags) in [(0xA, 0xA00), (0xB, 0xB00)] {
-      let event = NSEvent.otherEvent(
-        with: .systemDefined, location: .zero, modifierFlags: .init(rawValue: UInt(flags)),
-        timestamp: 0, windowNumber: 0, context: nil, subtype: 8,
-        data1: (playKey << 16) | (state << 8), data2: -1)
-      guard let cgEvent = event?.cgEvent else {
-        throw ActuationError.failed("The play key couldn't be pressed.")
-      }
-      cgEvent.setIntegerValueField(.eventSourceUserData, value: SyntheticEvent.tag)
-      cgEvent.post(tap: .cghidEventTap)
     }
   }
 }

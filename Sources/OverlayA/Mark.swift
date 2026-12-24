@@ -127,6 +127,17 @@ final class Mark {
     return local
   }
 
+  /// Each step is measured from where the drawing is now.
+  func fly(_ steps: [DrawingTransform], seconds: Double, repeats: Bool, on screen: OverlayScreen) {
+    guard !steps.isEmpty else { return }
+    let start = annotation.transform
+    let way = steps.map { step in
+      annotation.transform = start.then(step)
+      return placement(on: screen)
+    }
+    layer?.fly(way, seconds: seconds, repeats: repeats)
+  }
+
   func glide(to transform: DrawingTransform, on screen: OverlayScreen, animated: Bool) {
     annotation.transform = transform
     spatial?.resize(to: zoom)
@@ -149,8 +160,12 @@ final class Mark {
   ) -> MarkArt {
     let margin = MarkArt.paperMargin
     let area = screen.textArea
+    // A pencil with a place of its own is as high as that place.
+    let place: CGRect? =
+      if annotation.kind == .pencil, case .rect(let rect) = geometry { rect } else { nil }
     let lettering = Lettering(
       annotation.text ?? "", style: annotation.letteringStyle, id: annotation.id,
+      height: place?.height,
       fitting: CGSize(
         width: area.width - 2 * margin.width, height: area.height - 2 * margin.height),
       scale: screen.display.scale)
@@ -158,7 +173,8 @@ final class Mark {
       width: lettering.size.width + 2 * margin.width,
       height: lettering.size.height + 2 * margin.height)
     let corner = geometry.corner
-    let wanted = CGPoint(x: corner.x - margin.width, y: corner.y - margin.height)
+    let top = place.map { $0.midY - lettering.size.height / 2 } ?? corner.y
+    let wanted = CGPoint(x: corner.x - margin.width, y: top - margin.height)
     // An answer belongs exactly where it was put. Only another line of handwriting pushes it down, because
     // fractions are taller than whoever placed the lines thought.
     let origin =

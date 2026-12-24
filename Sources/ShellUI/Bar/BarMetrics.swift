@@ -65,6 +65,8 @@ struct BarMetrics: Equatable {
   static let gap = 6.0
   static let recordingDot = 6.0
   var chipHeight: CGFloat { max(28, Self.lineHeight(of: chipFont) + 12) }
+  /// The round button beside what's going on.
+  var roundAction: CGFloat { 22 * chipScale }
   var chipIcon: CGFloat { 16 * chipScale }
   var chipRing: CGFloat { 14 * chipScale }
   private var chipScale: CGFloat { min(chipFont.pointSize / BarMetrics().chipFont.pointSize, 2) }

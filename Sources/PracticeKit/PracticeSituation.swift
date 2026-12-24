@@ -214,10 +214,8 @@ struct PracticeSituation: Sendable {
         let count = cast.count
         try? await Task.sleep(for: .milliseconds(900))
         if cast.count != count { cast.remarks.append("clicked while the user had the mouse") }
+        // Going on is its own business, without a button.
         cast.takeover.idle.value = .seconds(5)
-        try? await Task.sleep(for: .milliseconds(400))
-        if cast.count != count { cast.remarks.append("went on by itself after a click") }
-        await cast.engine.resume(nil)
         await cast.wait("the end", 10) { cast.isOver }
       }
     ) { cast in cast.count == 12 && cast.isFinished ? [] : ["Count is \(cast.count)"] },

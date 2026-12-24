@@ -1,6 +1,23 @@
 {
   "releases": [
     {
+      "version": "1.1.0",
+      "build": 290,
+      "date": "2026-12-24",
+      "notes": [
+        "Shows live what it’s doing, with one button to pause and go on.",
+        "Keeps working while you use the mouse.",
+        "Closes every app at once, skips to any time in a song and switches the model when you ask.",
+        "Takes the music your Mac plays out of what it hears.",
+        "Drawings can fly, handwriting is as big as the exercise, and answers go away by themselves."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.1.0/Kaido-1.1.0.zip",
+      "size": 16658251,
+      "sha256": "2307f16d52e5632c3624a15a59808fddc436a439bff45d40ccd173c099af875f",
+      "minimumSystem": "26.0",
+      "dmgSize": 15195127
+    },
+    {
       "version": "1.0.1",
       "build": 262,
       "date": "2026-12-24",

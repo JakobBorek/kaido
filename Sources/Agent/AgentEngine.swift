@@ -88,6 +88,8 @@ public final class AgentEngine: AgentControlling {
     await core.transcript(of: task)
   }
 
+  public func transcripts() async -> [ChatTranscript] { await core.allTranscripts() }
+
   /// Stops the hands before anything else, from whatever thread this is called on. The actors catch
   /// up afterwards.
   private static func stop(

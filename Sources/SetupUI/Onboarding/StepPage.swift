@@ -63,7 +63,7 @@ struct StepPage: View {
     case .screenRecording:
       "\(AppIdentity.name) looks at the screen while it works, so it knows where things are. It restarts once after you allow this."
     case .accessibility:
-      "This lets \(AppIdentity.name) use the mouse and keyboard. Move the mouse yourself and it pauses at once."
+      "This lets \(AppIdentity.name) use the mouse and keyboard. Click or type yourself and it waits until you’re done."
     case .microphone:
       "Your voice becomes text on this Mac. Audio is never saved or sent. Typing always works too."
     case .shortcut:

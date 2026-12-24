@@ -21,6 +21,11 @@ struct ShellStateTests {
     #expect(state.statusLine == "Opening Safari · Step 3")
     task.state = .paused(.userTookOver)
     state.apply(.taskChanged(task))
+    #expect(
+      state.phase == .acting && !state.showsContinue,
+      "it goes on by itself, so nothing looks stopped")
+    task.state = .paused(.userPaused)
+    state.apply(.taskChanged(task))
     #expect(state.phase == .paused && state.showsContinue && !state.showsStop)
     task.state = .finished(summary: "Safari is open")
     state.apply(.taskChanged(task))
@@ -44,6 +49,28 @@ struct ShellStateTests {
     task.state = .paused(.userPaused)
     state.apply(.taskChanged(task))
     #expect(state.draft == "and then")
+  }
+
+  /// "It just shows my old response, even though I said something new."
+  @Test func anOldAnswerGoesWhenSomethingNewIsDone() {
+    var task = TaskSnapshot(title: "A", request: "A", state: .thinking)
+    state.apply(.taskAdded(task))
+    state.apply(.reply(task.id, Reply(text: "On the way: found two.")))
+    task.state = .acting
+    state.apply(.taskChanged(task))
+    #expect(state.reply != nil, "it's about what's being done right now")
+    state.apply(.voice(.transcript(.init(utterance: 2, stableText: "take", isFinal: false))))
+    state.apply(.taskChanged(task))
+    #expect(state.reply != nil, "only half a word so far")
+    state.apply(
+      .voice(.transcript(.init(utterance: 2, stableText: "take the first one", isFinal: true))))
+    task.step = 2
+    state.apply(.taskChanged(task))
+    #expect(state.reply == nil && state.replyTaskID == nil)
+    state.apply(.reply(task.id, Reply(text: "Done.")))
+    task.state = .finished(summary: "Done.")
+    state.apply(.taskChanged(task))
+    #expect(state.reply?.text == "Done.")
   }
 
   @Test func mutingSilencesTheOrb() {

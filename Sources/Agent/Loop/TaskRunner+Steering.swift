@@ -169,25 +169,23 @@ extension TaskRunner {
     environment.overlay.send { $0.setMode(.hidden) }
   }
 
-  /// The user has left the mouse and keyboard alone for a while. The task goes on if the screen is
-  /// still what it was working with. Otherwise the user is doing something else, and decides.
+  /// The user has left the mouse and keyboard alone for a moment, so the task goes on. It looks at the screen
+  /// again first, and hears whether something else is there now.
   func userWentQuiet() async {
     guard machine.holds.contains(.userTookOver), let since = takeoverAt else { return }
     let isSame = await isScreenAsBefore(since: since)
     guard machine.holds.contains(.userTookOver), takeoverAt == since,
       dependencies.takeover.idleTime >= tuning.quietAfterTakeover
     else { return }
-    if isSame, tuning.resumesAfterTouch {
-      let seconds = max(1, Int((clock.now() - since).seconds.rounded()))
-      draft.note("the user used the mouse or keyboard for about \(seconds) s, then let go")
-      lift { $0 == .userTookOver }
-    } else {
-      draft.note("the user took over and changed what's on screen, then pressed Continue")
-      sceneBeforeTakeover = nil
-      releaseInput()
-      environment.overlay.send { $0.setMode(.hidden) }
-      publish()
-    }
+    let seconds = max(1, Int((clock.now() - since).seconds.rounded()))
+    draft.note(
+      isSame
+        ? "the user used the mouse or keyboard for about \(seconds) s, then let go"
+        : "the user used the mouse or keyboard for about \(seconds) s and something else is on the screen now. "
+          + "Go on with the task: bring back the app or window you need, and leave alone what they did"
+    )
+    if !isSame { releaseInput() }
+    lift { $0 == .userTookOver }
   }
 
   private func isScreenAsBefore(since time: MonotonicTime) async -> Bool {

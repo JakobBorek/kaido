@@ -31,3 +31,4 @@ film/out/
 site/.vercel/
 site/node_modules/
 film/public/sfx/film.wav
+film/public/mac/

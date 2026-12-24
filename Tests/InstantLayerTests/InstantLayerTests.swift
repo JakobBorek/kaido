@@ -52,6 +52,8 @@ private func describe(_ parse: InstantParse?) -> String {
 
 struct GrammarTests {
   private let grammar = InstantGrammar { index.resolve($0) }
+  /// With a music player that can be told a time.
+  private let player = InstantGrammar(resolve: { index.resolve($0) }, canSeek: { true })
 
   @Test func whatPeopleSayWorks() throws {
     let lines = Phrases.instant.split(separator: "\n")
@@ -85,9 +87,49 @@ struct GrammarTests {
     #expect(times.sorted()[times.count / 2] < 5)
   }
 
-  @Test func quittingNeedsAReviewAndNothingElseDoes() {
-    #expect(grammar.parse("quit Safari")?.command.needsReview == true)
-    #expect(grammar.parse("open Safari")?.command.needsReview == false)
+  /// "When I tell it to close every app, it only closes the ones it can see."
+  @Test func everyAppMeansEveryApp() {
+    for sentence in [
+      "close every app", "Close all apps.", "quit all apps", "close everything", "quit everything",
+      "close all my apps", "please close all the apps", "close every single app",
+    ] {
+      #expect(grammar.parse(sentence)?.command == .quitAll(except: []), "\(sentence)")
+    }
+    for sentence in ["close everything except Safari", "quit all apps but Safari"] {
+      guard case .quitAll(let kept)? = grammar.parse(sentence)?.command else {
+        Issue.record("\(sentence)")
+        continue
+      }
+      #expect(kept.map(\.name) == ["Safari"], "\(sentence)")
+    }
+    // An app it doesn't know must not lead to closing it, too.
+    #expect(grammar.parse("close everything except Frobnicator") == nil)
+  }
+
+  /// "I told it to skip to one minute 20."
+  @Test(arguments: [
+    ("skip to one minute 20", MediaCommand.seek(80)), ("skip to 1:20", .seek(80)),
+    ("Skip to one minute and twenty seconds.", .seek(80)), ("go to 2 minutes", .seek(120)),
+    ("jump to 45 seconds", .seek(45)), ("skip the song to 1:05", .seek(65)),
+    ("skip ahead 30 seconds", .skip(30)), ("go back ten seconds", .skip(-10)),
+    ("rewind 15 seconds", .skip(-15)), ("next song", .next), ("previous song", .previous),
+    ("search for chill music on Spotify", .search("chill music", app: "spotify")),
+  ]) func songsAreMovedBySentence(_ sentence: String, _ command: MediaCommand) {
+    #expect(player.parse(sentence)?.command == .media(command))
+  }
+
+  @Test func withoutAPlayerOnlyTheKeysWork() {
+    #expect(grammar.parse("next song")?.command == .media(.next))
+    #expect(grammar.parse("next") == nil && grammar.parse("skip to 1:20") == nil)
+  }
+
+  @Test func timesInOtherSentencesAreLeftAlone() {
+    for sentence in [
+      "set a timer to 5 minutes", "move the meeting to 3", "go to the second page",
+      "set the alarm to 7", "wait ten seconds", "skip the intro of my essay",
+    ] {
+      #expect(describe(player.parse(sentence)).contains("media") == false, "\(sentence)")
+    }
   }
 }
 
@@ -122,6 +164,10 @@ private final class FakeWorkspace: AppWorkspace {
     log.withLock { $0.append("open \(url)") }
     return true
   }
+  func quitAll(except kept: [AppCandidate]) async -> (closed: [String], open: [String]) {
+    log.withLock { $0.append("quit all but \(kept.map(\.name))") }
+    return (["Painter"], [])
+  }
 }
 
 private final class FakeSound: SoundOutput, MediaControlling {
@@ -131,7 +177,8 @@ private final class FakeSound: SoundOutput, MediaControlling {
     log.withLock { $0.append("to \(Int((level * 100).rounded()))") }
   }
   func setMuted(_ isMuted: Bool) { log.withLock { $0.append(isMuted ? "mute" : "unmute") } }
-  func playPause() { log.withLock { $0.append("play") } }
+  func run(_ command: MediaCommand) async throws { log.withLock { $0.append("\(command)") } }
+  var canSeek: Bool { true }
 }
 
 struct ExecutionTests {
@@ -202,7 +249,11 @@ struct ExecutionTests {
     ] {
       try await commands.execute(command)
     }
-    #expect(sound.log.withLock { $0 } == ["up", "down", "to 40", "down", "mute", "unmute", "play"])
+    #expect(
+      sound.log.withLock { $0 } == ["up", "down", "to 40", "down", "mute", "unmute", "playPause"])
+    try await commands.execute(.media(.seek(80)))
+    #expect(sound.log.withLock { $0.last } == "seek(80.0)")
+    try await commands.execute(.quitAll(except: []))
     try await commands.execute(.clearDrawings)
     #expect(cleared.withLock { $0 } == 1)
   }

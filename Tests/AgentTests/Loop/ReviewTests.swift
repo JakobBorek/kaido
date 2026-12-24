@@ -279,6 +279,7 @@ import WingsuitMocks
     await rig.wait("the three seconds") { session.canApprove }
     #expect(await rig.state(of: task).map(isReviewing) == true)
     try session.approve(via: .approveButton)
+    rig.letGo()
     await rig.wait("the click") { rig.actuator.performed.value.count == 1 }
     let second = await provider.next()
     second.call(.done)

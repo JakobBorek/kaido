@@ -14,11 +14,7 @@ struct BarButtons: View {
   var controls: [BarFocus]
   @Environment(\.displayPreferences) private var preferences
 
-  /// Beside the field, everything there is.
-  static func besideField(_ state: ShellState) -> [BarFocus] {
-    [.microphone] + (state.showsContinue ? [.resume] : []) + (state.showsStop ? [.stop] : [])
-      + [.minimize]
-  }
+  static let besideField: [BarFocus] = [.microphone, .history, .minimize]
 
   var body: some View {
     HStack(spacing: DesignTokens.Space.xs) {
@@ -37,19 +33,15 @@ struct BarButtons: View {
       BarButton(
         model: model, control: .microphone, symbol: microphoneSymbol, label: "Microphone",
         value: microphoneValue, help: microphoneHelp, isQuiet: !state.isListening || state.isMuted)
-    case .resume:
+    case .history:
       BarButton(
-        model: model, control: .resume, symbol: "play.circle.fill", label: "Continue",
-        help: "Continue ⏎", isFilled: true)
-    case .stop:
-      BarButton(
-        model: model, control: .stop, symbol: "stop.circle.fill", label: "Stop",
-        help: "Stop everything \(AppIdentity.name) is doing", isFilled: true)
+        model: model, control: .history, symbol: "clock.arrow.circlepath", label: "History",
+        help: "What we did before", isQuiet: true, scale: 0.96)
     case .minimize:
       BarButton(
-        model: model, control: .minimize, symbol: "xmark", label: "Minimize", help: "Minimize",
+        model: model, control: .minimize, symbol: "xmark", label: "Close", help: "Close",
         isQuiet: true, scale: 0.86)
-    case .chip: EmptyView()
+    case .pause, .resume, .stop, .chip: EmptyView()
     }
   }
 
@@ -82,7 +74,6 @@ struct BarButton: View {
   var label: String
   var value = ""
   var help: String
-  var isFilled = false
   var isQuiet = false
   var scale = 1.0
   @State private var isHovering = false
@@ -96,14 +87,13 @@ struct BarButton: View {
       Image(systemName: symbol)
         .font(
           .system(
-            size: isFilled ? metrics.symbol * 1.55 : metrics.symbol * scale,
-            weight: isFilled ? .regular : .medium)
+            size: metrics.symbol * scale, weight: .medium)
         )
         .contentTransition(preferences.reduceMotion ? .opacity : .symbolEffect(.replace))
         .foregroundStyle(isQuiet && !isHovering ? AnyShapeStyle(.quiet) : AnyShapeStyle(.primary))
         .frame(width: metrics.hitTarget, height: metrics.hitTarget)
     }
-    .buttonStyle(BarButtonStyle(isHovering: isHovering, isFilled: isFilled))
+    .buttonStyle(BarButtonStyle(isHovering: isHovering))
     // Tab works through `BarModel`, whatever the system's keyboard navigation setting is.
     .focusable(false)
     .overlay { FocusRing(shape: .circle, isOn: model.focusedControl == control) }
@@ -117,7 +107,6 @@ struct BarButton: View {
 
 private struct BarButtonStyle: ButtonStyle {
   var isHovering: Bool
-  var isFilled: Bool
   @Environment(\.displayPreferences) private var preferences
 
   func makeBody(configuration: Configuration) -> some View {

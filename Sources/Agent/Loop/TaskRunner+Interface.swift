@@ -18,7 +18,8 @@ extension TaskRunner {
       .findFiles,
       .switchDisplay, .changeVolume:
       true
-    case .requestReview, .openApp, .openURL, .axPress, .axSetValue, .revealInFinder, .attachFile:
+    case .requestReview, .openApp, .quitApps, .media, .openURL, .axPress, .axSetValue,
+      .revealInFinder, .attachFile:
       false
     }
   }
@@ -180,6 +181,17 @@ extension TaskRunner {
       let changes = Dictionary(uniqueKeysWithValues: marks.map { ($0.id, $0.transform.then(step)) })
       environment.overlay.send { $0.transform(changes) }
       area = step.bounds(of: area)
+    }
+    if let path = edit.path {
+      let flight = Flight(
+        points: [area.center] + path.map { geometry.screenPoint(for: $0) }, seconds: edit.seconds,
+        repeats: edit.repeats, front: edit.front)
+      let (ids, middle) = (marks.map(\.id), area.center)
+      environment.overlay.send { $0.fly(ids, around: middle, flight) }
+      return CallOutcome(
+        result: .text(
+          "It's flying\(edit.repeats ? ", again and again" : " for \(Int(edit.seconds.rounded())) s"). The user sees it; nothing to check."
+        ))
     }
     if color != nil || fill != nil {
       let ids = marks.filter { $0.model == nil }.map(\.id)

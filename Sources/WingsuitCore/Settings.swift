@@ -113,6 +113,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var keepsSessionLogs = false
   /// Consent to on-device learning (§5b). Nothing is recorded without it.
   public var isLearningEnabled = false
+  /// Shows what the user said or dictated above the answer. Off: only what the app does and says.
+  public var showsOwnWords = false
   public var barCorner = BarCorner.topCenter
   /// Goes before `barCorner`.
   public var barSpot: BarSpot?
@@ -172,6 +174,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     showsDockIcon = read(.showsDockIcon, defaults.showsDockIcon)
     keepsSessionLogs = read(.keepsSessionLogs, defaults.keepsSessionLogs)
     isLearningEnabled = read(.isLearningEnabled, defaults.isLearningEnabled)
+    showsOwnWords = read(.showsOwnWords, defaults.showsOwnWords)
     barCorner = read(.barCorner, defaults.barCorner)
     barSpot = (try? values.decodeIfPresent(BarSpot.self, forKey: .barSpot)) ?? nil
     annotationColor =

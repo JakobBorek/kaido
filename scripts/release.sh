@@ -82,6 +82,18 @@ if [[ -n "$local" ]]; then
   exit 0
 fi
 
+# A connection that drops in the middle would leave half a version behind. Three good answers in a row, or nothing goes out.
+say "Waiting for a steady connection"
+good=0
+for _ in {1..90}; do
+  if curl -sfo /dev/null --max-time 5 https://api.github.com/zen && curl -sfo /dev/null --max-time 5 https://vercel.com; then
+    good=$((good + 1)); [[ $good -lt 3 ]] || break
+  else good=0; fi
+  sleep 2
+done
+[[ $good -ge 3 ]] || { git clean -fdq site/updates; git checkout -q HEAD -- site/updates; fail "The internet connection isn't steady. Nothing was published."; }
+again() { local n; for n in 1 2 3 4; do "$@" && return 0; say "Once more ($n)"; sleep $((n * 5)); done; return 1; }
+
 git add site/updates && git commit -qm "Publish Kaido $version"
 git archive --worktree-attributes HEAD | tar -x -C "$source_copy"
 scan "$source_copy"
@@ -93,15 +105,15 @@ git -C "$public" pull -q --ff-only 2>/dev/null || true
 rsync -a --delete --exclude .git "$source_copy/" "$public/"
 who="$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
 git -C "$public" add -A
-git -C "$public" -c user.name="Kaido" -c user.email="$who" commit -qm "Kaido $version" -m "$(printf -- '- %s\n' "$@")"
+git -C "$public" diff --cached --quiet || git -C "$public" -c user.name="Kaido" -c user.email="$who" commit -qm "Kaido $version" -m "$(printf -- '- %s\n' "$@")"
 git -C "$public" tag -f "v$version" >/dev/null
-git -C "$public" push -q origin HEAD:main "v$version"
-gh release create "v$version" "$out/Kaido.dmg" "$out/Kaido-$version.zip" --repo "$repo" --title "Kaido $version" \
+again git -C "$public" -c http.postBuffer=200000000 push -q origin HEAD:main "v$version"
+again gh release create "v$version" "$out/Kaido.dmg" "$out/Kaido-$version.zip" --repo "$repo" --title "Kaido $version" \
   --notes "$(printf -- '- %s\n' "$@")" >/dev/null
 
 # Last, so no app ever hears of a version that isn't there yet.
 say "Updating the website"
 npx --yes vercel@latest link --yes --project kaido-assistant --cwd build/site >/dev/null 2>&1
-npx --yes vercel@latest deploy --prod --yes --cwd build/site >/dev/null
+again npx --yes vercel@latest deploy --prod --yes --cwd build/site >/dev/null
 scripts/verify_release.sh
 git push -q origin HEAD "v$version" 2>/dev/null || say "The working repository wasn't pushed."

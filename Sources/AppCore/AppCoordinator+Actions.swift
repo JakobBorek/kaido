@@ -10,7 +10,9 @@ extension AppCoordinator {
     actions.minimize = { [weak self] in self?.minimize() }
     actions.resume = { [weak self] in self?.resume() }
     actions.pause = { [weak self] in
-      guard let self, let task = self.state.focusedTask, task.state.isRunning else { return }
+      guard let self, let task = self.state.focusedTask,
+        task.state.isRunning || task.state == .paused(.userTookOver)
+      else { return }
       Task { await self.agent.pause(task.id, reason: .userPaused) }
     }
     actions.toggleVoice = { [weak self] in self?.toggleVoice() }
@@ -25,6 +27,14 @@ extension AppCoordinator {
       self?.state.replyTaskID = nil
     }
     actions.openSettings = { [weak self] in self?.windows.openSettings() }
+    actions.openHistory = { [weak self] in
+      guard let self else { return }
+      Task {
+        let recent = await self.agent.transcripts()
+        guard self.isSessionActive else { return }
+        self.windows.openHistory(recent)
+      }
+    }
     actions.openInChat = { [weak self] id in
       guard let self else { return }
       Task {
@@ -75,7 +85,7 @@ extension AppCoordinator {
         "This looks like private information. Enter it yourself in the destination app."
       return
     }
-    state.said = text
+    state.userSaid(text)
     let question = state.question
     let generation = commandGeneration
     Task { [weak self] in
@@ -159,7 +169,7 @@ extension AppCoordinator {
     }
     demonstrating = true
     dependencies.session.setDemonstrating(true)
-    state.said = input
+    state.userSaid(input)
     Task { [weak self] in
       guard let self, self.demonstrating, self.canWork else { return }
       do {

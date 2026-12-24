@@ -35,6 +35,10 @@ enum StatusWords {
     case .showModel: return "Building it in 3D"
     case .draw: return "Drawing"
     case .quitSelf: return "Quitting"
+    case .quitApps(let request):
+      return request.isAll
+        ? "Closing your apps" : "Quitting \(request.names.first.flatMap(clean) ?? "an app")"
+    case .media(let command): return doing(.media(command))
     case .changeVolume(.to(let percent)): return "Setting the volume to \(percent) %"
     case .changeVolume(.by(let points)): return points > 0 ? "Turning it up" : "Turning it down"
     case .changeVolume(.muted(let isMuted)): return isMuted ? "Muting" : "Unmuting"
@@ -74,6 +78,7 @@ enum StatusWords {
     switch command {
     case .openApp(let app): "Opening \(clean(app.name) ?? "an app")"
     case .quitApp(let app): "Quitting \(clean(app.name) ?? "an app")"
+    case .quitAll: "Closing your apps"
     case .closeTab: "Closing the tab"
     case .closeWindow: "Closing the window"
     case .newTab: "Opening a tab"
@@ -92,6 +97,12 @@ enum StatusWords {
     case .minimizeWindow: "Minimizing the window"
     case .volumeUp: "Turning it up"
     case .volumeDown: "Turning it down"
+    case .media(.next): "Next song"
+    case .media(.previous): "Previous song"
+    case .media(.playPause): "Play or pause"
+    case .media(.seek(let seconds)): "Skipping to \(time(seconds))"
+    case .media(.skip(let seconds)): seconds > 0 ? "Skipping ahead" : "Going back"
+    case .media(.search(let words, _)): "Searching for \(clean(words) ?? "music")"
     case .setVolume(let percent): "Setting the volume to \(percent) %"
     case .changeVolume(let points): points > 0 ? "Turning it up" : "Turning it down"
     case .mute: "Muting"
@@ -108,11 +119,13 @@ enum StatusWords {
     switch command {
     case .openApp(let app): "Opened \(clean(app.name) ?? "the app")"
     case .quitApp(let app): "Quit \(clean(app.name) ?? "the app")"
+    case .quitAll(let kept): kept.isEmpty ? "Closed all apps" : "Closed all the others"
     case .closeTab: "Closed the tab"
     case .closeWindow: "Closed the window"
     case .newTab: "Opened a tab"
     case .newWindow: "Opened a window"
     case .takeScreenshot: "Took a screenshot"
+    case .media(.seek(let seconds)): "At \(time(seconds))"
     case .setVolume(let percent): "Volume at \(percent) %"
     case .changeVolume(let points): points > 0 ? "\(points) % louder" : "\(-points) % quieter"
     case .volumeUp: "Louder"
@@ -124,9 +137,14 @@ enum StatusWords {
     }
   }
 
+  private static func time(_ seconds: Double) -> String {
+    let whole = Int(seconds.rounded())
+    return "\(whole / 60):\(whole % 60 < 10 ? "0" : "")\(whole % 60)"
+  }
+
   static func paused(_ reason: PauseReason) -> String {
     switch reason {
-    case .userTookOver: "You're driving"
+    case .userTookOver: "Waiting for you"
     case .userPaused: "Paused"
     case .budget: "Half of this week's budget is used"
     case .waitingForAnswer: "Waiting for your answer"

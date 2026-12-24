@@ -310,6 +310,25 @@ public final class InkOverlay: OverlayPresenting {
     marksChanged()
   }
 
+  public func fly(_ ids: [AnnotationID], around middle: ScreenPoint, _ flight: Flight) {
+    // Sixty a second, and no more pictures than a long flight needs.
+    let places =
+      options.reduceMotion
+      ? Array(flight.places(2).suffix(1))
+      : flight.places(min(900, max(2, Int(flight.seconds * 60))))
+    let steps = places.map { place in
+      DrawingTransform(
+        around: middle, degrees: place.degrees, dx: place.center.x - middle.x,
+        dy: place.center.y - middle.y)
+    }
+    for mark in marks where ids.contains(mark.annotation.id) {
+      mark.dismiss?.withdraw()
+      guard let screen = screens[mark.annotation.displayID] else { continue }
+      mark.fly(steps, seconds: flight.seconds, repeats: flight.repeats, on: screen)
+    }
+    marksChanged()
+  }
+
   public func reshape(_ models: [AnnotationID: SpatialModel]) {
     for mark in marks { if let new = models[mark.annotation.id] { mark.reshape(new) } }
   }

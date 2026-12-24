@@ -56,11 +56,19 @@ public final class TakeoverMonitor: TakeoverMonitoring {
   public func stopSignals() -> AsyncStream<StopSignal> { signals.subscribe() }
 
   public var idleTime: Duration {
-    let (last, isRunning) = state.withLock { ($0.logic.lastInputAt, $0.tap?.isRunning ?? false) }
+    let (last, isHolding, isRunning) = state.withLock {
+      ($0.logic.lastInputAt, $0.logic.isHolding, $0.tap?.isRunning ?? false)
+    }
+    if isRunning, isHolding { return .zero }
     if isRunning, let last { return max(.zero, MonotonicTime.now() - last) }
     // Without a tap, ask the system about the hardware itself.
-    guard let any = CGEventType(rawValue: ~0) else { return .zero }
-    return .seconds(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any))
+    let kinds: [CGEventType] = [
+      .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .keyDown, .scrollWheel,
+    ]
+    let seconds = kinds.map {
+      CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0)
+    }
+    return .seconds(seconds.min() ?? 0)
   }
 
   public func setTextFieldHasDraft(_ hasDraft: Bool) {
@@ -93,10 +101,9 @@ public final class TakeoverMonitor: TakeoverMonitoring {
         return (nil, [], [])
       }
       if isPress, type != .keyDown, !observed.isOurs { state.pressIsForUs = isForUs }
-      if case .dragged = observed.kind {
-        observed.isForUs = state.pressIsForUs
-      } else {
-        observed.isForUs = isForUs
+      switch observed.kind {
+      case .dragged, .mouseUp: observed.isForUs = state.pressIsForUs
+      default: observed.isForUs = isForUs
       }
       state.modifiers = observed.modifiers
       let verdict = state.logic.handle(observed)

@@ -18,7 +18,7 @@ public enum AgentTools {
     let definitions: [ToolDefinition] = [
       ToolCatalog.openApp, ToolCatalog.openURL, ToolCatalog.axPress, ToolCatalog.axSetValue,
       ToolCatalog.findFiles, ToolCatalog.revealInFinder, ToolCatalog.attachFile,
-      ToolCatalog.askModel, ToolCatalog.setVolume,
+      ToolCatalog.askModel, ToolCatalog.setVolume, ToolCatalog.quitApp, ToolCatalog.media,
     ]
     return definitions.map { definition in
       Tool(definition: definition) { action, context in
@@ -32,6 +32,36 @@ public enum AgentTools {
             return .failure("\(AppIdentity.name) cannot control itself.")
           }
           try await apps.open(app)
+        case .quitApps(let request):
+          func find(_ names: [String]) -> (found: [AppCandidate], unknown: [String]) {
+            let names = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            return (names.compactMap(apps.resolve), names.filter { apps.resolve($0) == nil })
+          }
+          if request.isAll {
+            let kept = find(request.except)
+            guard kept.unknown.isEmpty else {
+              return .failure(
+                "Nothing was closed: no app is called \(kept.unknown.joined(separator: ", ")).")
+            }
+            let result = await apps.quitAll(except: kept.found)
+            return .text(
+              result.open.isEmpty
+                ? "Closed \(result.closed.count) apps. Nothing else is open."
+                : "Closed \(result.closed.count) apps. Still open, probably with a question about unsaved work for the user: \(result.open.joined(separator: ", "))."
+            )
+          }
+          let wanted = find(request.names)
+          var missing = wanted.unknown
+          for app in wanted.found {
+            guard !isWingsuit(app.name, app.bundleID) else {
+              return .failure("Use quit_yourself for that.")
+            }
+            do { try await apps.quit(app) } catch { missing.append(app.name) }
+          }
+          guard missing.isEmpty else {
+            return .failure("Not running or not found: \(missing.joined(separator: ", ")).")
+          }
+        case .media(let command): try await instant.execute(.media(command))
         case .changeVolume(let change):
           switch change {
           case .to(let percent): try await instant.execute(.setVolume(percent: percent))

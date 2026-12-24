@@ -28,6 +28,8 @@ private final class Windows: AppWindows {
   var logsOpened = 0
   func openSettings() { settingsOpened += 1 }
   func openChat(_ transcript: ChatTranscript) { presented = transcript }
+  var history: [ChatTranscript]?
+  func openHistory(_ recent: [ChatTranscript]) { history = recent }
   func openLogFolder() { logsOpened += 1 }
   func showDockIcon(_ visible: Bool) { dock = visible }
 }

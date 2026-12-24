@@ -36,8 +36,18 @@ public final class ChatWindowController: NSWindowController, NSWindowDelegate {
     self.window = window
   }
 
+  /// The list of everything, with the newest one open.
+  public func openHistory(_ recent: [ChatTranscript]) {
+    model.open(recent)
+    present()
+  }
+
   public func open(_ transcript: ChatTranscript) {
-    model.open(transcript)
+    model.open([transcript])
+    present()
+  }
+
+  private func present() {
     let isNew = window?.isVisible != true
     showWindow(nil)
     window?.showInFront(centered: isNew)

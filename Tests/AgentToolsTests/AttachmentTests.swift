@@ -117,9 +117,9 @@ struct AttachmentTests {
     let definitions = AgentTools.all(.mock()).map(\.definition)
     #expect(
       definitions == [
-        ToolCatalog.openApp, ToolCatalog.openURL, ToolCatalog.axPress,
-        ToolCatalog.axSetValue, ToolCatalog.findFiles, ToolCatalog.revealInFinder,
-        ToolCatalog.attachFile, ToolCatalog.askModel, ToolCatalog.setVolume,
+        ToolCatalog.openApp, ToolCatalog.openURL, ToolCatalog.axPress, ToolCatalog.axSetValue,
+        ToolCatalog.findFiles, ToolCatalog.revealInFinder, ToolCatalog.attachFile,
+        ToolCatalog.askModel, ToolCatalog.setVolume, ToolCatalog.quitApp, ToolCatalog.media,
       ])
   }
 }

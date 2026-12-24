@@ -89,6 +89,10 @@ extension InstantGrammar {
     let table: [(InstantCommand, [String])] = [
       (.closeTab, ["close tab", "close it tab"]),
       (.closeWindow, ["close window"]),
+      (
+        .press(chord: "alt+super+w"),
+        ["close all windows", "close every window", "close all of windows"]
+      ),
       (.newTab, ["new tab", "open new tab", "open tab", "add new tab"]),
       (.newWindow, ["new window", "open new window"]),
       (
