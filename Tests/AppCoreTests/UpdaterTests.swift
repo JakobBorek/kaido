@@ -143,4 +143,27 @@ private final class Shelf: URLProtocol, @unchecked Sendable {
     #expect(!Updater.canReplace(URL(filePath: "/private/var/x/AppTranslocation/1/d/Kaido.app")))
     #expect(!Updater.canReplace(URL(filePath: "/usr/bin/swift")))
   }
+
+  /// `KAIDO_LIVE_UPDATE=1 scripts/test.sh --module AppCore --filter liveUpdate`: the published list and download, into
+  /// a throwaway folder in place of a tiny older app.
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["KAIDO_LIVE_UPDATE"] != nil))
+  func liveUpdate() async throws {
+    defer { try? FileManager.default.removeItem(at: home) }
+    try make(1, at: app)
+    let process = try running()
+    defer { process.terminate() }
+    var updater = Updater(
+      app: app, folder: home.appending(path: "updates"), current: 1, quit: { process.terminate() })
+    updater.waitsFor = process.processIdentifier
+    updater.opener = "/usr/bin/true"
+    let releases = try await updater.releases()
+    let newest = try #require(releases.first)
+    print("published:", releases.map { "\($0.version) (\($0.build))" }.joined(separator: ", "))
+    let steps = Locked<[Double]>([])
+    try await updater.install(newest) { step in steps.update { $0.append(step) } }
+    await wait(for: "\(newest.build)")
+    print("installed build", installed ?? "none", "after", steps.value.count, "steps of progress")
+    #expect(steps.value.count > 3, "The bar has to move while it loads")
+    #expect(try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", app.path]) == 0)
+  }
 }

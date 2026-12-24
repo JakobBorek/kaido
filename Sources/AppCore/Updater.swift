@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Security
+import Synchronization
 import WingsuitCore
 
 /// Loads other versions of the app and swaps it for them.
@@ -155,24 +156,22 @@ public struct Updater: Updating {
   }
 }
 
-private final class DownloadWatcher: NSObject, URLSessionDownloadDelegate {
-  private let size: Int
+/// How far a download is. The system reports it only through the task's own progress when somebody awaits the file.
+private final class DownloadWatcher: NSObject, URLSessionTaskDelegate, Sendable {
   private let progress: @Sendable (Double) -> Void
+  private let size: Double
+  private let observation = Mutex<NSKeyValueObservation?>(nil)
 
   init(size: Int, _ progress: @escaping @Sendable (Double) -> Void) {
-    self.size = max(size, 1)
+    self.size = Double(max(size, 1))
     self.progress = progress
   }
 
-  func urlSession(
-    _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData written: Int64,
-    totalBytesWritten total: Int64, totalBytesExpectedToWrite expected: Int64
-  ) {
-    progress(min(0.95, Double(total) / Double(size)))
+  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+    let new = task.observe(\.countOfBytesReceived) { [size, progress] task, _ in
+      // The last bit is checking and unpacking.
+      progress(min(0.95, Double(task.countOfBytesReceived) / size))
+    }
+    observation.withLock { $0 = new }
   }
-
-  func urlSession(
-    _ session: URLSession, downloadTask: URLSessionDownloadTask,
-    didFinishDownloadingTo location: URL
-  ) {}
 }

@@ -1,6 +1,19 @@
 {
   "releases": [
     {
+      "version": "1.0.1",
+      "build": 262,
+      "date": "2026-12-24",
+      "notes": [
+        "The bar moves while a new version loads."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.0.1/Kaido-1.0.1.zip",
+      "size": 16521323,
+      "sha256": "58825349fd0c2118803b492443849e25535986c742c3d549c2036b9c78cd796b",
+      "minimumSystem": "26.0",
+      "dmgSize": 15258195
+    },
+    {
       "version": "1.0.0",
       "build": 258,
       "date": "2026-12-24",

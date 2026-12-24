@@ -155,3 +155,9 @@ Version c03fb2b, 12:28, the same way: "Draw a cat sleeping on a windowsill at su
 8.1 s, "Make it more detailed and wilder" 7.2 s (hardly better: it doesn't count as a request for a picture, so nothing is thought through),
 the sum in pencil 2.2 s, now as one text with line breaks.
 
+
+## Version 1.0.0 (24 December, afternoon)
+Claude Haiku 5.5 over the interface of the other providers (`scripts/talk.sh --plain-interface`), one run: level, priority and box after
+2.1 s, "How do I send this?" circled and answered after 3.1 s. Nothing is cached over that interface. Claude Opus 5.6 shows the first layer
+of a drawing after 16 to 20 s and the second after 32 to 40 s; the practice run ends there, so the whole time and the cost weren't measured.
+Loading, checking and swapping a published version took 2.4 s.
