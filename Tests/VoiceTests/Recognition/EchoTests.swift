@@ -115,17 +115,12 @@ func clean(_ microphone: [Float], played: [Float]) -> [Float] {
     #expect(abs(kept) < 3, "with headphones: \(kept) dB")
   }
 
-  @Test func scrapsOfASongAreNoRequest() {
-    for text in [
-      "Oh.", "Yeah", "Council.", "Good morning", "What's it?", "la la la", "uh, oh", "", "Okay.",
-      "It's alright", "I don't know",
-    ] {
+  @Test func onlyEmptySoundsAreNoRequest() {
+    for text in ["Oh.", "Yeah", "la la la", "uh, oh", "", "Okay."] {
       #expect(SongScraps.isOne(text), "\(text)")
     }
-    for text in [
-      "Stop.", "next", "open Safari", "I like it here", "louder please", "volume up",
-      "can you open Mail", "Kaido",
-    ] {
+    // Before, everything short that didn't begin like a request was thrown away, and "hang up" with it.
+    for text in ["Hang up.", "Stop.", "next", "Friday", "end the call", "no", "louder", "Kaido"] {
       #expect(!SongScraps.isOne(text), "\(text)")
     }
   }
@@ -155,7 +150,7 @@ func clean(_ microphone: [Float], played: [Float]) -> [Float] {
   @Test func theStreamStaysInOrderAndNeverHangs() async {
     let loudspeaker = Loudspeaker()
     let (audio, input) = AsyncStream<AudioChunk>.makeStream()
-    let cleaned = EchoGuard(playback: loudspeaker).clean(audio)
+    let cleaned = EchoGuard(playback: loudspeaker, ducker: nil).clean(audio)
     let start = MonotonicTime.now()
     for index in 0..<6 {
       input.yield(

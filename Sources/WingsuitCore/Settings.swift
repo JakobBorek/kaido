@@ -99,6 +99,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var voiceOnStart = true
   public var spokenReplies = false
   public var speechEngine = SpeechEngineKind.parakeet
+  /// Turns what the Mac plays down while the user speaks.
+  public var lowersMusic = true
   /// Leaves out people who talk further away from the microphone.
   public var hearsOnlyNearVoice = true
   /// The user's voice as numbers, once they have taught it. Stays on this Mac.
@@ -165,6 +167,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     voiceOnStart = read(.voiceOnStart, defaults.voiceOnStart)
     spokenReplies = read(.spokenReplies, defaults.spokenReplies)
     speechEngine = read(.speechEngine, defaults.speechEngine)
+    lowersMusic = read(.lowersMusic, defaults.lowersMusic)
     hearsOnlyNearVoice = read(.hearsOnlyNearVoice, defaults.hearsOnlyNearVoice)
     voiceProfile = (try? values.decodeIfPresent([Float].self, forKey: .voiceProfile)) ?? nil
     hearsOnlyOwnVoice = read(.hearsOnlyOwnVoice, defaults.hearsOnlyOwnVoice)

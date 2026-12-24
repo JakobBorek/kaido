@@ -27,6 +27,13 @@ public actor ParakeetEngine: SpeechEngine {
     set { owner.withLock { $0 = newValue } }
   }
 
+  private nonisolated let noise = Mutex<@Sendable () -> Bool>({ false })
+  /// Whether the Mac plays something in the room. Then loudness says nothing about who is speaking: a line of a song that
+  /// slipped through once made the user "somebody further away" for a whole minute.
+  public nonisolated func listenThroughMusic(when isPlaying: @escaping @Sendable () -> Bool) {
+    noise.withLock { $0 = isPlaying }
+  }
+
   private nonisolated let isFinishing = Mutex(false)
   /// Ends the sentence that's being spoken with the next bit of sound.
   nonisolated func finishSentence() { isFinishing.withLock { $0 = true } }
@@ -106,7 +113,8 @@ public actor ParakeetEngine: SpeechEngine {
     recognitionStream { output in
       guard let models = await self.models else { throw VoiceError.modelNotInstalled }
       var session = ParakeetSession(
-        models: models, output: output, nearOnly: self.hearsOnlyNearVoice, owner: self.ownVoice)
+        models: models, output: output, nearOnly: self.hearsOnlyNearVoice, owner: self.ownVoice,
+        isNoisy: self.noise.withLock { $0 })
       for await input in audio {
         for frame in input.frames(of: 320) where !frame.samples.isEmpty {
           try Task.checkCancellation()
@@ -222,6 +230,7 @@ private struct ParakeetSession {
 
   private let owner: (OwnVoice, [Float])?
   private let judge: VoiceJudge?
+  private let isNoisy: @Sendable () -> Bool
   /// How many samples of this sentence have been cut off at the front.
   private var trimmed = 0
   /// Whose stretches were left out of the last reading.
@@ -229,13 +238,16 @@ private struct ParakeetSession {
 
   init(
     models: Recognizers, output: SpeechOutput, nearOnly: Bool, owner: (OwnVoice, [Float])? = nil,
-    followsOther: Bool = false
+    followsOther: Bool = false, isNoisy: @escaping @Sendable () -> Bool = { false }
   ) {
+    self.isNoisy = isNoisy
     self.models = models
     self.output = output
     self.nearOnly = nearOnly
     self.owner = owner
-    judge = owner.map { VoiceJudge(own: $0.0, profile: $0.1, followsOther: followsOther) }
+    judge = owner.map {
+      VoiceJudge(own: $0.0, profile: $0.1, followsOther: followsOther, isLenient: isNoisy())
+    }
   }
 
   mutating func accept(_ frame: AudioChunk) async throws {
@@ -356,7 +368,7 @@ private struct ParakeetSession {
 
   /// The recording with only the user in it, as far as that's known by now. Nil when they said nothing.
   private mutating func userVoice(isPause: Bool) async -> [Float]? {
-    guard let sound = nearOnly ? nearVoice() : audio else { return nil }
+    guard let sound = nearOnly && !isNoisy() ? nearVoice() : audio else { return nil }
     guard let judge else { return sound }
     let levels = NearVoice.levels(of: sound)
     let loud = (NearVoice.reference(levels) ?? -40) - NearVoice.margin
@@ -387,7 +399,8 @@ private struct ParakeetSession {
   }
 
   private var expectedLevel: Float? {
-    guard nearOnly, let usual, let now = endpoint.lastVoice, now - usual.at < NearVoice.memory
+    guard nearOnly, !isNoisy(), let usual, let now = endpoint.lastVoice,
+      now - usual.at < NearVoice.memory
     else {
       return nil
     }
@@ -396,7 +409,7 @@ private struct ParakeetSession {
 
   /// How loud a sound has to be to count, when others are talking further away.
   private func minimum(at time: MonotonicTime) -> Float {
-    guard nearOnly else { return 0 }
+    guard nearOnly, !isNoisy() else { return 0 }
     var level = near.map { $0 - NearVoice.margin }
     if level == nil, let usual, time - usual.at < NearVoice.memory {
       level = usual.level - NearVoice.change
@@ -437,7 +450,8 @@ private struct ParakeetSession {
     var usual = usual
     if let near, let last = endpoint.lastVoice, !words.final.isEmpty { usual = (near, last) }
     self = ParakeetSession(
-      models: models, output: output, nearOnly: nearOnly, owner: owner, followsOther: followsOther)
+      models: models, output: output, nearOnly: nearOnly, owner: owner, followsOther: followsOther,
+      isNoisy: isNoisy)
     id = previous
     self.usual = usual
   }

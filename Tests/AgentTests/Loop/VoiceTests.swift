@@ -103,11 +103,13 @@ import WingsuitMocks
     rig.speculation.decisions.value = [.detail("the blue one"), .finish(remainder: nil)]
     say(rig, "the blue one")
     say(rig, "the blue one", isFinal: true)
+    await rig.wait("both to be heard") { rig.speculation.decisions.value.isEmpty }
     first.call(.type("b"))
     await rig.wait("typing to go on") { rig.actuator.performed.value.count == 2 }
     rig.speculation.decisions.value = [.correct("no the red one"), .finish(remainder: nil)]
     say(rig, "no the red one", 2)
     say(rig, "no the red one", 2, isFinal: true)
+    await rig.wait("the old reply to end") { first.isCancelled.value }
     first.call(.type("never"))
     let second = await provider.next()
     #expect(second.request.instructions == ["the blue one", "no the red one"])
@@ -281,6 +283,25 @@ import WingsuitMocks
     // Without a card: the user said it, and the app itself asks about unsaved work.
     await rig.wait("it to happen") { rig.instant.executed.value == [quit] }
     #expect(rig.reviewer.sessions.value.isEmpty)
+  }
+
+  /// "When you interrupt it, it's not doing anything": it paused on the first word and waited for the rest for good.
+  @Test(arguments: [false, true])
+  func aSentenceThatNeverEndsHoldsNothingUp(_ endsEmpty: Bool) async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("go")
+    let first = await provider.next()
+    say(rig, "stop")
+    await rig.waitForState("the pause", of: task) { $0 == .paused(.userPaused) }
+    // The rest was a line of a song, or somebody else, and was left out.
+    if endsEmpty { say(rig, "", isFinal: true) } else { rig.voice.send(.speechEnded(at: .now())) }
+    await rig.waitForState("going on", of: task) { $0.isRunning }
+    let next = await provider.next()
+    first.finish()
+    next.call(.done)
+    next.finish()
+    await rig.waitForEnd(of: task)
   }
 
   @Test func theModelIsSwitchedByVoice() async throws {

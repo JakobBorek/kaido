@@ -1,8 +1,8 @@
-"""Writes the film's music and sounds, all of it computed: no samples, nothing to license.
+"""Writes the film's sound: a voice and a few quiet noises of what happens on the screen. No music, on the user's wish.
 
     python3 scripts/sound.py public/sfx/film.wav
 
-`moments.json` holds when what happens in each recording, in seconds; `src/shots.json` how long each shot is.
+The voice comes from voice.py (film/out/voice). `moments.json` holds when what happens in each recording, in seconds; `src/shots.json` how long each shot is.
 """
 import json
 import pathlib
@@ -123,37 +123,11 @@ def at(scene, moment):
     return [start[scene] + v for v in value] if isinstance(value, list) else start[scene] + value
 
 
-# The music: one slow chord after the other, a soft pulse from the first task on, and it opens up towards the rocket.
-BEAT = 60 / 96
-chords = [([50, 57, 62, 65, 69], 38), ([46, 58, 62, 65, 70], 34), ([53, 60, 65, 69, 72], 41), ([48, 55, 60, 64, 67], 36)]
-first, last = start["dinner"], start["end"]
-put(pad([38, 50, 57], first + 0.6, 700, 1.4), 0, 0.55, 0, 0.5)
-bars = int(np.ceil((last - first) / (4 * BEAT)))
-for bar in range(bars):
-    t0 = first + bar * 4 * BEAT
-    chord, root = chords[bar % 4]
-    length = min(4 * BEAT + 0.35, last - t0 + 0.2)
-    if length < 0.5: continue
-    rise = min(1, bar / 9)
-    put(pad(chord, length, 1000 + 1300 * rise, 0.35), t0, 0.62, 0, 0.5)
-    for step in range(8):
-        when = t0 + step * BEAT / 2
-        if when > last - 0.2: break
-        if step % 4 == 0 and bar >= 1: put(kick(), when, 0.34 + 0.14 * rise)
-        if step in (2, 6) and bar >= 3: put(clap(), when, 0.10 + 0.10 * rise, 0, 0.3)
-        if step % 2 == 1 and bar >= 2: put(hat(0.03), when, 0.07 + 0.05 * rise, 0.3)
-        if step in (0, 3, 5): put(bass(root, 0.42), when, 0.30 + 0.08 * rise)
-        note = [chord[2], chord[4], chord[3] + 12, chord[4], chord[2] + 12, chord[4], chord[3] + 12, chord[1] + 12][step]
-        put(pluck(note, 0.7, 1.1), when, 0.10 + 0.05 * rise, 0.5 * (-1) ** step, 0.7)
-
 # The two keys that start it, and the light that answers.
 for f, p in ((34, 0.1), (40, 0.35)): put(thock(), f / FPS, 1.5, p, 0.12); put(click(0.55), f / FPS, 0.7, p, 0.1)
 for f, p in ((54, 0.1), (55, 0.35)): put(click(0.8), f / FPS, 0.25, p, 0.1)
-chime([74, 81], 41 / FPS, 0.26, 0.07)
 
 for name in moments:
-    # The bar comes down and listens.
-    if "opens" in moments[name]: chime([81, 86], at(name, "opens"), 0.13, 0.08)
     if "closes" in moments[name]:
         put(whoosh(0.34, up=False), at(name, "closes") - 0.05, 0.85); put(thock(), at(name, "closes") + 0.22, 0.7, 0, 0.3)
     for t in moments[name].get("clicks", []): put(click(), start[name] + t, 0.6, 0.1)
@@ -162,7 +136,6 @@ for name in moments:
         while t < b: put(click(0.66 + random.random() * 0.16), start[name] + t, 0.16, 0.15); t += 0.055 + random.random() * 0.035
     for t, n in moments[name].get("marker", []): put(scratch(n), start[name] + t, 0.42, 0.25)
     for t, n in moments[name].get("pencil", []): put(scratch(n, True), start[name] + t, 0.42, -0.1)
-    if "done" in moments[name]: chime([77, 81, 86], at(name, "done"), 0.2, 0.07)
 put(whoosh(0.5), at("dinner", "sent"), 0.55)
 flight = at("rocket", "flies")
 rumble = band(noise(3.0), 50, 420) * np.sin(np.linspace(0, np.pi, int(3.0 * RATE))) ** 0.7
@@ -170,23 +143,45 @@ put(rumble, flight - 0.15, 1.5, -0.2, 0.4)
 put(whoosh(1.6), flight + 0.7, 0.8, 0.3, 0.3)
 
 # The lid closes, and the end rings out.
-put(thock(), last + 58 / FPS, 1.3, 0, 0.4)
-put(impact(2.4), last + 26 / FPS, 0.42, 0, 0.5)
-put(pad([41, 53, 57, 60, 64, 67, 72], LENGTH - last - 0.1, 2000, 0.4), last, 0.95, 0, 0.6)
-chime([77, 81, 84, 88], last + 30 / FPS, 0.26, 0.09)
+last = start["end"]
+put(thock(), last + 58 / FPS, 1.0, 0, 0.35)
 
-# A room, then loudness.
-tail = time(1.7)
+# A room around the noises.
+tail = time(1.1)
 for side in range(2):
-    impulse = band(random.normal(size=len(tail)), 250, 6500) * np.exp(-tail * 4.2)
+    impulse = band(random.normal(size=len(tail)), 250, 5200) * np.exp(-tail * 6.5)
     impulse /= np.sqrt(np.sum(impulse ** 2))
     size = len(out) + len(impulse)
-    out[:, side] += np.fft.irfft(np.fft.rfft(wet[:, side], size) * np.fft.rfft(impulse, size), size)[:len(out)] * 0.42
-out = np.tanh(out / np.percentile(np.abs(out), 99.7) * 0.95)
-fade = np.ones(len(out))
-n = int(0.9 * RATE)
-fade[-n:] = np.linspace(1, 0, n) ** 1.5
-out *= fade[:, None] * 0.7
+    out[:, side] += np.fft.irfft(np.fft.rfft(wet[:, side], size) * np.fft.rfft(impulse, size), size)[:len(out)] * 0.35
+out *= 0.16 / max(np.percentile(np.abs(out), 99.9), 1e-6)
+
+# The voice, in front of everything. While it speaks, the noises step back.
+lines = json.loads((HERE / "voice.json").read_text())["lines"]
+speech = np.zeros(len(out))
+for index, line in enumerate(lines):
+    with wave.open(str(HERE / f"../out/voice/{index:02d}.wav")) as file:
+        rate, data = file.getframerate(), np.frombuffer(file.readframes(file.getnframes()), "<i2") / 32768
+    count = int(len(data) * RATE / rate)
+    # Exactly twice as many samples, by way of the spectrum.
+    spectrum = np.fft.rfft(data)
+    whole = np.zeros(count // 2 + 1, complex); whole[:len(spectrum)] = spectrum[:len(whole)]
+    data = np.fft.irfft(whole, count) * count / len(data)
+    # Each line equally loud, soft edges, a little less mud and a little more air.
+    data = band(data, 75) + 0.16 * band(data, 5200)
+    edge = int(0.012 * RATE); data[:edge] *= np.linspace(0, 1, edge); data[-edge * 4:] *= np.linspace(1, 0, edge * 4)
+    level = np.sqrt(np.mean(data[np.abs(data) > 0.02] ** 2))
+    data = np.tanh(data * 0.17 / level * 1.25) / 1.25
+    i = int((start[line["shot"]] + line["at"]) * RATE)
+    n = min(len(data), len(speech) - i); speech[i:i + n] += data[:n]
+envelope = np.convolve(np.abs(speech), np.ones(int(0.12 * RATE)) / int(0.12 * RATE), "same")
+out *= (1 - 0.55 * np.clip(envelope / 0.05, 0, 1))[:, None]
+tail = time(0.5)
+room = band(random.normal(size=len(tail)), 300, 4200) * np.exp(-tail * 13); room /= np.sqrt(np.sum(room ** 2))
+size = len(speech) + len(room)
+near = np.fft.irfft(np.fft.rfft(speech, size) * np.fft.rfft(room, size), size)[:len(speech)]
+out += (speech + 0.045 * near)[:, None]
+out *= 0.89 / max(np.abs(out).max(), 1e-6)
+n = int(0.5 * RATE); out[-n:] *= np.linspace(1, 0, n)[:, None] ** 1.5
 with wave.open(sys.argv[1], "wb") as file:
     file.setnchannels(2)
     file.setsampwidth(2)

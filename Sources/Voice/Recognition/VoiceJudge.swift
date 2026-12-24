@@ -23,10 +23,11 @@ actor VoiceJudge {
   private var likeness: [Stretch: Float] = [:]
   private var pending: [Stretch: Task<Void, Never>] = [:]
 
-  init(own: OwnVoice, profile: [Float], followsOther: Bool = false) {
+  /// `isLenient`: with music in the room every voice sounds less like itself, so only a clear stranger is left out.
+  init(own: OwnVoice, profile: [Float], followsOther: Bool = false, isLenient: Bool = false) {
     self.own = own
     self.profile = profile
-    strictness = followsOther ? 0.15 : 0
+    strictness = isLenient ? -0.2 : followsOther ? 0.15 : 0
   }
 
   /// How alike a stretch has to be to be the user. Measured with twelve computer voices: the same one never fell

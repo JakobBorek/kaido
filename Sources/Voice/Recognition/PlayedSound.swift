@@ -165,10 +165,32 @@ final class SystemPlayback: NSObject, PlaybackListening, SCStreamOutput, SCStrea
 final class EchoGuard: Sendable {
   private let playback: any PlaybackListening
   private let active = Mutex(false)
+  /// Nil leaves the volume alone.
+  private let ducker: SoundDucker?
+  /// How much of what's played comes out of the loudspeaker at this moment.
+  private let gain: @Sendable () -> Float
+  private let isInTheRoom: @Sendable () -> Bool
+  /// After listening begins, whoever opened it is about to speak.
+  static let opening = Duration.seconds(5)
+  static let speaking = Duration.milliseconds(2500)
   /// How long a bit of the microphone's sound waits for the played sound that belongs to it.
   private static let patience = Duration.milliseconds(120)
 
-  init(playback: any PlaybackListening = SystemPlayback()) { self.playback = playback }
+  init(
+    playback: any PlaybackListening = SystemPlayback(), ducker: SoundDucker? = .shared,
+    gain: @escaping @Sendable () -> Float = {
+      (try? OutputVolume.level()).map(OutputVolume.gain) ?? 1
+    },
+    isInTheRoom: @escaping @Sendable () -> Bool = { OutputVolume.isInTheRoom }
+  ) {
+    (self.playback, self.ducker, self.gain) = (playback, ducker, gain)
+    self.isInTheRoom = isInTheRoom
+  }
+
+  /// Somebody speaks, as far as anybody can tell: the music steps back until they've finished.
+  func makeRoom(for time: Duration = EchoGuard.speaking) {
+    if isActive { ducker?.lower(for: time) }
+  }
 
   /// Something plays, and it's being taken out.
   var isActive: Bool { active.withLock { $0 } }
@@ -181,21 +203,26 @@ final class EchoGuard: Sendable {
       var canceller: EchoCanceller?
       var starting: Task<Void, Never>?
       var (isPlaying, lookedAt, heardAt) = (false, MonotonicTime?.none, MonotonicTime.now())
+      let began = MonotonicTime.now()
       for await chunk in audio {
         guard !Task.isCancelled else { break }
         let now = MonotonicTime.now()
         if lookedAt.map({ now - $0 > .milliseconds(250) }) ?? true {
           lookedAt = now
-          isPlaying = playback.isPlaying
+          // With something on the ears nothing of it reaches the microphone.
+          isPlaying = playback.isPlaying && isInTheRoom()
           if isPlaying { heardAt = now }
         }
         if isPlaying, canceller == nil {
           canceller = EchoCanceller()
           active.withLock { $0 = true }
+          ducker?.beginListening()
+          if now - began < .seconds(2) { ducker?.lower(for: Self.opening) }
           starting = Task { try? await playback.start(into: sound) }
           Log.voice.notice("The Mac is playing something. It's taken out of what's heard.")
         } else if !isPlaying, canceller != nil, now - heardAt > .seconds(4) {
           active.withLock { $0 = false }
+          ducker?.endListening()
           canceller = nil
           await starting?.value
           await playback.stop()
@@ -205,6 +232,10 @@ final class EchoGuard: Sendable {
           output.yield(chunk)
           continue
         }
+        // What's recorded is the song before the volume. Told about the volume, the filter needn't learn the room
+        // again each time somebody turns it.
+        let loudness = gain()
+        canceller?.isLowered = ducker?.isLow ?? false
         var cleaned: [Float] = []
         cleaned.reserveCapacity(chunk.samples.count)
         for start in stride(from: 0, to: chunk.samples.count, by: EchoCanceller.hop) {
@@ -221,12 +252,16 @@ final class EchoGuard: Sendable {
             played = sound.read(from: time, count: EchoCanceller.hop)
           }
           cleaned += canceller!.process(
-            microphone: part, played: played ?? [Float](repeating: 0, count: EchoCanceller.hop))
+            microphone: part,
+            played: played?.map { $0 * loudness }
+              ?? [Float](repeating: 0, count: EchoCanceller.hop))
         }
+        if canceller!.mayBeSomebody { ducker?.lower(for: Self.speaking) }
         output.yield(AudioChunk(samples: cleaned, startedAt: chunk.startedAt))
       }
       output.finish()
       active.withLock { $0 = false }
+      if canceller != nil { ducker?.endListening() }
       await starting?.value
       await playback.stop()
     }
@@ -235,36 +270,17 @@ final class EchoGuard: Sendable {
   }
 }
 
-/// "Oh", "yeah", "good morning": what recognition makes of the faint rest of a song. While something plays, a few words
-/// count only if they begin like a request.
+/// "Oh", "yeah", "la la la": what recognition makes of the faint rest of a song. Only sounds nobody asks for anything with.
+/// Everything else counts, however short: "hang up" that isn't heard is worse than a scrap of a song that is.
 enum SongScraps {
-  private static let requests: Set<String> = [
-    "stop", "pause", "play", "mute", "unmute", "next", "previous", "skip", "back", "louder",
-    "quieter", "softer",
-    "continue", "resume", "approve", "approved", "cancel", "send", "quit", "undo", "redo", "help",
-    "enter", "escape",
-    "wait", "open", "close", "search", "find", "write", "type", "click", "press", "scroll", "go",
-    "show", "draw",
-    "turn", "set", "volume", "call", "start", "make", "read", "tell", "switch", "use", "change",
-    "delete", "copy",
-    "paste", "save", "take", "clear", "reload", "zoom", "rewind", "new", "answer", "reply", "learn",
-    "remember",
-    "forget", "kaido", "please", "stopp", "weiter", "lauter", "leiser", "sende", "senden",
-    "abbrechen", "öffne",
-    "schließe", "suche", "schreib", "schreibe", "zeig", "mach", "bitte",
-  ]
   private static let fillers: Set<String> = [
-    "oh", "ooh", "uh", "um", "yeah", "hmm", "mm", "mmm", "ah", "la", "na", "hey", "and", "the", "a",
-    "i", "you",
-    "okay", "ok", "yes", "no", "thanks", "thank", "right", "sure", "it's", "alright", "all", "well",
-    "so", "but",
-    "don't", "know", "bye",
+    "oh", "ooh", "uh", "um", "yeah", "yeh", "hmm", "mm", "mmm", "ah", "la", "na", "hey", "and",
+    "the",
+    "a", "i", "you", "okay", "ok", "well", "so", "but", "it's",
   ]
 
   static func isOne(_ text: String) -> Bool {
     let words = text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }
-      .map(String.init)
-    guard !words.prefix(2).contains(where: requests.contains) else { return false }
-    return words.count < 3 || words.count < 5 && words.allSatisfy(fillers.contains)
+    return words.allSatisfy { fillers.contains(String($0)) }
   }
 }

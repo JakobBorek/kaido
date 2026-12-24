@@ -452,3 +452,14 @@ again, a pointer that only lies there doesn't. The result of the same task no lo
 
 **D-098 — Handwriting as big as the print.** The pencil of `annotate` takes a rectangle: the free place beside the print, as high as that line. The text is written
 exactly that high and in the middle of it, so the lines of its fractions meet those of the exercise. Before, it was always 23 points.
+
+**D-099 — Heard over loud music.** The user couldn't interrupt the app while a song was playing; the log showed eight beginnings of speech in 42 seconds
+and not one request. Three causes: a line of a song that slipped through set "how loud the user is" for a minute, so the user was taken for somebody
+further away; short phrases were thrown away while music played (D-092), "hang up" among them; and the music was simply louder than the voice. Now loudness
+says nothing about who speaks while something plays, the check of the voice is lenient, and only empty sounds ("oh", "la la") are left out. While the app
+listens, the Mac's volume is held at about the level of a voice at the microphone, and while the user speaks 14 decibels below that; then it comes back softly.
+A volume the user sets meanwhile wins, and one that was lowered is repaired after a crash. The echo filter is told about the volume, so it needn't learn anew.
+Can be turned off (Settings, Voice). Tried with computer voices and a song four times as loud as the voice: before, nothing of the sentence was understood,
+now all of it. Not tried in a real room.
+
+**D-100 — Every sentence ends.** A task that pauses on "stop" or "wait" goes on if the rest of the sentence was left out. It once waited for it for good.

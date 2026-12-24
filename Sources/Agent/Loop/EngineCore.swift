@@ -523,9 +523,22 @@ actor EngineCore {
       // the screen: the microphone is on for a minute each time the bar opens.
       Task { [environment] in await environment.warmUp() }
       restScreenSoon()
+    case .speechEnded:
+      // The last words follow within a moment. When they were left out, nothing may go on waiting for them: a task that
+      // had paused on "stop" or "wait" once stood still for good.
+      let utterance = speech.utterance
+      Task { [weak self, clock] in
+        try? await clock.sleep(.milliseconds(1200))
+        await self?.closeSpeech(utterance)
+      }
     case .listening(false), .muted(true), .failed: await endSpeech()
     default: break
     }
+  }
+
+  private func closeSpeech(_ utterance: Int?) async {
+    guard speech.utterance == utterance, !speech.isClosed else { return }
+    await endSpeech()
   }
 
   private func hear(_ update: TranscriptUpdate) async {
@@ -533,6 +546,7 @@ actor EngineCore {
       await endSpeech()
       speech = SpeechSession(utterance: update.utterance)
     }
+    if update.isFinal, update.text.isEmpty { return await endSpeech() }
     guard !speech.isClosed, !update.text.isEmpty else { return }
     if update.isFinal, speech.started == nil, Wording.asksToQuit(update.text) {
       speech.isClosed = true

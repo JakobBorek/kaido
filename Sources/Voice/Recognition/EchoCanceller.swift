@@ -79,6 +79,13 @@ struct EchoCanceller: @unchecked Sendable {
       count: Self.size, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
   }
 
+  /// The music has been turned down for somebody who's speaking. While they do, hardly anything has to be taken away any
+  /// more, and what is would mostly be their voice.
+  var isLowered = false
+
+  /// Not sure enough to let it through, but enough to turn the music down and listen more closely.
+  var mayBeSomebody: Bool { talking > 0 || evidence > 0.28 }
+
   /// Both are `hop` samples long and belong to the same moment. Returns the microphone without the echo.
   mutating func process(microphone: [Float], played new: [Float]) -> [Float] {
     let (hop, size, bins) = (Self.hop, Self.size, Self.bins)
@@ -118,7 +125,11 @@ struct EchoCanceller: @unchecked Sendable {
     }
     let isOther = learn(from: rest, power)
     if let isOther {
-      if isOther { talking = Self.hangover } else if talking > 0 { talking -= 1 }
+      if isOther {
+        talking = isLowered ? 2 * Self.hangover : Self.hangover
+      } else if talking > 0 {
+        talking -= 1
+      }
     }
     waiting.append(softened(rest))
     let ready = waiting.removeFirst()
@@ -133,7 +144,7 @@ struct EchoCanceller: @unchecked Sendable {
     let (re, im) = forward.transform(
       real: vDSP.multiply(recent, Self.window), imaginary: [Float](repeating: 0, count: size))
     var (newRe, newIm) = (Array(re.prefix(Self.bins)), Array(im.prefix(Self.bins)))
-    let caution = talking > 0 ? Self.caution.talking : Self.caution.alone
+    let caution = talking == 0 ? Self.caution.alone : isLowered ? 0.3 : Self.caution.talking
     var range = 0
     for bin in 0..<Self.bins {
       while range < Self.ranges.count - 1, bin >= Self.ranges[range].upperBound { range += 1 }

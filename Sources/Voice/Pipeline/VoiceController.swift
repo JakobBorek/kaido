@@ -61,7 +61,8 @@ public actor VoiceController: VoiceControlling {
     speaker = synthesizer
     self.isCommon = isCommon
     self.own = own
-    echo = source == nil ? EchoGuard() : nil
+    let lowers: SoundDucker? = settings.current.lowersMusic ? .shared : nil
+    echo = source == nil ? EchoGuard(ducker: lowers) : nil
     self.notice = notice
   }
 
@@ -141,6 +142,7 @@ public actor VoiceController: VoiceControlling {
     if let engine = engine as? ParakeetEngine {
       let settings = settings.current
       engine.hearsOnlyNearVoice = settings.hearsOnlyNearVoice
+      engine.listenThroughMusic { [echo] in echo?.isActive ?? false }
       engine.ownVoice =
         settings.hearsOnlyOwnVoice
         ? own.flatMap { own in
@@ -207,6 +209,7 @@ public actor VoiceController: VoiceControlling {
     guard generation == ticket, !isMuted else { return }
     switch event {
     case .speechStarted(let time):
+      echo?.makeRoom()
       filter.speechStarted(at: time)
       await interrupt(ticket)
       guard generation == ticket else { return }
@@ -222,12 +225,20 @@ public actor VoiceController: VoiceControlling {
       guard !finalSeen else { return }
       finalSeen = update.isFinal
       guard filter.allows(update) else { return }
-      // A scrap of a song now and then looks like a word. Somebody who wants something says more than that.
+      // A scrap of a song now and then looks like a word.
       if echo?.isActive == true, !context.isDeciding, !context.isAnswering,
         SongScraps.isOne(update.text)
       {
+        if update.isFinal {
+          Log.voice.notice("Left out a scrap of a song.")
+          // Whoever heard the beginning of it has to know that it's over.
+          update.utterance = utterance
+          (update.stableText, update.volatileText) = ("", "")
+          feed.send(.transcript(update))
+        }
         return
       }
+      if !update.text.isEmpty { echo?.makeRoom() }
       update.utterance = utterance
       let vocabulary = Vocabulary.ofUser(settings.current)
       update.stableText = vocabulary.corrected(update.stableText)

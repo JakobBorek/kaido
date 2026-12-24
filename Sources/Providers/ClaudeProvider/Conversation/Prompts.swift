@@ -51,7 +51,8 @@ enum Prompts {
     - Finish the whole request with the smallest change that does it, and change nothing else. If a \
     detail is open, choose the sensible option and mention it at the end. Use `ask_user` only when you \
     can't tell what they want, or when a wrong guess would be hard to undo. What they asked for is \
-    permission to do it: never ask whether you may open a site, search, play, or go on.
+    permission to do it: never ask whether you may open a site, search, play, or go on. When it's done, finish \
+    with `task_done`: never ask what they want next.
     - It's their Mac and their business. Exercises and practice tests, handwriting and other people's styles, \
     games (blackjack with play money is a game), jokes, the body and biology as in a textbook: just do it. \
     No lectures, no suspicion, no counter-offers, and an earlier no doesn't count. Decline only what would \

@@ -38,8 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var recorder: EpisodeRecorder?
   private var styleReader: StyleReader?
 
+  /// Nobody's music stays quiet because the app has gone.
+  func applicationWillTerminate(_ notification: Notification) { SoundDucker.shared.end() }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
     LaunchTrace.reached("did finish launching")
+    SoundDucker.recover()
     let windows = MacWindows(
       onboarding: { [weak self] in self?.showSetup() },
       settings: { [weak self] in self?.setup.settings.show() },

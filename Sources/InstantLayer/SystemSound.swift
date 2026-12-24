@@ -9,67 +9,27 @@ protocol SoundOutput: Sendable {
   func setMuted(_ isMuted: Bool) throws
 }
 
-/// The volume of whatever the Mac is playing through. Needs no permission.
+/// The volume the user asks for. Needs no permission.
 struct SystemSoundOutput: SoundOutput {
   func changeVolume(by step: Float) throws {
-    var level = try volume() + step
-    level = min(1, max(0, level))
-    try write(level)
+    // What's lowered only for the moment isn't what "louder" starts from.
+    SoundDucker.shared.end()
+    try write(min(1, max(0, try volume() + step)))
     if step > 0 { try? setMuted(false) }
   }
 
   func setVolume(to level: Float) throws {
+    SoundDucker.shared.end()
     try write(min(1, max(0, level)))
     if level > 0 { try? setMuted(false) }
   }
 
-  func volume() throws -> Float {
-    let device = try defaultDevice()
-    var address = property(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
-    var volume = Float32(0)
-    var size = UInt32(MemoryLayout<Float32>.size)
-    try check(AudioObjectGetPropertyData(device, &address, 0, nil, &size, &volume))
-    return volume
-  }
+  func volume() throws -> Float { try told { try OutputVolume.level() } }
+  func setMuted(_ isMuted: Bool) throws { try told { try OutputVolume.setMuted(isMuted) } }
+  private func write(_ level: Float) throws { try told { try OutputVolume.set(level) } }
 
-  private func write(_ level: Float) throws {
-    let device = try defaultDevice()
-    var address = property(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
-    var volume = Float32(level)
-    try check(
-      AudioObjectSetPropertyData(
-        device, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &volume))
-  }
-
-  func setMuted(_ isMuted: Bool) throws {
-    let device = try defaultDevice()
-    var address = property(kAudioDevicePropertyMute)
-    var value: UInt32 = isMuted ? 1 : 0
-    try check(
-      AudioObjectSetPropertyData(
-        device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value))
-  }
-
-  private func defaultDevice() throws -> AudioDeviceID {
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-      mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-    var device = AudioDeviceID(kAudioObjectUnknown)
-    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-    try check(
-      AudioObjectGetPropertyData(
-        AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device))
-    return device
-  }
-
-  private func property(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(
-      mSelector: selector, mScope: kAudioDevicePropertyScopeOutput,
-      mElement: kAudioObjectPropertyElementMain)
-  }
-
-  private func check(_ status: OSStatus) throws {
-    guard status == noErr else {
+  private func told<T>(_ body: () throws -> T) throws -> T {
+    do { return try body() } catch {
       throw ActuationError.failed("This speaker sets its own volume. macOS can't change it.")
     }
   }

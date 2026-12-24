@@ -40,10 +40,7 @@ def material(name, color, metallic=0.0, rough=0.5, emission=None, strength=1.0, 
 
 
 ALU = material("aluminium", (0.60, 0.61, 0.635), 1.0, 0.34)
-# Bead-blasted metal has a very fine grain.
-nt = ALU.node_tree; noise = nt.nodes.new("ShaderNodeTexNoise"); noise.inputs["Scale"].default_value = 420; noise.inputs["Detail"].default_value = 2
-coord = nt.nodes.new("ShaderNodeTexCoord"); bump = nt.nodes.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.012; bump.inputs["Distance"].default_value = 0.01
-nt.links.new(coord.outputs["Object"], noise.inputs["Vector"]); nt.links.new(noise.outputs["Fac"], bump.inputs["Height"]); nt.links.new(bump.outputs["Normal"], nt.nodes["Principled BSDF"].inputs["Normal"])
+# No grain: real metal has one, but in a film it shows up as tiny black dots.
 WELL = material("well", (0.012, 0.012, 0.014), 0.0, 0.55)
 KEY = material("key", (0.018, 0.018, 0.021), 0.0, 0.48)
 LEGEND = material("legend", (0.75, 0.77, 0.8), 0.0, 0.5, (0.9, 0.93, 1.0), 0.55)

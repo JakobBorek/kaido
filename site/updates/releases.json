@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "1.1.1",
+      "build": 294,
+      "date": "2026-12-24",
+      "notes": [
+        "Hears you over loud music, and turns it down while you speak.",
+        "Reacts at once when you interrupt it."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.1.1/Kaido-1.1.1.zip",
+      "size": 16670340,
+      "sha256": "87a4ea109753ecbd909419e8316654f2aa63dc922bc4499e45e0c5b9d9a64bc9",
+      "minimumSystem": "26.0",
+      "dmgSize": 15200979
+    },
+    {
       "version": "1.1.0",
       "build": 290,
       "date": "2026-12-24",

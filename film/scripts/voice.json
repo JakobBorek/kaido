@@ -1,0 +1,20 @@
+{
+  "voice": "af_heart",
+  "speed": 1.0,
+  "lines": [
+    { "shot": "keys", "at": 0.35, "say": "Press two keys. Then just say it." },
+    { "shot": "dinner", "at": 1.15, "say": "Thank Anna for dinner." },
+    { "shot": "dinner", "at": 4.0, "say": "Kaido writes it the way you would." },
+    { "shot": "dinner", "at": 7.75, "say": "And sends it." },
+    { "shot": "close", "at": 1.0, "say": "Close every app." },
+    { "shot": "close", "at": 2.75, "say": "Gone." },
+    { "shot": "export", "at": 1.0, "say": "How do I export this?" },
+    { "shot": "export", "at": 3.3, "say": "It shows you, right on your screen." },
+    { "shot": "maths", "at": 1.0, "say": "Solve the first one, in pencil." },
+    { "shot": "maths", "at": 3.9, "say": "Homework, done." },
+    { "shot": "rocket", "at": 1.0, "say": "Draw a rocket, and let it fly." },
+    { "shot": "rocket", "at": 6.0, "say": "Because, why not." },
+    { "shot": "shortcut", "at": 0.25, "say": "Your Mac. Your shortcut." },
+    { "shot": "end", "at": 0.95, "say": "Kaido. Say it, and your Mac does it." }
+  ]
+}

@@ -28,6 +28,10 @@ struct VoicePane: View {
       }
     }
     Section {
+      Toggle(isOn: settings.binding(\.lowersMusic)) {
+        Text("Turn music down while you speak")
+        Text("And back up when you've finished. Counts from the next start of \(AppIdentity.name)")
+      }
       Toggle(isOn: settings.binding(\.hearsOnlyNearVoice)) {
         Text("Only listen to the closest voice")
         Text("Leaves out people talking further away. Parakeet only")
