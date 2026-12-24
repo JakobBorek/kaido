@@ -271,6 +271,7 @@ public enum ToolCodec {
       return .askModel(
         question: try fields.string("question"), context: try fields.optionalString("context"))
     case "quit_yourself": return .quitSelf
+    case "take_dictation": return .takeDictation
     case "quit_app":
       func list(_ key: String) -> [String] {
         fields.object[key]?.arrayValue?.compactMap(\.stringValue)
@@ -504,7 +505,7 @@ public enum ToolCodec {
         if edit.repeats { object["repeat"] = true }
         if let front = edit.front { object["front"] = .string(front.rawValue) }
       }
-    case .quitSelf: break
+    case .quitSelf, .takeDictation: break
     case .quitApps(let request):
       if !request.names.isEmpty { object["names"] = .array(request.names.map { .string($0) }) }
       if request.isAll { object["all"] = true }

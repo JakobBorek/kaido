@@ -1,33 +1,18 @@
-import Foundation
+import AppKit
 import ShellUI
 import WingsuitCore
 
-/// What a dictated sentence turns into.
-enum DictationStep: Equatable {
-  case write(String)
-  case newLine(Int)
-  case end
-
-  init?(_ words: String) {
-    let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return nil }
-    switch SessionAccess.command(text) {
-    case "new line", "next line", "neue zeile", "nächste zeile": self = .newLine(1)
-    case "new paragraph", "neuer absatz": self = .newLine(2)
-    case "stop dictation", "stop dictating", "end dictation", "dictation off", "diktat beenden",
-      "diktat stoppen", "diktat ende":
-      self = .end
-    // The next sentence follows on the same line.
-    default: self = .write(MathNotation.dictated(text) + " ")
-    }
-  }
-}
-
-/// ⌥D in any app: what the user says is written where their cursor is. No task begins, no model is asked, and
-/// nothing leaves the Mac.
+/// "Kaido, dictate the following", or ⌥D in any app. What the user says is collected in the box, however long they stop to
+/// think, and written where their cursor is once they say "Kaido, stop dictating" or press ⌥D again. No task begins, no model
+/// is asked, and nothing leaves the Mac.
 extension AppCoordinator {
   func toggleDictation() {
     if state.isDictating { return finishDictation() }
+    beginDictation()
+  }
+
+  func beginDictation(with words: String = "") {
+    guard !state.isDictating else { return }
     guard isSessionActive, ready, !budgetBlocksInput, state.reviews.isEmpty else {
       return play(.stop)
     }
@@ -36,23 +21,35 @@ extension AppCoordinator {
       state.problem = "Allow microphone access in Settings to use dictation."
       return
     }
-    guard !state.hasRunningTask else {
-      state.problem = "\(AppIdentity.name) is working. Dictate when it's done, or stop it first."
-      return play(.stop)
+    if demonstrating { endDemonstration() }
+    // Whatever is under way waits, so it doesn't click into something else meanwhile.
+    let running = state.tasks.filter {
+      $0.state.isRunning || $0.state == .paused(.listening)
+    }.map(\.id)
+    waitingForDictation = running
+    if !running.isEmpty {
+      Task { [agent] in for id in running { await agent.pause(id, reason: .userPaused) } }
     }
     wasHiddenBeforeDictation = !state.isVisible
+    dictation = Dictation()
+    if !words.isEmpty { _ = dictation.hear(words, isCommon: isCommon) }
+    state.dictated = dictation.ending()
     state.isDictating = true
-    state.reply = nil
-    state.said = nil
+    (state.reply, state.said, state.heard, state.problem) = (nil, nil, nil, nil)
     dependencies.session.setDictating(true)
-    // "Click sent" is just a sentence now.
-    expect { $0.buttons = [] }
-    startTalking()
+    stopSpeaking()
+    expect {
+      // "Click sent" is just a sentence now, and a pause is for thinking.
+      $0.buttons = []
+      $0.isDictating = true
+    }
+    if canListen { play(.listen) } else { startTalking() }
   }
 
   /// The last words may still be on their way: whoever presses the shortcut has finished speaking.
-  func finishDictation() {
+  func finishDictation(hiding: Bool = false) {
     guard state.isDictating, dictationEnd == nil else { return }
+    let hides = hiding || wasHiddenBeforeDictation
     dictationEnd = Task { [weak self, voice = dependencies.voice] in
       await voice.finishSentence()
       let deadline = MonotonicTime.now() + .milliseconds(1500)
@@ -60,49 +57,110 @@ extension AppCoordinator {
         try? await Task.sleep(for: .milliseconds(20))
       }
       guard let self, !Task.isCancelled else { return }
-      await self.writing?.value
-      let hides = self.wasHiddenBeforeDictation
-      self.endDictation()
-      if hides { self.minimize() }
+      await self.writeDictation(hiding: hides)
     }
   }
 
-  /// At once, without waiting for anything.
+  /// Writes all of it and then does what was asked for in the same breath: "stop dictating and send it".
+  private func writeDictation(hiding: Bool, then next: String = "") async {
+    let text = dictation.text
+    let isWritten = await write(text)
+    guard !Task.isCancelled else { return }
+    // It's in the app, or in the box with a word about why it isn't.
+    dictation = Dictation()
+    endDictation()
+    if isWritten, !text.isEmpty { play(.success) }
+    if hiding, isWritten { return minimize() }
+    if isWritten, !next.isEmpty { submit(next) }
+  }
+
+  private func write(_ text: String) async -> Bool {
+    guard !text.isEmpty else { return true }
+    guard await !dependencies.accessibility.isSecureInputActive() else {
+      return keep(text, "I don't write while a password field is open.")
+    }
+    if let field = await dependencies.accessibility.focusedElement(), !field.isEditable,
+      Self.withoutText.contains(field.role)
+    {
+      return keep(text, "There's no text field to write in.")
+    }
+    do {
+      var lines = text.split(separator: "\n", omittingEmptySubsequences: false)[...]
+      while let line = lines.popFirst() {
+        // The next sentence follows on the same line.
+        let piece = lines.isEmpty ? line + " " : line
+        if !piece.isEmpty {
+          _ = try await dependencies.actuator.perform(.type(String(piece)), speed: .fast)
+        }
+        // Return alone sends the message in most chats.
+        if !lines.isEmpty {
+          _ = try await dependencies.actuator.perform(
+            .key(chord: "shift+Return", count: 1), speed: .fast)
+        }
+      }
+      return true
+    } catch {
+      // Stopped by the user. The box has the text.
+      if Task.isCancelled { return false }
+      return keep(text, "I couldn't write that here.")
+    }
+  }
+
+  /// Nobody says a long text twice.
+  private func keep(_ text: String, _ reason: String) -> Bool {
+    copy(text)
+    state.problem = reason + " Your text is copied: click where it belongs and press **⌘V**."
+    return false
+  }
+
+  /// Where letters are commands or go nowhere. Everything unknown is written to: many apps don't tell what they have.
+  private static let withoutText: Set<String> = [
+    "Button", "List", "Outline", "Browser", "Image", "Slider", "CheckBox", "RadioButton",
+    "PopUpButton", "Link",
+  ]
+
+  /// At once, without waiting for anything. What was said by then stays in the box.
   func endDictation() {
     dictationEnd?.cancel()
     dictationEnd = nil
     guard state.isDictating else { return }
     state.isDictating = false
     state.transcript = nil
+    state.dictated = ""
     dependencies.session.setDictating(false)
+    expect { $0.isDictating = false }
+    if !dictation.isEmpty { state.reply = Reply(text: dictation.text) }
+    dictation = Dictation()
+    let waiting = waitingForDictation
+    waitingForDictation = []
+    guard canWork, !waiting.isEmpty else { return }
+    Task { [agent] in for id in waiting { await agent.resume(id) } }
   }
 
   func dictate(_ update: TranscriptUpdate) {
-    guard update.isFinal else { return }
-    // It's in the app already. The box is for what's being said now.
+    // A shortcut may have ended it already. Those last words still belong to it.
+    guard update.isFinal else {
+      var preview = dictation
+      _ = preview.hear(state.liveText, isCommon: isCommon)
+      state.dictated = preview.ending()
+      return
+    }
     (state.said, state.heard) = (nil, nil)
-    guard let step = DictationStep(update.text) else { return }
-    if step == .end { return finishDictation() }
-    let previous = writing
-    writing = Task { [weak self, dependencies] in
-      await previous?.value
-      guard let self, self.state.isDictating else { return }
-      do {
-        switch step {
-        case .write(let text):
-          guard await !dependencies.accessibility.isSecureInputActive() else {
-            self.state.problem = "That's a password field. Please type it yourself."
-            return
-          }
-          _ = try await dependencies.actuator.perform(.type(text), speed: .fast)
-        case .newLine(let count):
-          // Return alone sends the message in most chats.
-          _ = try await dependencies.actuator.perform(
-            .key(chord: "shift+Return", count: count), speed: .fast)
-        case .end: break
-        }
-      } catch {
-        self.state.problem = "I couldn't write that. Click into a text field and say it again."
+    let step = dictation.hear(update.text, isCommon: isCommon)
+    state.dictated = dictation.ending()
+    guard dictationEnd == nil else { return }
+    switch step {
+    case .goOn: break
+    case .cancel:
+      dictation = Dictation()
+      endDictation()
+      play(.stop)
+      if wasHiddenBeforeDictation { minimize() }
+    case .end(let next):
+      dictationEnd = Task { [weak self] in
+        guard let self else { return }
+        await self.writeDictation(
+          hiding: self.wasHiddenBeforeDictation && next.isEmpty, then: next)
       }
     }
   }

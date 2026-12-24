@@ -26,8 +26,7 @@ import WingsuitMocks
 
   /// A correction that gets lost lets the task go on with the wrong thing.
   @Test(arguments: [
-    "Forget that, open Mail instead", "Forget the calendar, open Mail instead",
-    "Forget about it and go back", "Vergiss das, öffne Mail", "forget the calendar",
+    "Forget about it and go back", "forget the calendar",
   ])
   func aRunningTaskHearsTheCorrection(_ words: String) async throws {
     let provider = StagedProvider()
@@ -47,6 +46,32 @@ import WingsuitMocks
     second.call(.done)
     second.finish()
     await rig.waitForEnd(of: task)
+  }
+
+  /// With a whole new request the old one ends at once, and nothing is deleted from the memory for it.
+  @Test(arguments: [
+    "Forget that, open Mail instead", "Forget the calendar, open Mail instead",
+    "Vergiss das, öffne Mail",
+  ])
+  func aNewRequestTakesItsPlace(_ words: String) async throws {
+    let provider = StagedProvider()
+    var settings = WingsuitSettings()
+    _ = settings.apply(.remember("my work calendar is in Outlook"))
+    let rig = EngineRig(provider: provider, settings: settings)
+    let task = await rig.run("open the calendar")
+    let first = await provider.next()
+    first.call(.type("a"))
+    await rig.wait("typing") { rig.actuator.performed.value.count == 1 }
+    let new = await rig.run(words)
+    #expect(new != task)
+    #expect(await rig.state(of: task) == .stopped(.replaced))
+    first.finish()
+    let second = await provider.next()
+    #expect(second.request.instructions == [words])
+    #expect(rig.settings.current.memories.count == 1, "nothing is deleted on a guess")
+    second.call(.done)
+    second.finish()
+    await rig.waitForEnd(of: new)
   }
 
   @Test func fromNowOnCountsForTheRunningTaskToo() async throws {

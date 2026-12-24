@@ -6,6 +6,8 @@ struct LoopTuning: Sendable {
   /// How long the user must leave the mouse and keyboard alone before a task goes on (§2.14). A click isn't a
   /// stop: that's what "stop", Esc twice and the hard stop are for (D-087).
   var quietAfterTakeover = Duration.milliseconds(500)
+  /// How long a task holds still for somebody who's talking, at most.
+  var longestSentence = Duration.seconds(15)
   /// Waiting for the user's hands is only worth a word when it takes longer than this.
   var handsNotice = Duration.milliseconds(900)
 

@@ -73,6 +73,16 @@ enum BarGallery {
     bar("bar-transcript") { state in
       hear("Open Safari and find a quiet", "hotel in Lisbon", in: state)
     },
+    bar("bar-dictating") { state in
+      state.isListening = true
+      state.isDictating = true
+      state.dictated =
+        "Dear Anna,\nthank you so much for the lovely dinner. Where is the video from yesterday? I told"
+    },
+    bar("bar-dictating-begins") { state in
+      state.isListening = true
+      state.isDictating = true
+    },
     bar("bar-transcript-long") { state in hear(words(48), "and one more", in: state) },
   ]
 

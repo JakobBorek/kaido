@@ -51,6 +51,8 @@ public struct TaskRequest: Sendable, Hashable {
 public enum PauseReason: Sendable, Hashable {
   /// The user moved the mouse or typed.
   case userTookOver
+  /// The user has begun to say something. It holds still until the sentence is over.
+  case listening
   case userPaused
   /// Half the budget is gone and the user hasn't said whether to go on.
   case budget
@@ -60,6 +62,9 @@ public enum PauseReason: Sendable, Hashable {
   case userMustAct(String)
   /// The network or model failed and retries ran out. Continue tries again.
   case connection(String)
+
+  /// Whether it's over in a moment without anybody pressing anything.
+  public var endsByItself: Bool { self == .userTookOver || self == .listening }
 }
 
 public enum StopCause: String, Sendable, Hashable, Codable {

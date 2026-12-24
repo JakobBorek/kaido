@@ -40,6 +40,8 @@ public enum AgentEvent: Sendable {
 
   /// The user wants the app gone. It's never discussed.
   case quitRequested
+  /// The user wants to dictate, and the text field is ready.
+  case dictationRequested
 
   /// Something went wrong that the user should know about. One sentence in plain language.
   case problem(TaskID?, String)

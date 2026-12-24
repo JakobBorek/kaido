@@ -39,6 +39,44 @@ enum Wording {
     return laterOpenings.contains { words.hasPrefix($0 + " ") }
   }
 
+  /// Enough of a sentence to hold still for: two words, or the app's name.
+  static func isTalk(_ text: String) -> Bool {
+    let words = normalized(text).split(separator: " ").map(String.init)
+    return words.count >= 2 || words.first.map(ownNames.contains) == true
+  }
+
+  /// "Kaido, open Safari", "forget that and …", "do this instead": the user pushes the old task aside. Returns the new one,
+  /// without the name. Nil when the words only add to it or are for later.
+  static func replacement(_ text: String) -> String? {
+    var words = text.split(whereSeparator: \.isWhitespace)
+    var isCalled = false
+    while let first = words.first.map({ normalized(String($0)) }) {
+      if ownNames.contains(first) { isCalled = true } else if !callings.contains(first) { break }
+      words.removeFirst()
+    }
+    let rest = words.joined(separator: " ")
+    let plain = normalized(rest)
+    // Three words can stand alone. "Kaido, the blue one" needs what came before.
+    guard plain.split(separator: " ").count >= 3, !isForLater(rest), !asksForParallelTask(rest),
+      !["the ", "that ", "this ", "it ", "den ", "die ", "das "].contains(where: plain.hasPrefix)
+    else { return nil }
+    guard isCalled || pushes.contains(where: { contains(normalized(text), $0) }) else { return nil }
+    return rest
+  }
+
+  private static let callings: Set<String> = [
+    "hey", "hei", "hay", "hi", "ok", "okay", "no", "nope", "stop", "wait", "um", "uh", "so",
+    "please", "now", "nein",
+    "halt", "warte", "stopp",
+  ]
+  private static let pushes = [
+    "instead", "forget that", "forget it", "forget about that", "never mind", "nevermind",
+    "stop that and",
+    "stop it and", "stop doing that", "drop that", "leave that", "cancel that and",
+    "something else", "stattdessen",
+    "vergiss das", "vergiss es", "lass das",
+  ]
+
   // MARK: Buttons
 
   /// "Click send", "press the Save button", "send it": the names the button may have. Nil when the words ask

@@ -48,7 +48,7 @@ struct ToolCodecTests {
       DrawingEdit(names: ["house"], moveX: 40, moveY: -3, scale: 1.5, degrees: 20, fill: "blue")),
     .editDrawing(DrawingEdit(center: point, color: "red")),
     .editDrawing(DrawingEdit(names: ["car"], around: 90, tilt: -10, spins: false)),
-    .quitSelf,
+    .quitSelf, .takeDictation,
     .draw(
       PictureRequest(
         name: "moon", svg: #"<svg viewBox="0 0 10 10"><path d="M1 1L9 9" fill="url(#g)"/></svg>"#,

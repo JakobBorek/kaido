@@ -35,6 +35,7 @@ enum StatusWords {
     case .showModel: return "Building it in 3D"
     case .draw: return "Drawing"
     case .quitSelf: return "Quitting"
+    case .takeDictation: return "Ready to write"
     case .quitApps(let request):
       return request.isAll
         ? "Closing your apps" : "Quitting \(request.names.first.flatMap(clean) ?? "an app")"
@@ -145,6 +146,7 @@ enum StatusWords {
   static func paused(_ reason: PauseReason) -> String {
     switch reason {
     case .userTookOver: "Waiting for you"
+    case .listening: "Listening"
     case .userPaused: "Paused"
     case .budget: "Half of this week's budget is used"
     case .waitingForAnswer: "Waiting for your answer"

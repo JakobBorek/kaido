@@ -330,40 +330,50 @@ private final class Rig {
     #expect(rig.keys.registered[.toggleMute] == nil)
   }
 
-  @Test func optionDWritesWhatIsSaidIntoTheAppInFront() async throws {
+  /// Says something the way the recognizer reports it.
+  private func say(
+    _ rig: Rig, _ number: Int, _ words: String, isFinal: Bool = true,
+    to destination: SessionAccess.Destination = .coordinator,
+    at location: SourceLocation = #_sourceLocation
+  ) {
+    let update = TranscriptUpdate(utterance: number, stableText: words, isFinal: isFinal)
+    #expect(rig.dependencies.session.route(update) == destination, sourceLocation: location)
+    rig.dependencies.events.send(.voice(.transcript(update)))
+  }
+
+  @Test func optionDCollectsWhatIsSaidAndWritesItAtTheEnd() async throws {
     let rig = Rig()
     let actuator = try #require(rig.dependencies.actuator as? MockActuator)
     rig.app.start()
     #expect(rig.keys.registered[.toggleDictation] == .optionD)
-    func say(_ number: Int, _ words: String, isFinal: Bool = true) {
-      let update = TranscriptUpdate(utterance: number, stableText: words, isFinal: isFinal)
-      #expect(rig.dependencies.session.route(update) == .coordinator, "never to the model")
-      rig.dependencies.events.send(.voice(.transcript(update)))
-    }
     rig.keys.press(.toggleDictation)
     await rig.wait { rig.voice.isListening }
     #expect(rig.state.isVisible && rig.state.isDictating)
-    #expect(rig.state.statusLine.contains("⌥D"))
-    say(1, "Open Safari and buy", isFinal: false)
-    say(1, "Open Safari and buy milk.")
-    say(2, "New line.")
-    say(3, "Click send.")
-    await rig.wait { actuator.performed.value.count == 3 }
-    #expect(
-      actuator.performed.value == [
-        .type("Open Safari and buy milk. "), .key(chord: "shift+Return", count: 1),
-        .type("Click send. "),
-      ])
-    #expect(rig.agent.calls.value.isEmpty && rig.state.tasks.isEmpty)
+    #expect(rig.state.statusLine.contains("stop dictating"))
+    await rig.wait { rig.voice.context.value.isDictating }
+    say(rig, 1, "Open Safari and buy some", isFinal: false)
+    await rig.wait { rig.state.dictated.hasPrefix("Open Safari") }
+    say(rig, 1, "Open Safari and buy some milk for.")
+    say(rig, 2, "The cat.")
+    say(rig, 3, "New line.")
+    say(rig, 4, "Click send.")
+    await rig.wait { rig.state.dictated.contains("Click") }
+    #expect(rig.state.dictated == "Open Safari and buy some milk for the cat.\nClick send.")
+    #expect(actuator.performed.value.isEmpty, "a pause writes nothing")
 
     // Still speaking when the shortcut comes: the last words arrive, then the bar goes again.
-    say(4, "The last", isFinal: false)
+    say(rig, 5, "The last", isFinal: false)
     await rig.wait { rig.state.transcript != nil }
     rig.keys.press(.toggleDictation)
     await rig.wait { rig.voice.finishedSentences.value == 1 }
-    say(4, "The last words.")
+    say(rig, 5, "The last words.")
     await rig.wait { !rig.state.isDictating }
-    #expect(actuator.performed.value.last == .type("The last words. "))
+    #expect(
+      actuator.performed.value == [
+        .type("Open Safari and buy some milk for the cat."), .key(chord: "shift+Return", count: 1),
+        .type("Click send. The last words. "),
+      ])
+    #expect(rig.agent.calls.value.isEmpty && rig.state.tasks.isEmpty)
     #expect(!rig.state.isVisible)
     #expect(
       rig.dependencies.session.route(
@@ -371,21 +381,81 @@ private final class Rig {
     await rig.app.shutdown()
   }
 
-  @Test func dictationEndsWithTheBarAndNeverTypesPasswords() async throws {
+  @Test func askingForDictationIsEnough() async throws {
+    let rig = Rig()
+    let actuator = try #require(rig.dependencies.actuator as? MockActuator)
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    say(rig, 1, "Hey Kaido, I want to dictate the following", isFinal: false)
+    #expect(!rig.state.isDictating, "the sentence isn't over")
+    say(rig, 1, "Hey Kaido, I want to dictate the following.")
+    await rig.wait { rig.state.isDictating }
+    say(rig, 2, "Where is the video from yesterday?")
+    say(rig, 3, "Kaido, stop dictating", isFinal: false)
+    await rig.wait { rig.state.transcript?.text.contains("stop") == true }
+    #expect(rig.state.dictated == "Where is the video from yesterday?", "commands aren't text")
+    #expect(actuator.performed.value.isEmpty)
+    say(rig, 3, "Kaido, stop dictating and send it.")
+    await rig.wait { !rig.state.isDictating }
+    #expect(actuator.performed.value == [.type("Where is the video from yesterday? ")])
+    #expect(rig.state.isVisible, "it was open before")
+    await rig.wait { rig.agent.calls.value.contains { "\($0)".contains("send it.") } }
+    #expect(rig.agent.calls.value.count == 1, "the text itself is never a request")
+    say(rig, 4, "Open Safari.", to: .engine)
+
+    // The text can come in the same breath, and be thrown away.
+    say(rig, 5, "Kaido, dictate the following: Dear Anna.")
+    await rig.wait { rig.state.dictated == "Dear Anna." }
+    say(rig, 6, "Kaido, never mind.")
+    await rig.wait { !rig.state.isDictating }
+    #expect(actuator.performed.value.count == 1)
+    await rig.app.shutdown()
+  }
+
+  @Test func theModelCanHandOverToDictation() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    var task = TaskSnapshot(title: "x", request: "x", state: .acting)
+    rig.dependencies.events.send(.taskAdded(task))
+    rig.dependencies.events.send(.dictationRequested)
+    await rig.wait { rig.state.isDictating }
+    await rig.wait { rig.agent.calls.value.contains { "\($0)".contains("pause") } }
+    #expect(!rig.agent.calls.value.contains { "\($0)".contains("resume") })
+    task.state = .paused(.userPaused)
+    rig.dependencies.events.send(.taskChanged(task))
+    say(rig, 1, "Hello. Kaido, stop dictating.")
+    await rig.wait { rig.agent.calls.value.contains { "\($0)".contains("resume") } }
+    await rig.app.shutdown()
+  }
+
+  @Test func aDictatedTextIsNeverLost() async throws {
     let rig = Rig()
     let actuator = try #require(rig.dependencies.actuator as? MockActuator)
     let accessibility = try #require(rig.dependencies.accessibility as? MockAccessibility)
+    var copied: [String] = []
+    rig.app.copy = { copied.append($0) }
     rig.app.start()
     rig.app.openBar()
     rig.keys.press(.toggleDictation)
-    await rig.wait { rig.voice.isListening }
+    await rig.wait { rig.voice.isListening && rig.state.isDictating }
     accessibility.secureInput.value = true
-    rig.dependencies.events.send(
-      .voice(.transcript(TranscriptUpdate(utterance: 1, stableText: "hunter two", isFinal: true))))
-    await rig.wait { rig.state.problem != nil }
+    say(rig, 1, "Hunter two. Kaido, stop dictating.")
+    await rig.wait { rig.state.problem != nil && !rig.state.isDictating }
+    #expect(actuator.performed.value.isEmpty, "never into a password field")
+    #expect(copied == ["Hunter two."])
+
+    // Stopped in the middle: what was said is still in the box.
+    accessibility.secureInput.value = false
+    rig.keys.press(.toggleDictation)
+    await rig.wait { rig.state.isDictating }
+    say(rig, 2, "Dear Anna.")
+    await rig.wait { rig.state.dictated == "Dear Anna." }
+    rig.app.stop()
+    #expect(!rig.state.isDictating && rig.state.reply?.text == "Dear Anna.")
     #expect(actuator.performed.value.isEmpty)
-    rig.app.minimize()
-    #expect(!rig.state.isDictating)
     await rig.app.shutdown()
   }
 

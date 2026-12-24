@@ -34,6 +34,10 @@ public actor ParakeetEngine: SpeechEngine {
     noise.withLock { $0 = isPlaying }
   }
 
+  private nonisolated let dictating = Mutex(false)
+  /// A text is being dictated: pauses are for thinking.
+  nonisolated func setDictating(_ isDictating: Bool) { dictating.withLock { $0 = isDictating } }
+
   private nonisolated let isFinishing = Mutex(false)
   /// Ends the sentence that's being spoken with the next bit of sound.
   nonisolated func finishSentence() { isFinishing.withLock { $0 = true } }
@@ -118,7 +122,7 @@ public actor ParakeetEngine: SpeechEngine {
       for await input in audio {
         for frame in input.frames(of: 320) where !frame.samples.isEmpty {
           try Task.checkCancellation()
-          try await session.accept(frame)
+          try await session.accept(frame, isDictating: self.dictating.withLock { $0 })
           if self.takeFinishing() { try await session.flush() }
         }
       }
@@ -250,7 +254,7 @@ private struct ParakeetSession {
     }
   }
 
-  mutating func accept(_ frame: AudioChunk) async throws {
+  mutating func accept(_ frame: AudioChunk, isDictating: Bool = false) async throws {
     let wasSilent = endpoint.started == nil
     // Others who go on talking must not keep the sentence open.
     if let judge, !wasSilent, await judge.isOtherSpeaking {
@@ -298,7 +302,9 @@ private struct ParakeetSession {
       update.isLikelyOver = true
       output.yield(.transcript(update))
     }
-    if endpoint.isComplete(at: frame.end, text: words.text) { try await flush() }
+    if endpoint.isComplete(at: frame.end, text: words.text, isDictating: isDictating) {
+      try await flush()
+    }
   }
 
   private mutating func classify() async throws {

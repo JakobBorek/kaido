@@ -234,6 +234,17 @@ import WingsuitMocks
     #expect(rig.allEvents.contains { if case .quitRequested = $0 { true } else { false } })
   }
 
+  @Test func theModelHandsOverToDictation() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("go to the chat with Anna, I'll tell you what to write")
+    let reply = await provider.next()
+    reply.call(.takeDictation)
+    reply.finish()
+    await rig.waitForEnd(of: task)
+    #expect(rig.allEvents.contains { if case .dictationRequested = $0 { true } else { false } })
+  }
+
   @Test func whatFailedOrWasStoppedIsRememberedToo() async throws {
     let provider = StagedProvider()
     let rig = EngineRig(provider: provider)

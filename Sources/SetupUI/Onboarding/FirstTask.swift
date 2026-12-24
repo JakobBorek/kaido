@@ -60,6 +60,7 @@ extension TryItEvent {
 
   private static func explain(_ reason: PauseReason) -> String {
     switch reason {
+    case .listening: "Listening."
     case .userTookOver:
       "You moved the mouse or typed, so \(AppIdentity.name) paused. Press Continue in the bar."
     case .userPaused: "Paused. Press Continue in the bar."

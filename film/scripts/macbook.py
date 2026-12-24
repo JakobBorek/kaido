@@ -43,11 +43,13 @@ def material(name, color, metallic=0.0, rough=0.5, emission=None, strength=1.0, 
 ALU = material("aluminium", (0.60, 0.61, 0.635), 1.0, 0.34)
 # No grain: real metal has one, but in a film it shows up as tiny black dots.
 WELL = material("well", (0.012, 0.012, 0.014), 0.0, 0.55)
-KEY = material("key", (0.018, 0.018, 0.021), 0.0, 0.48)
+KEY = material("key", (0.010, 0.010, 0.012), 0.0, 0.5)
+KEY.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0.22
 LEGEND = material("legend", (0.75, 0.77, 0.8), 0.0, 0.5, (0.9, 0.93, 1.0), 0.55)
-GLOW = material("glow", (0.24, 0.48, 1.0), 0.0, 0.4, (0.07, 0.24, 1.0), 0.0)
-BEZEL = material("bezel", (0.002, 0.002, 0.003), 0.0, 0.32)
-NOTCH = material("notch", (0.001, 0.001, 0.0015), 0.0, 0.9)
+GLOW = material("glow", (0.01, 0.06, 0.5), 0.0, 0.6, (0.10, 0.42, 1.0), 0.0)
+BEZEL = material("bezel", (0.001, 0.001, 0.0015), 0.0, 0.22)
+# Black glass. In a bright room the usual reflection would make it grey.
+BEZEL.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0.12
 RUBBER = material("rubber", (0.02, 0.02, 0.022), 0.0, 0.8)
 PAD = material("pad", (0.56, 0.57, 0.595), 1.0, 0.30)
 
@@ -79,10 +81,16 @@ def plane(name, w, d, mat, r=0.0, parent=None, location=(0, 0, 0), notch=None):
     segments = 14; points = []
     corners = ((w / 2 - r, d / 2 - r, 0, r), (-w / 2 + r, d / 2 - r, 90, r), (-w / 2 + 0, -d / 2 + 0, 180, 0), (w / 2, -d / 2, 270, 0)) if notch is not None else \
         ((w / 2 - r, d / 2 - r, 0, r), (-w / 2 + r, d / 2 - r, 90, r), (-w / 2 + r, -d / 2 + r, 180, r), (w / 2 - r, -d / 2 + r, 270, r))
-    for cx, cy, start, rr in corners:
+    for number, (cx, cy, start, rr) in enumerate(corners):
         for step in range(segments + 1 if rr else 1):
             a = math.radians(start + 90 * step / segments)
             points.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+        if notch and number == 0:
+            # From right to left: a small round corner into the notch, down, its two big round corners, and up again.
+            nw, nh, small, big = notch; top = d / 2; half = []
+            half += [(nw / 2 + small - small * math.sin(math.radians(t)), top - small + small * math.cos(math.radians(t))) for t in range(0, 91, 15)]
+            half += [(nw / 2 - big + big * math.cos(math.radians(t)), top - nh + big - big * math.sin(math.radians(t))) for t in range(0, 91, 10)]
+            points += half + [(-x, y) for x, y in reversed(half)]
     mesh = bpy.data.meshes.new(name); mesh.from_pydata([(x, y, 0) for x, y in points], [], [tuple(range(len(points)))])
     uv = mesh.uv_layers.new(name="UV")
     for loop in mesh.loops:
@@ -202,23 +210,88 @@ bar = slab("hingebar", 24.5, 0.55, 0.42, 0.2, BEZEL, 0.05, parent=mac, location=
 picture = bpy.data.materials.new("screen"); picture.use_nodes = True
 n = picture.node_tree.nodes; l = picture.node_tree.links; n.clear()
 out = n.new("ShaderNodeOutputMaterial"); mix = n.new("ShaderNodeAddShader"); emit = n.new("ShaderNodeEmission"); gloss = n.new("ShaderNodeBsdfGlossy"); image = n.new("ShaderNodeTexImage")
-gloss.inputs["Roughness"].default_value = 0.10; gloss.inputs["Color"].default_value = (0.030, 0.030, 0.034, 1)
+gloss.inputs["Roughness"].default_value = 0.10; gloss.inputs["Color"].default_value = (0.012, 0.012, 0.014, 1)
 l.new(image.outputs["Color"], emit.inputs["Color"]); l.new(emit.outputs[0], mix.inputs[0]); l.new(gloss.outputs[0], mix.inputs[1]); l.new(mix.outputs[0], out.inputs[0])
 image.interpolation = "Cubic"; image.extension = "EXTEND"
-screen_y = 0.95 + SCREEN_H / 2
-plane("screen", SCREEN_W, SCREEN_H, picture, 0.5, hinge, (0, screen_y, 0.022), notch=True)
-# The camera's place at the top edge.
-notch = slab("notch", 3.75, 0.70, 0.004, 0.16, NOTCH, 0, parent=hinge, location=(0, screen_y + SCREEN_H / 2 - 0.29, 0.024))
+# As on the real one: hardly any frame above, more of it below.
+screen_y = 1.42 + SCREEN_H / 2
+plane("screen", SCREEN_W, SCREEN_H, picture, 0.5, hinge, (0, screen_y, 0.022), notch=(3.72, 0.66, 0.10, 0.20))
+# The camera in the middle of the notch: hardly to be seen, as on the real one.
+def disc(name, radius, mat, location):
+    mesh = bpy.data.meshes.new(name); mesh.from_pydata([(radius * math.cos(math.tau * k / 40), radius * math.sin(math.tau * k / 40), 0) for k in range(40)], [], [tuple(range(40))]); mesh.materials.append(mat)
+    ob = bpy.data.objects.new(name, mesh); scene.collection.objects.link(ob); ob.parent = hinge; ob.location = location; return ob
+eye_y = screen_y + SCREEN_H / 2 - 0.27
+disc("eye", 0.115, material("eye", (0.006, 0.007, 0.012), 0.0, 0.25), (0, eye_y, 0.014)); disc("pupil", 0.045, material("pupil", (0.012, 0.018, 0.05), 0.0, 0.12), (0, eye_y, 0.016))
 
 # The table and the light.
-def ground(color, rough):
-    """A table that curves up into the wall far behind, so there's no edge."""
-    m = material("table", color, 0.0, rough); line = [(-300, 0), (70, 0)]
-    line += [(70 + 90 * math.sin(math.radians(a)), 90 - 90 * math.cos(math.radians(a))) for a in range(5, 91, 5)] + [(160, 400)]
-    verts = [(x, y, z) for y, z in line for x in (-500, 500)]
-    mesh = bpy.data.meshes.new("table"); mesh.from_pydata(verts, [], [(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(len(line) - 1)])
-    for p in mesh.polygons: p.use_smooth = True
-    mesh.materials.append(m); ob = bpy.data.objects.new("table", mesh); scene.collection.objects.link(ob); return ob
+def srgb(code):
+    c = [int(code[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
+def backdrop(tree, colors, last):
+    """Three soft fields of colour, as the camera sees them: they stay where they are while it moves, and drift a little."""
+    new, link = tree.nodes.new, tree.links.new
+    low, high, warm = [(*srgb(c), 1) for c in colors]
+    place = new("ShaderNodeTexCoord"); parts = new("ShaderNodeSeparateXYZ"); link(place.outputs["Window"], parts.inputs[0])
+    def math_(kind, a, b):
+        node = new("ShaderNodeMath"); node.operation = kind
+        for i, v in enumerate((a, b)):
+            if isinstance(v, (int, float)): node.inputs[i].default_value = v
+            elif v is not None: link(v, node.inputs[i])
+        return node.outputs[0]
+    def field(x, y, rx, ry, dx, dy):
+        """1 in the middle and 0 outside, without an edge anywhere."""
+        spot = []
+        for axis, at, size, drift in (("X", x, rx, dx), ("Y", y, ry, dy)):
+            node = new("ShaderNodeMath"); node.operation = "SUBTRACT"; link(parts.outputs[axis], node.inputs[0])
+            for f, v in ((1, at - drift / 2), (last, at + drift / 2)): node.inputs[1].default_value = v; node.inputs[1].keyframe_insert("default_value", frame=f)
+            spot.append(math_("POWER", math_("DIVIDE", node.outputs[0], size), 2))
+        return math_("EXPONENT", math_("MULTIPLY", math_("ADD", *spot), -1.0), None)
+    def mix_(factor, a, b):
+        node = new("ShaderNodeMix"); node.data_type = "RGBA"; link(factor, node.inputs["Factor"])
+        for name, v in (("A", a), ("B", b)):
+            socket = next(i for i in node.inputs if i.name == name and i.type == "RGBA")
+            if isinstance(v, tuple): socket.default_value = v
+            else: link(v, socket)
+        return next(o for o in node.outputs if o.type == "RGBA")
+    up = new("ShaderNodeMapRange"); up.interpolation_type = "SMOOTHERSTEP"; up.inputs["From Min"].default_value = -0.05; up.inputs["From Max"].default_value = 1.0; link(parts.outputs["Y"], up.inputs["Value"])
+    color = mix_(up.outputs[0], low, high)
+    return mix_(field(0.84, 0.80, 0.46, 0.52, -0.10, 0.06), color, warm)
+def room(colors, last, light_color):
+    """Nothing but colour. What the laptop stands on has the same colours and only shows its soft shadow, so there's no table and no edge."""
+    tree = world.node_tree; tree.nodes.clear(); new, link = tree.nodes.new, tree.links.new
+    seen, lit, path, pick, out_ = new("ShaderNodeBackground"), new("ShaderNodeBackground"), new("ShaderNodeLightPath"), new("ShaderNodeMixShader"), new("ShaderNodeOutputWorld")
+    link(backdrop(tree, colors, last), seen.inputs[0]); lit.inputs[0].default_value = (*light_color, 1); lit.inputs[1].default_value = 0.55
+    link(path.outputs["Is Camera Ray"], pick.inputs[0]); link(lit.outputs[0], pick.inputs[1]); link(seen.outputs[0], pick.inputs[2]); link(pick.outputs[0], out_.inputs[0])
+    m = bpy.data.materials.new("floor"); m.use_nodes = True; tree = m.node_tree; tree.nodes.clear(); new, link = tree.nodes.new, tree.links.new
+    white, light_, value, ramp, mixed, emission, out_ = new("ShaderNodeBsdfDiffuse"), new("ShaderNodeShaderToRGB"), new("ShaderNodeRGBToBW"), new("ShaderNodeMapRange"), new("ShaderNodeMix"), new("ShaderNodeEmission"), new("ShaderNodeOutputMaterial")
+    white.inputs[0].default_value = (0.8, 0.8, 0.8, 1); link(white.outputs[0], light_.inputs[0]); link(light_.outputs[0], value.inputs[0])
+    ramp.interpolation_type = "SMOOTHSTEP"; ramp.inputs["From Min"].default_value = 0.0; ramp.inputs["From Max"].default_value = 0.62; link(value.outputs[0], ramp.inputs["Value"])
+    # Far from the laptop there's no shadow, whatever the lamps do there. Otherwise the floor ends in a line.
+    where, length, far = new("ShaderNodeNewGeometry"), new("ShaderNodeVectorMath"), new("ShaderNodeMapRange"); length.operation = "LENGTH"
+    link(where.outputs["Position"], length.inputs[0]); link(length.outputs["Value"], far.inputs["Value"]); far.interpolation_type = "SMOOTHSTEP"
+    far.inputs["From Min"].default_value = 20; far.inputs["From Max"].default_value = 46
+    lit_ = new("ShaderNodeMath"); lit_.operation = "MAXIMUM"; link(ramp.outputs[0], lit_.inputs[0]); link(far.outputs[0], lit_.inputs[1])
+    # The dark line where it touches the floor, from the distance to its outline. The lamps alone let it float.
+    outline = new("ShaderNodeVectorMath"); outline.operation = "ABSOLUTE"; link(where.outputs["Position"], outline.inputs[0])
+    beyond = new("ShaderNodeVectorMath"); beyond.operation = "SUBTRACT"; link(outline.outputs[0], beyond.inputs[0]); beyond.inputs[1].default_value = (W / 2 - 1.0, D / 2 - 1.0, 0)
+    beside = new("ShaderNodeVectorMath"); beside.operation = "MAXIMUM"; link(beyond.outputs[0], beside.inputs[0]); beside.inputs[1].default_value = (0, 0, 0)
+    gap = new("ShaderNodeVectorMath"); gap.operation = "LENGTH"; link(beside.outputs[0], gap.inputs[0])
+    def number(kind, a, b):
+        node = new("ShaderNodeMath"); node.operation = kind
+        for i, v in enumerate((a, b)):
+            if isinstance(v, (int, float)): node.inputs[i].default_value = v
+            elif v is not None: link(v, node.inputs[i])
+        return node.outputs[0]
+    away = number("MAXIMUM", number("SUBTRACT", gap.outputs["Value"], 0.9), 0.0)
+    touch = number("SUBTRACT", 1.0, number("ADD", number("MULTIPLY", number("EXPONENT", number("MULTIPLY", away, -1.5), None), 0.62), number("MULTIPLY", number("EXPONENT", number("MULTIPLY", away, -0.22), None), 0.30)))
+    shown = number("MULTIPLY", lit_.outputs[0], touch)
+    color = backdrop(tree, colors, last); deep = new("ShaderNodeMix"); deep.data_type = "RGBA"; deep.blend_type = "MULTIPLY"; deep.inputs["Factor"].default_value = 1
+    sockets = lambda node: [i for i in node.inputs if i.type == "RGBA"]; result = lambda node: next(o for o in node.outputs if o.type == "RGBA")
+    shade = srgb(colors[0]); top = max(shade); link(color, sockets(deep)[0]); sockets(deep)[1].default_value = (*[0.10 + 0.32 * c / top for c in shade], 1)
+    mixed.data_type = "RGBA"; link(shown, mixed.inputs["Factor"]); link(result(deep), sockets(mixed)[0]); link(color, sockets(mixed)[1])
+    link(result(mixed), emission.inputs[0]); link(emission.outputs[0], out_.inputs[0])
+    mesh = bpy.data.meshes.new("floor"); mesh.from_pydata([(x, y, 0) for x, y in ((-900, -400), (900, -400), (900, 1600), (-900, 1600))], [], [(0, 1, 2, 3)]); mesh.materials.append(m)
+    ob = bpy.data.objects.new("floor", mesh); scene.collection.objects.link(ob); return ob
 def light(name, size, power, location, target, color=(1, 1, 1), size_y=None):
     data = bpy.data.lights.new(name, "AREA"); data.energy = power; data.color = color; data.shape = "RECTANGLE"; data.size = size; data.size_y = size_y or size
     ob = bpy.data.objects.new(name, data); scene.collection.objects.link(ob); ob.location = location
@@ -253,14 +326,21 @@ def press(name, frames):
     for down, up in frames:
         for f, z in ((down - 3, rest), (down, rest - 0.075), (up, rest - 0.075), (up + 4, rest)): ob.location.z = z; ob.keyframe_insert("location", index=2, frame=f)
 
-def show(take, brightness=1.0, start=1, count=None, still=False):
+sys.path.insert(0, HERE); import timing
+def show(take, brightness=1.0, still=False):
+    """The recording on the laptop. Where it waits for somebody who's still talking, timing.py says which picture is seen."""
     folder = os.path.join(SET, take); files = sorted(f for f in os.listdir(folder) if f.endswith(".jpg"))
-    image.image = bpy.data.images.load(os.path.join(folder, files[-1 if still else 0])); emit.inputs["Strength"].default_value = brightness
-    if still: return
-    image.image.source = "SEQUENCE"
-    user = image.image_user; user.frame_duration = count or len(files); user.frame_start = start; user.frame_offset = 0; user.use_auto_refresh = True; user.use_cyclic = False
     emit.inputs["Strength"].default_value = brightness
+    if still: image.image = bpy.data.images.load(os.path.join(folder, files[-1])); return
+    count = LENGTHS[SHOT]; order = os.path.join(SET, "..", "order", f"{SHOT}-{os.getpid()}"); os.makedirs(order, exist_ok=True)
+    for number, source in enumerate(timing.pictures(SHOT, count, len(files)), 1):
+        link = os.path.join(order, f"{number:04d}.jpg")
+        if os.path.lexists(link): os.remove(link)
+        os.symlink(os.path.abspath(os.path.join(folder, files[source - 1])), link)
+    image.image = bpy.data.images.load(os.path.join(order, "0001.jpg")); image.image.source = "SEQUENCE"
+    user = image.image_user; user.frame_duration = count; user.frame_start = 1; user.frame_offset = 0; user.use_auto_refresh = True; user.use_cyclic = False
 
+exec(open(os.path.join(HERE, "rocket.py")).read())
 exec(open(os.path.join(HERE, "shots.py")).read())
 end = SHOTS[SHOT]()
 scene.frame_start, scene.frame_end = 1, end

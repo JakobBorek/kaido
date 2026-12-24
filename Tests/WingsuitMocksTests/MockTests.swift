@@ -139,7 +139,7 @@ struct MockTests {
 
   @Test func theFullSetOfMocksFitsTogether() async throws {
     let dependencies = AgentDependencies.mock()
-    #expect(dependencies.tools.count == ToolCatalog.all.count - 7)
+    #expect(dependencies.tools.count == ToolCatalog.all.count - 8)
     try await dependencies.frames.start(CaptureConfiguration(displayID: 1))
     #expect(try !dependencies.screenshots.latestScreenshot().data.isEmpty)
     let provider = try await dependencies.provider(.claude)

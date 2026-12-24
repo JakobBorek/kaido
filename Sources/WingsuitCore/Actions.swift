@@ -207,6 +207,8 @@ public enum AgentAction: Sendable, Hashable {
   case showModel(SpatialRequest)
   case draw(PictureRequest)
   case quitSelf
+  /// Hands over to dictation.
+  case takeDictation
   /// The Mac's own volume, not an app's.
   case changeVolume(VolumeChange)
   case media(MediaCommand)
@@ -236,6 +238,7 @@ public enum AgentAction: Sendable, Hashable {
     case .showModel: "show_3d"
     case .draw: "draw"
     case .quitSelf: "quit_yourself"
+    case .takeDictation: "take_dictation"
     case .changeVolume: "set_volume"
     case .media: "media"
     case .quitApps: "quit_app"

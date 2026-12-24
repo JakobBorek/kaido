@@ -183,9 +183,14 @@ struct TranscriptRevealTests {
     view.setVoice(level: 0, pitch: 1)
     for _ in 0..<60 { view.step(1 / 60) }
     #expect(view.voice.level < 0.01)
-    view.show(.look(for: .acting), isStill: false, size: 24)
+    for phase in ShellPhase.allCases {
+      view.show(.look(for: phase), isStill: false, size: 24)
+      view.setVoice(level: 1, pitch: 0)
+      #expect(view.level == 1, "it hears them, whatever it's doing")
+    }
+    view.show(.muted, isStill: false, size: 24)
     view.setVoice(level: 1, pitch: 0)
-    #expect(view.level == 0, "only while it listens")
+    #expect(view.level == 0)
     view.stopFollowingVoice()
   }
 }

@@ -310,6 +310,7 @@ extension AgentDependencies {
         ]))
     let steering: Set = [
       "annotate", "clear_annotations", "request_review", "say", "ask_user", "switch_display",
+      "take_dictation",
       "task_done",
     ]
     return AgentDependencies(

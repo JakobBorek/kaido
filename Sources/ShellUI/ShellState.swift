@@ -48,6 +48,8 @@ public final class ShellState {
   public var isMuted = false
   /// What's said is written into the app in front instead of starting a task.
   public var isDictating = false
+  /// The end of what was dictated so far. It's written down when the user says so.
+  public var dictated = ""
   /// Microphone level, 0 to 1.
   public var micLevel: Float = 0
   /// How high the voice is, 0 to 1. Keeps the last tone while there's none.
@@ -111,6 +113,8 @@ public final class ShellState {
       case .acting: return .acting
       // It listens for the answer, so it looks like it.
       case .paused(.waitingForAnswer) where isListening && !isMuted: return .listening
+      // It stopped for what the user is saying, and shows that it hears it.
+      case .paused(.listening): return .listening
       // It goes on by itself in a moment, so nothing about it looks stopped.
       case .paused(.userTookOver): return .acting
       case .paused: return .paused
@@ -126,14 +130,17 @@ public final class ShellState {
 
   /// While the user has the mouse it goes on by itself, so there's nothing to press.
   public var showsContinue: Bool {
-    if case .paused(let reason) = focusedTask?.state { return reason != .userTookOver }
+    if case .paused(let reason) = focusedTask?.state { return !reason.endsByItself }
     return false
   }
 
   /// The thin line under the bar, e.g. `Opening Safari · Step 3`. Empty when there's nothing to say.
   public var statusLine: String {
     if isRecording { return "Watching you. Say “done” at the end" }
-    if isDictating { return isMuted ? "Muted. ⌥M goes on" : "Writing what you say. ⌥D ends it" }
+    if isDictating {
+      return isMuted
+        ? "Muted. ⌥M goes on" : "Take your time. Say “\(AppIdentity.name), stop dictating”"
+    }
     guard let task = focusedTask, !(task.state.isTerminal && task.id == readTaskID) else {
       return isListening && !isMuted ? "Listening" : ""
     }
@@ -153,6 +160,7 @@ public final class ShellState {
   public static func describe(_ reason: PauseReason) -> String {
     switch reason {
     case .userTookOver: "Waiting for you"
+    case .listening: "Listening"
     case .userPaused: "Paused"
     case .budget: "Paused at half your weekly budget"
     case .waitingForAnswer: "Waiting for your answer"
@@ -215,7 +223,7 @@ public final class ShellState {
     case .problem(_, let message): problem = message
     case .turnStarted, .turnFinished, .actionStarted, .actionFinished, .batchAborted, .paused,
       .injectionSuspected, .speculation, .instantCommand,
-      .quitRequested:
+      .quitRequested, .dictationRequested:
       break
     }
   }

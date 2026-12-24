@@ -20,8 +20,8 @@ struct OrbLook: Equatable, Sendable {
   var glow = 0.0
   /// Grows and shrinks slowly, for something that waits for the user.
   var breathes = false
-  /// Ripples with what the microphone hears.
-  var followsVoice = false
+  /// Ripples with what the microphone hears. Always, also while it works: whoever interrupts it has to see that it hears them.
+  var followsVoice = true
   var showsBars = false
 
   static func look(for phase: ShellPhase) -> OrbLook {
@@ -30,19 +30,18 @@ struct OrbLook: Equatable, Sendable {
     switch phase {
     case .idle: OrbLook(scale: 0.82, depth: 0.075, period: 7, current: 0.85, glow: 0.2)
     case .listening:
-      OrbLook(scale: 0.82, depth: 0.075, period: 4.2, current: 1, glow: 0.55, followsVoice: true)
+      OrbLook(scale: 0.82, depth: 0.075, period: 4.2, current: 1, glow: 0.55)
     case .thinking: OrbLook(scale: 0.82, depth: 0.12, period: 4, current: 1, glow: 0.7)
     case .acting: OrbLook(scale: 0.82, depth: 0.11, period: 2.8, roll: 1, current: 1, glow: 0.85)
     case .paused: OrbLook(scale: 0.82, depth: 0.06, period: 8, current: 0.35, showsBars: true)
     case .needsReview:
       OrbLook(
-        tint: .amber, scale: 0.82, depth: 0.06, period: 5, current: 0.9, glow: 0.7, breathes: true,
-        followsVoice: true)
+        tint: .amber, scale: 0.82, depth: 0.06, period: 5, current: 0.9, glow: 0.7, breathes: true)
     }
   }
 
   /// Muted and with nothing to do: flat, grey and motionless, so nobody has to wonder whether it hears them.
-  static let muted = OrbLook(tint: .grey, scale: 0.8, period: 7, current: 0.12)
+  static let muted = OrbLook(tint: .grey, scale: 0.8, period: 7, current: 0.12, followsVoice: false)
 
   /// Slow movement looks just as smooth at half the rate, and it runs all day.
   var isCalm: Bool { period >= 7 }

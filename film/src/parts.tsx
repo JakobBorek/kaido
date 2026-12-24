@@ -20,30 +20,25 @@ export const Orb = ({ size, style }: { size: number; style?: CSSProperties }) =>
   );
 };
 
-/** What somebody says: one word after the other, at the pace it's spoken. */
-export const Said = ({ text, from, pace, until }: { text: string; from: number; pace: number; until: number }) => {
+export type Spoken = { who: "you" | "kaido"; words: [string, number][]; until: number };
+
+/** What somebody says, word by word as it's spoken. What Kaido says has its drop in front. */
+export const Line = ({ who, words, until }: Spoken) => {
   const frame = useCurrentFrame();
+  const from = words[0]![1];
+  if (frame < from - 6 || frame > until + 12) return null;
   const gone = ramp(frame, until, until + 9, ease.in);
-  const words = text.split(" ");
+  const isKaido = who === "kaido";
+  const drop = ramp(frame, from - 5, from + 9);
   return (
-    <div style={{ gridArea: "words", display: "flex", gap: "0.24em", opacity: 1 - gone, transform: `translateY(${-gone * 14}px)`, font: `650 58px/1.1 "${fonts.display}"`, letterSpacing: "-0.03em", color: colors.white }}>
-      {words.map((word, index) => {
-        const p = ramp(frame, from + index * pace, from + index * pace + 10);
-        return (
-          <span key={index} style={{ opacity: p, filter: `blur(${(1 - p) * 7}px)`, transform: `translateY(${mix(p, 16, 0)}px)`, display: "inline-block" }}>
-            {(index === 0 ? "“" : "") + word + (index === words.length - 1 ? "”" : "")}
-          </span>
-        );
+    <div style={{ gridArea: "words", display: "flex", alignItems: "center", gap: "0.24em", whiteSpace: "nowrap", opacity: 1 - gone, transform: `translateY(${-gone * 14}px)`, font: `650 56px/1.1 "${fonts.display}"`, letterSpacing: "-0.03em", color: colors.white }}>
+      {isKaido && <Orb size={92} style={{ opacity: drop, transform: `scale(${mix(drop, 0.5, 1)})`, margin: "-10px 0", filter: "drop-shadow(0 0 14px rgb(255 255 255 / 0.4))" }} />}
+      {words.map(([word, at], index) => {
+        const p = ramp(frame, at - 1, at + 8);
+        return <span key={index} style={{ opacity: p, filter: `blur(${(1 - p) * 6}px)`, transform: `translateY(${mix(p, 14, 0)}px)`, display: "inline-block" }}>{word}</span>;
       })}
     </div>
   );
-};
-
-/** A quiet remark. */
-export const Note = ({ text, at, until }: { text: string; at: number; until: number }) => {
-  const frame = useCurrentFrame();
-  const p = ramp(frame, at, at + 14) * (1 - ramp(frame, until, until + 8, ease.in));
-  return <div style={{ gridArea: "words", opacity: p, filter: `blur(${(1 - p) * 6}px)`, transform: `translateY(${mix(p, 12, 0)}px)`, font: `600 46px/1.1 "${fonts.display}"`, letterSpacing: "-0.025em", color: colors.dim }}>{text}</div>;
 };
 
 export const Key = ({ label, name, at }: { label: string; name: string; at: number }) => {

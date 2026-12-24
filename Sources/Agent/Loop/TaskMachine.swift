@@ -304,6 +304,7 @@ extension PauseReason {
     case .connection: 2
     case .userPaused: 1
     case .userTookOver: 0
+    case .listening: -1
     }
   }
 }

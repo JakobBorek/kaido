@@ -119,6 +119,20 @@ struct ListeningEngine: SpeechEngine {
     #expect(short.count == frames.count)
   }
 
+  @Test func whoeverDictatesMayThinkLonger() {
+    let now = MonotonicTime.now()
+    var endpoint = Endpoint()
+    endpoint.feed(.init(samples: .init(repeating: 0.1, count: 3200), startedAt: now))
+    let end = now + .milliseconds(200)
+    func waits(_ text: String, _ milliseconds: Int) -> Bool {
+      !endpoint.isComplete(at: end + .milliseconds(milliseconds), text: text, isDictating: true)
+    }
+    for text in ["Thank you for the dinner.", "Stop.", "Did you see that?"] {
+      #expect(waits(text, 1900) && !waits(text, 2000), "\(text)")
+    }
+    #expect(!waits("See you. Kaido, stop dictating.", 450), "that counts at once")
+  }
+
   @Test func peopleMayThink() {
     let now = MonotonicTime.now()
     var endpoint = Endpoint()

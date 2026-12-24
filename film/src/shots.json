@@ -1,10 +1,25 @@
 {
-  "keys": { "length": 78 },
-  "dinner": { "length": 300, "said": "Thank Anna for dinner", "from": 36, "pace": 7, "until": 104, "then": "In your own words", "thenAt": 134 },
-  "close": { "length": 126, "said": "Close every app", "from": 32, "pace": 7, "until": 104 },
-  "export": { "length": 180, "said": "How do I export this?", "from": 32, "pace": 7, "until": 98, "then": "It shows you where", "thenAt": 112 },
-  "maths": { "length": 174, "said": "Solve the first one in pencil", "from": 32, "pace": 7, "until": 150 },
-  "rocket": { "length": 262, "said": "Draw a rocket and let it fly", "from": 32, "pace": 7, "until": 168 },
-  "shortcut": { "length": 84, "then": "Or pick your own shortcut", "thenAt": 10 },
-  "end": { "length": 132 }
+  "keys": { "take": "dinner", "length": 96, "lines": [
+    { "who": "you", "at": 56, "say": "Hey, Kaido?" } ] },
+  "dinner": { "length": 352, "holds": [[66, 24, 12], [212, 48, 8]], "lines": [
+    { "who": "you", "at": 6, "say": "Um... can you message Anna, and thank her for dinner?" },
+    { "who": "you", "at": 228, "say": "Ha! That sounds exactly like me.", "speed": 1.04 },
+    { "who": "kaido", "at": 310, "say": "Done, it's sent." } ] },
+  "close": { "length": 160, "holds": [[58, 12, 6]], "lines": [
+    { "who": "you", "at": 0, "say": "Great! Okay, now... close all of this, please.", "speed": 1.08 },
+    { "who": "you", "at": 106, "say": "Ahh, so much better." } ] },
+  "export": { "length": 224, "lines": [
+    { "who": "you", "at": 6, "say": "Wait, how do I export this again?" },
+    { "who": "kaido", "at": 98, "say": "Click Share at the top right, then Export." },
+    { "who": "you", "at": 182, "say": "Oh! There it is." } ] },
+  "maths": { "length": 256, "holds": [[66, 48, 12]], "lines": [
+    { "who": "you", "at": 4, "say": "Okay, can you solve this one for me? And write it down, like, with a pencil." },
+    { "who": "kaido", "at": 202, "say": "One and a quarter." } ] },
+  "rocket": { "length": 288, "holds": [[72, 24, 12]], "lines": [
+    { "who": "you", "at": 2, "say": "Love it! And, um, can you draw me a rocket? And let it fly!", "speed": 1.04 },
+    { "who": "you", "at": 208, "say": "Whoa!", "speed": 0.95 },
+    { "who": "kaido", "at": 240, "say": "Up it goes." } ] },
+  "end": { "take": "rocket", "length": 224, "lines": [
+    { "who": "you", "at": 8, "say": "Thanks, Kaido." },
+    { "who": "kaido", "at": 52, "say": "Any time." } ] }
 }

@@ -12,7 +12,8 @@ extension TaskRunner {
       case .screenshot, .zoom, .cursorPosition, .wait: true
       default: false
       }
-    case .annotate, .draw, .quitSelf, .editDrawing, .showModel, .clearAnnotations, .say, .askUser,
+    case .annotate, .draw, .quitSelf, .takeDictation, .editDrawing, .showModel, .clearAnnotations,
+      .say, .askUser,
       .taskDone,
       .askModel,
       .findFiles,

@@ -72,7 +72,8 @@ struct LoopEnvironment: Sendable {
 
   /// The tools that steer the loop, which it runs itself.
   static let ownTools: Set<String> = [
-    "annotate", "draw", "quit_yourself", "edit_drawing", "show_3d", "clear_annotations",
+    "annotate", "draw", "quit_yourself", "take_dictation", "edit_drawing", "show_3d",
+    "clear_annotations",
     "request_review", "say", "ask_user",
     "switch_display",
     "task_done",

@@ -78,8 +78,15 @@ struct TranscriptReveal: Equatable {
     return linear * (2 - linear)
   }
 
+  /// A line break belongs to the word before it.
   static func split(_ text: String) -> [String] {
-    text.split(whereSeparator: \.isWhitespace).map(String.init)
+    var words: [String] = []
+    for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
+    {
+      if number > 0, let last = words.indices.last { words[last] += "\n" }
+      words += line.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+    return words
   }
 
   private static func normalized(_ word: String) -> String {
@@ -127,7 +134,7 @@ struct LiveTranscript: View {
     var parts = LocalizedStringKey.StringInterpolation(
       literalCapacity: words.count, interpolationCount: words.count)
     for (index, word) in words.enumerated() {
-      if index > 0 { parts.appendLiteral(" ") }
+      if index > 0, words[index - 1].text.last?.isNewline != true { parts.appendLiteral(" ") }
       parts.appendInterpolation(Text(verbatim: word.text).customAttribute(WordIndex(index)))
     }
     return Text(LocalizedStringKey(stringInterpolation: parts))

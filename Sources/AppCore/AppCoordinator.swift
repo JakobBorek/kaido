@@ -49,9 +49,16 @@ public final class AppCoordinator {
   var observers: [Task<Void, Never>] = []
   var banner: Task<Void, Never>?
   var speech: Task<Void, Never>?
-  var writing: Task<Void, Never>?
   var dictationEnd: Task<Void, Never>?
   var wasHiddenBeforeDictation = false
+  var dictation = Dictation()
+  /// Tasks that go on once the text is written.
+  var waitingForDictation: [TaskID] = []
+  /// Puts a text on the clipboard.
+  var copy: (String) -> Void = {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString($0, forType: .string)
+  }
   /// What the recognizer knows about the screen, and the last time it was told.
   var spokenContext = SpokenContext()
   var telling: Task<Void, Never>?
@@ -184,6 +191,8 @@ public final class AppCoordinator {
   }
 
   public func shortcut(at time: MonotonicTime = .now()) {
+    // Closing the bar ends the dictation like ⌥D does. Nothing that was said gets lost.
+    if state.isDictating { return finishDictation(hiding: true) }
     let settings = dependencies.settings.current
     let decision = ShortcutDecision.decide(
       blocked: !started || !interruptions.isEmpty, ready: ready, visible: state.isVisible,
@@ -276,6 +285,7 @@ public final class AppCoordinator {
 
   func typeInstead() {
     guard state.isVisible, state.inputMode == .voice else { return }
+    if state.isDictating { return finishDictation() }
     state.inputMode = .typing
     setListening(false)
   }
@@ -284,6 +294,7 @@ public final class AppCoordinator {
     guard state.isVisible, isSessionActive, !budgetBlocksInput else {
       return
     }
+    if state.isDictating { return finishDictation() }
     if state.showsContinue, state.question == nil {
       resume()
     } else if state.inputMode == .voice && wantsVoice {

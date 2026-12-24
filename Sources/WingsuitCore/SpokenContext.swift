@@ -8,6 +8,8 @@ public struct SpokenContext: Sendable, Equatable {
   public var isDeciding: Bool
   /// A question is open, so a single word can be the answer.
   public var isAnswering = false
+  /// A text is being dictated. A pause is for thinking, and buttons are only words.
+  public var isDictating = false
   /// What can be pressed, as it's written on the screen.
   public var buttons: [String]
   /// Words on the screen that are in no dictionary: people, products, files.

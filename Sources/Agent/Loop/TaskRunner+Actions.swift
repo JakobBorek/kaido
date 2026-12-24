@@ -147,6 +147,11 @@ extension TaskRunner {
         events.send(.quitRequested)
         finish("")
         return CallOutcome(result: .ok, end: .finished)
+      case .takeDictation:
+        // Ended first: dictation waits for every task that's still under way.
+        finish("")
+        events.send(.dictationRequested)
+        return CallOutcome(result: .ok, end: .finished)
       case .clearAnnotations(let ids):
         // A group's name stands for all its parts.
         let named = ids.map { $0.map(\.rawValue) }

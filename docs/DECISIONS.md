@@ -474,3 +474,26 @@ could recognise it. Shadows and blur are now spread over the samples, the filter
 screen. Measured grain on the metal: 8.2 before, 0.2 now. The narrow filter's price is
 steps in thin bright edges, so a second, quick pass (`--edges`, 0.6 s a picture) renders everything with a normal filter, and `film/scripts/edges.py` takes
 only the edges from it.
+
+**D-103 — Dictation waits.** The user said "I want to dictate the following" and the model asked where a video was; and they feared that two seconds of silence
+would already write or send something. Now that sentence, in many wordings and in German, starts dictation without the model (`Dictation.start`, asked in
+`SessionAccess.route` before the engine sees anything), and the model has `take_dictation` for everything put differently or in another app ("a message to Anna"). Nothing
+is written while somebody dictates: the text grows in the box, whole, and goes into the app in one piece at "Kaido, stop dictating", ⌥D or when the bar closes. "And
+send it" after that is a request like any other. A pause ends a sentence only after 2 seconds, and one in the middle of a sentence leaves no trace ("thank you for" …
+"the dinner"). "Scratch that", "new line", "start over" and "never mind" work; commands are never part of the text. "I told him to stop dictating" is text: without the
+name a command counts only where a sentence begins. Tasks under way pause meanwhile. No dictated text gets lost: without a text field, or with a password field, it's
+copied and the box says so; stopped in the middle, it stays in the box. Tried with two spoken dictations and pauses up to 6 seconds on the real recognizer
+(`SoundFileTests`), which hears "Heikido stopped dictating".
+
+**D-104 — The film is a conversation.** The user found it command after command, the room a black hole, the notch a box, and heard an echo. Now somebody
+talks to Kaido and Kaido answers; everything spoken is in `film/src/shots.json`. The voices have no room around them at all. The notch is cut out of the screen, so it's the
+frame itself. No table: a colour of its own for every scene (`film/src/skies.json`), drawn as the camera sees it on floor and background alike, with the laptop's shadow.
+There's music again, on the user's wish, played by the sampled instruments of macOS (`play.swift`) and written for the pictures: 112.5 beats a minute are 16
+pictures a beat, every cut, the closing apps, the rocket and the lid are on one. ElevenLabs, which the user suggested, needs an account of theirs.
+
+**D-105 — Heard while it works.** "I can't talk to it while it's still thinking … it just pushes through the action and only lets me talk afterwards." Three causes.
+The drop only followed the voice while it listened, so while a task ran nothing showed that anybody was heard: now it always does. New words waited for the end of
+the sentence while the task went on: now it holds still at the second word (`PauseReason.listening`), in the middle of an action too, and goes on by itself if nothing
+was meant, after 15 seconds at the latest. And they were added to the old request, which the model often finished first: now they come with a word that they may
+replace it, and "Kaido, …", "… instead" or "forget that and …" with a whole new request ends the old task at once and begins the new one, which knows what came before
+(`Wording.replacement`). Short words such as "Kaido, the blue one" still go to the old task, because they need it.

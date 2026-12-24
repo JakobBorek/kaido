@@ -65,9 +65,20 @@ struct Endpoint {
 
   /// Whether the user has said what they wanted to say. Text is recognized at once either way. This
   /// only decides when Wingsuit may start.
-  func isComplete(at now: MonotonicTime, text: String, trailsOff: Bool = false) -> Bool {
+  func isComplete(
+    at now: MonotonicTime, text: String, trailsOff: Bool = false, isDictating: Bool = false
+  ) -> Bool {
     guard started != nil, let lastVoice else { return false }
-    return now - lastVoice >= Self.patience(after: text, trailsOff: trailsOff)
+    let patience =
+      isDictating
+      ? Self.dictationPatience(after: text) : Self.patience(after: text, trailsOff: trailsOff)
+    return now - lastVoice >= patience
+  }
+
+  /// Nothing happens at the end of a dictated sentence, so there's no hurry. The longer one stretch is, the better the
+  /// recognizer knows where its sentences end. Only "Kaido, stop dictating" counts at once.
+  static func dictationPatience(after text: String) -> Duration {
+    Dictation.isEnding(text) ? .milliseconds(450) : .milliseconds(2000)
   }
 
   /// How long to wait for more. People stop to think in the middle of a sentence, and being cut off is

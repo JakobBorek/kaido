@@ -23,7 +23,8 @@ struct SpeechPill: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
-    let isLive = words != nil && model.liveWords != nil
+    let isDictating = model.state.isDictating
+    let isLive = words != nil && (model.liveWords != nil || isDictating)
     let isOneLine = words == nil && text == nil && !model.lineActions.isEmpty
     VStack(alignment: .leading, spacing: DesignTokens.Space.s) {
       if let words { userWords(words, isLive: isLive).transition(.opacity) }
@@ -37,7 +38,7 @@ struct SpeechPill: View {
         .transition(.asymmetric(insertion: .opacity, removal: .identity))
       }
       // Also under something it says on the way: the work goes on, and so does this line.
-      if !isLive, !status.isEmpty, text == nil || model.showsLine {
+      if !isLive || isDictating, !status.isEmpty, text == nil || model.showsLine {
         HStack(spacing: DesignTokens.Space.s + 2) {
           WorkingLine(text: status, isMoving: model.isWorking)
           if words != nil || text != nil { Spacer(minLength: 0) }
@@ -104,22 +105,26 @@ struct SpeechPill: View {
   private func userWords(_ words: String, isLive: Bool) -> some View {
     let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
     let accent = DesignTokens.Palette.skySignal.color
-    return FlowingWords(text: words, utterance: model.state.steadyWords.utterance ?? 0)
-      .lineLimit(isLive ? 8 : 4)
-      .fixedSize(horizontal: false, vertical: true)
-      // Words are simply there. Letters that glide into place are what made it look like water.
-      .transaction { $0.animation = nil }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .foregroundStyle(.white.opacity(isLive || preferences.increaseContrast ? 1 : 0.72))
-      .padding(.horizontal, DesignTokens.Space.s + 2)
-      .padding(.vertical, DesignTokens.Space.xs + 1)
-      .background(accent.opacity(isLive ? 0.16 : 0.08), in: shape)
-      .overlay { shape.strokeBorder(accent.opacity(isLive ? 1 : 0.4), lineWidth: isLive ? 1.5 : 1) }
-      .contentShape(shape)
-      .onTapGesture { model.correctHeard() }
-      .help(model.state.heard == words ? "Click to correct what I heard" : words)
-      .accessibilityLabel("You said")
-      .accessibilityValue(words)
+    return FlowingWords(
+      text: words,
+      // A dictation is one text, however many pauses it has.
+      utterance: model.state.isDictating ? -1 : model.state.steadyWords.utterance ?? 0
+    )
+    .lineLimit(isLive ? 9 : 4)
+    .fixedSize(horizontal: false, vertical: true)
+    // Words are simply there. Letters that glide into place are what made it look like water.
+    .transaction { $0.animation = nil }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .foregroundStyle(.white.opacity(isLive || preferences.increaseContrast ? 1 : 0.72))
+    .padding(.horizontal, DesignTokens.Space.s + 2)
+    .padding(.vertical, DesignTokens.Space.xs + 1)
+    .background(accent.opacity(isLive ? 0.16 : 0.08), in: shape)
+    .overlay { shape.strokeBorder(accent.opacity(isLive ? 1 : 0.4), lineWidth: isLive ? 1.5 : 1) }
+    .contentShape(shape)
+    .onTapGesture { model.correctHeard() }
+    .help(model.state.heard == words ? "Click to correct what I heard" : words)
+    .accessibilityLabel("You said")
+    .accessibilityValue(words)
   }
 
   private var buttons: some View {

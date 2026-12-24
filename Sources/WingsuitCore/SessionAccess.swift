@@ -52,6 +52,8 @@ package final class SessionAccess: Sendable {
     else { return .discard }
     if current.isSettingUp || current.reviewing || current.dictating { return .coordinator }
     guard current.managesVoice else { return .engine }
+    // Before the engine makes a task of "I want to dictate the following".
+    if !current.demonstrating, Dictation.start(update.text) != nil { return .coordinator }
     let text = Self.command(update.text)
     if current.demonstrating || Self.demonstration(text) != nil
       || (!update.isFinal && Self.showing.contains { $0.hasPrefix(text) })

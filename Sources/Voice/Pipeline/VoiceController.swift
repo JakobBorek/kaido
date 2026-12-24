@@ -70,7 +70,10 @@ public actor VoiceController: VoiceControlling {
   public nonisolated var isMuted: Bool { status.withLock { $0.muted } }
   public nonisolated func events() -> AsyncStream<VoiceEvent> { feed.subscribe() }
 
-  public func expect(_ context: SpokenContext) async { self.context = context }
+  public func expect(_ context: SpokenContext) async {
+    self.context = context
+    (engine as? ParakeetEngine)?.setDictating(context.isDictating)
+  }
 
   public func finishSentence() async { (engine as? ParakeetEngine)?.finishSentence() }
 
@@ -142,6 +145,7 @@ public actor VoiceController: VoiceControlling {
     if let engine = engine as? ParakeetEngine {
       let settings = settings.current
       engine.hearsOnlyNearVoice = settings.hearsOnlyNearVoice
+      engine.setDictating(context.isDictating)
       engine.listenThroughMusic { [echo] in echo?.isActive ?? false }
       engine.ownVoice =
         settings.hearsOnlyOwnVoice
@@ -247,7 +251,10 @@ public actor VoiceController: VoiceControlling {
       guard generation == ticket else { return }
       if update.isFinal, let end = update.speechEndedAt, update.at >= end {
         // The wait is on purpose. What counts is how late the text is after it.
-        let due = min(end + Endpoint.patience(after: update.text), update.at)
+        let patience =
+          context.isDictating
+          ? Endpoint.dictationPatience(after: update.text) : Endpoint.patience(after: update.text)
+        let due = min(end + patience, update.at)
         LatencyRecorder.shared.record(.speechEndToFinal, from: due, to: update.at)
       }
       feed.send(.transcript(update))

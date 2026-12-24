@@ -11,6 +11,8 @@ actor EngineCore {
   private var transcripts: [TaskID: ChatTranscript] = [:]
   /// Requests and results of the last few tasks, so "now send it to Anna" makes sense.
   private var earlier: [String] = []
+  /// Tasks that are over and written down.
+  private var ended: Set<TaskID> = []
 
   private var speech = SpeechSession()
   /// The user hasn't answered the question at half the budget yet.
@@ -53,9 +55,13 @@ actor EngineCore {
       guard !text.isEmpty else { return focused ?? TaskID() }
     }
     if let runner = current {
-      await steer(runner, text)
-      if request.isOpenEnded { await runner.openInput() }
-      return runner.id
+      if !request.isOpenEnded, let new = await pushAside(runner, for: text) {
+        text = new
+      } else {
+        await steer(runner, text)
+        if request.isOpenEnded { await runner.openInput() }
+        return runner.id
+      }
     }
     var commands: [InstantCommand] = []
     var rest: String? = text
@@ -221,6 +227,20 @@ actor EngineCore {
     return id
   }
 
+  /// "Kaido, open Safari instead": the old task ends at once, whatever it's doing. Returns what to begin, which knows what came
+  /// before. Nil when the words belong to the old one.
+  private func pushAside(_ runner: TaskRunner, for text: String) async -> String? {
+    guard let new = Wording.replacement(text) else { return nil }
+    switch await runner.state {
+    // What's waiting there is for the user to decide.
+    case .needsReview, .paused(.waitingForAnswer): return nil
+    default: break
+    }
+    await runner.stop(.replaced)
+    await taskEnded(runner.id, .stopped(.replaced))
+    return new
+  }
+
   /// Passes typed or finished speech on to a task that's under way.
   private func steer(_ runner: TaskRunner, _ text: String) async {
     if case .paused(.waitingForAnswer) = await runner.state { return await runner.answer(text) }
@@ -329,7 +349,7 @@ actor EngineCore {
   }
 
   private func taskEnded(_ id: TaskID, _ ending: TaskEnding) async {
-    guard let runner = runners[id] else { return }
+    guard let runner = runners[id], ended.insert(id).inserted else { return }
     transcripts[id] = await runner.transcript()
     if let exchange = Self.exchange(transcripts[id], request: runner.request, ending) {
       earlier.append(exchange)
@@ -364,6 +384,7 @@ actor EngineCore {
 
   private func forget(_ id: TaskID) {
     guard runners.removeValue(forKey: id) != nil else { return }
+    ended.remove(id)
     order.removeAll { $0 == id }
     environment.board.remove(id)
     dependencies.events.send(.taskRemoved(id))
@@ -536,6 +557,26 @@ actor EngineCore {
     }
   }
 
+  /// Until the sentence is over, or nothing more comes.
+  private func holdStill(_ runner: TaskRunner) async {
+    guard !speech.isHolding, await runner.state.isRunning else { return }
+    if case .needsReview = await runner.state { return }
+    speech.isHolding = true
+    await runner.pause(.listening)
+    let utterance = speech.utterance
+    Task { [weak self, clock, tuning] in
+      try? await clock.sleep(tuning.longestSentence)
+      await self?.closeHold(utterance)
+    }
+  }
+
+  /// A film in the background talks without end. The task doesn't wait for that.
+  private func closeHold(_ utterance: Int?) async {
+    guard speech.utterance == utterance, speech.isHolding else { return }
+    speech.isHolding = false
+    if let focused { await runners[focused]?.stopListening() }
+  }
+
   private func closeSpeech(_ utterance: Int?) async {
     guard speech.utterance == utterance, !speech.isClosed else { return }
     await endSpeech()
@@ -570,16 +611,12 @@ actor EngineCore {
           speech.isClosed = true
           return await running.stop(.stopButton)
         }
-        if await running.state.isRunning {
-          speech.isHolding = true
-          await running.pause(.userPaused)
-        }
+        await holdStill(running)
         return
       }
-      if speech.isHolding {
-        speech.isHolding = false
-        await running.resume(isExplicit: false)
-      }
+      // Whoever talks while it works wants something. It holds still at the second word and hears them out: working on
+      // meanwhile is what made people feel ignored.
+      if !update.isFinal, Wording.isTalk(update.text) { await holdStill(running) }
       if case .paused(.waitingForAnswer) = await running.state {
         guard update.isFinal else { return }
         speech.isClosed = true
@@ -686,7 +723,16 @@ actor EngineCore {
           if let target {
             // "Remember that…" counts in the middle of a task, too. A new task looks for it itself.
             new = await remember(new, during: target)
-            if !new.isEmpty { await steer(target, new) }
+            if !new.isEmpty, target.id != speech.task,
+              let next = await pushAside(target, for: new)
+            {
+              speech.isHolding = false
+              speech.task = await submit(
+                TaskRequest(
+                  text: next, origin: .voice, placement: .newTask, createdAt: update.at))
+            } else if !new.isEmpty {
+              await steer(target, new)
+            }
           } else {
             speech.task = await submit(
               TaskRequest(
@@ -735,7 +781,7 @@ actor EngineCore {
   /// The utterance is over: nothing more will come for its task.
   private func endSpeech() async {
     if speech.isHolding, !dependencies.session.suspended, let focused {
-      await runners[focused]?.resume(isExplicit: false)
+      await runners[focused]?.stopListening()
     }
     let task = speech.task
     let wasOpen = !speech.isClosed && speech.utterance != nil

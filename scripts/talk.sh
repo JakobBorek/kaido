@@ -2,6 +2,7 @@
 # Talks to the real model on the practice window, one sentence after the other. Uses the app's own Claude key and
 # costs a few cents. Nothing outside the practice window can be touched.
 #   scripts/talk.sh "Write to Anna that I'm late" "click send"
+#   scripts/talk.sh "Write a long letter to Anna" "@2 Kaido, press Count instead"   said two seconds into the first one
 source "$(dirname "$0")/lib.sh"
 app="${WINGSUIT_APP:-$APP}"
 [[ -d "$app" ]] || fail "no app at $app: run scripts/build_app.sh first"

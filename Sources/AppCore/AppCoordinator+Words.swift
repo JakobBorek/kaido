@@ -63,7 +63,7 @@ extension AppCoordinator {
     return result
   }
 
-  private func isCommon(_ word: String) -> Bool {
+  func isCommon(_ word: String) -> Bool {
     if let known = dictionary[word] { return known }
     if dictionary.count > 5000 { dictionary = [:] }
     let answer = Self.isInDictionary(word)

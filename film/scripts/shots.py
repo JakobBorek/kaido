@@ -1,12 +1,24 @@
+import json
+with open(os.path.join(HERE, "..", "src", "shots.json")) as file: LENGTHS = {k: v["length"] + 8 for k, v in json.load(file).items()}
 # The shots of the film. Run by macbook.py, which has everything used here. 30 pictures a second.
 
-def studio(dark=True):
-    ground((0.010, 0.013, 0.026), 0.32)
-    world.node_tree.nodes["Background"].inputs[0].default_value = (0.010, 0.016, 0.040, 1); world.node_tree.nodes["Background"].inputs[1].default_value = 1.0
-    # A long soft box behind for the edge of the metal, one above, and a cool one from the left.
-    light("back", 60, 26000, (6, 62, 46), (0, 8, 4), (0.80, 0.88, 1.0), 10)
-    light("top", 46, 15000, (-10, -8, 62), (0, 0, 0), (0.92, 0.95, 1.0), 30)
-    light("side", 12, 9000, (-58, -14, 20), (0, 0, 3), (0.45, 0.62, 1.0), 40)
+# Every scene has its own colours, as if the day went by: below, above, and a warm light in the upper right corner.
+SKIES = json.load(open(os.path.join(HERE, "..", "src", "skies.json")))
+
+def studio():
+    sky = SKIES.get(SHOT, SKIES["dinner"]); last = LENGTHS.get(SHOT, 4)
+    mild = tuple(0.55 + 0.45 * c / max(srgb(sky[1])) for c in srgb(sky[1]))
+    room(sky, last, mild)
+    # A long soft box behind for the edge of the metal, a big one above, and the warm light of the corner.
+    light("back", 60, 24000, (6, 62, 46), (0, 8, 4), (0.95, 0.97, 1.0), 10)
+    light("top", 60, 52000, (-12, -6, 70), (0, 0, 0), (1.0, 0.99, 0.97), 44)
+    light("warm", 26, 12000, (58, 6, 30), (0, 2, 4), srgb(sky[2]), 40)
+
+
+def rockettest():
+    studio(); set_lid(ANGLE); show("rocket", still=True)
+    root, flames, lamp = make_rocket(); root.location = (3, -4, 13); root.rotation_euler = (math.radians(8), math.radians(14), math.radians(-18)); burn(flames, lamp, 2, 20, 900)
+    travel((1, (0, 0, 10), (0, -52, 18), 44), (20, (0, 0, 10), (0, -50, 18), 44)); return 20
 
 
 def test():
@@ -20,7 +32,6 @@ def test():
     return 4
 
 
-with open(os.path.join(HERE, "..", "src", "shots.json")) as file: LENGTHS = {k: v["length"] + 8 for k, v in __import__("json").load(file).items()}
 
 
 def travel(*stations):
@@ -53,15 +64,15 @@ def keys_shot():
         press(name, [(down, 54)])
         glow = GLOW.copy(); node = glow.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"]
         for child in keys[name].children: child.data.materials.clear(); child.data.materials.append(glow)
-        for f, v in ((1, 0.0), (down - 2, 0.0), (down + 3, 3.2), (58, 3.2), (LENGTHS["keys"], 2.0)): node.default_value = v; node.keyframe_insert("default_value", frame=f)
+        for f, v in ((1, 0.0), (down - 2, 0.0), (down + 3, 1.1), (60, 1.1), (LENGTHS["keys"], 1.0)): node.default_value = v; node.keyframe_insert("default_value", frame=f)
         node_color = glow.node_tree.nodes["Principled BSDF"].inputs["Base Color"]
-        for f, v in ((1, (0.75, 0.77, 0.8, 1)), (down, (0.75, 0.77, 0.8, 1)), (down + 3, (0.24, 0.48, 1, 1))): node_color.default_value = v; node_color.keyframe_insert("default_value", frame=f)
+        for f, v in ((1, (0.75, 0.77, 0.8, 1)), (down, (0.75, 0.77, 0.8, 1)), (down + 3, (0.01, 0.06, 0.5, 1))): node_color.default_value = v; node_color.keyframe_insert("default_value", frame=f)
     return LENGTHS["keys"]
 
 def dinner():
     studio(); set_lid(ANGLE); show("dinner")
     end = LENGTHS["dinner"]
-    travel((1, (0, 5, 8.6), (0, -66, 25), 44), (70, (0, 7, 11.0), (0, -56, 21), 46), (150, screen_point(0.5, 0.50, ANGLE), (-1.5, -38, 17), 46), (end, screen_point(0.505, 0.47, ANGLE), (2.0, -35, 16.5), 47))
+    travel((1, (0, 5, 8.6), (0, -66, 25), 44), (84, (0, 7, 11.0), (0, -57, 21), 46), (176, screen_point(0.5, 0.50, ANGLE), (-1.5, -38, 17), 46), (end, screen_point(0.505, 0.47, ANGLE), (2.0, -34.5, 16.5), 47))
     return end
 
 def close():
@@ -81,21 +92,17 @@ def maths():
 
 def rocket():
     studio(); set_lid(ANGLE); show("rocket"); end = LENGTHS["rocket"]
-    travel((1, screen_point(0.42, 0.52, ANGLE), (-4, -36, 16), 46), (120, screen_point(0.42, 0.52, ANGLE), (-3, -33, 16), 46), (end, (0, 7, 10.4), (5, -56, 21), 46))
-    return end
-
-def shortcut():
-    studio(); set_lid(ANGLE); show("shortcut"); end = LENGTHS["shortcut"]
-    travel((1, screen_point(0.52, 0.48, ANGLE), (7, -30, 16), 46), (end, screen_point(0.54, 0.47, ANGLE), (5, -21, 15.4), 47))
+    travel((1, screen_point(0.42, 0.52, ANGLE), (-4, -37, 16), 46), (146, screen_point(0.42, 0.52, ANGLE), (-3, -33, 16), 46), (end, (0, 7, 10.4), (5, -56, 21), 46))
     return end
 
 def end():
     studio(); show("rocket", still=True); last = LENGTHS["end"]
-    travel((1, (0, 5, 8.6), (0, -60, 24), 44), (last, (0, 5, 7.0), (0, -74, 27), 44))
-    set_lid(ANGLE, 1); set_lid(ANGLE, 8); set_lid(179.6, 58)
+    travel((1, (0, 5, 8.6), (0, -58, 23), 44), (last, (0, 5, 7.0), (0, -76, 28), 44))
+    # It closes on the last chord.
+    set_lid(ANGLE, 1); set_lid(ANGLE, 80); set_lid(179.6, 128)
     # The picture goes out as it closes.
     s = emit.inputs["Strength"]
-    for f, v in ((1, 1.0), (24, 1.0), (46, 0.0)): s.default_value = v; s.keyframe_insert("default_value", frame=f)
+    for f, v in ((1, 1.0), (96, 1.0), (116, 0.0)): s.default_value = v; s.keyframe_insert("default_value", frame=f)
     return last
 
-SHOTS = {"test": test, "keys": keys_shot, "dinner": dinner, "close": close, "export": export, "maths": maths, "rocket": rocket, "shortcut": shortcut, "end": end}
+SHOTS = {"test": test, "rockettest": rockettest, "keys": keys_shot, "dinner": dinner, "close": close, "export": export, "maths": maths, "rocket": rocket, "end": end}

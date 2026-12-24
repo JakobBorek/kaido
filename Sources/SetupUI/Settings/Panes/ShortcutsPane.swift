@@ -23,7 +23,9 @@ struct ShortcutsPane: View {
       }
       Section("In every app") {
         fixed("Mute and unmute", ["⌥", "M"])
-        fixed("Dictate", ["⌥", "D"], detail: "Writes what you say where your cursor is")
+        fixed(
+          "Dictate", ["⌥", "D"],
+          detail: "Or say “dictate the following”. You can pause as long as you like")
       }
       Section("While \(AppIdentity.name) is open") {
         fixed("Switch between voice and typing", ["⌘", "D"])

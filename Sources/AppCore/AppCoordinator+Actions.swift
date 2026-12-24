@@ -7,11 +7,15 @@ extension AppCoordinator {
     var actions = ShellActions()
     actions.submit = { [weak self] text in self?.submit(text) }
     actions.stop = { [weak self] in self?.stop() }
-    actions.minimize = { [weak self] in self?.minimize() }
+    actions.minimize = { [weak self] in
+      guard let self else { return }
+      if self.state.isDictating { self.finishDictation(hiding: true) } else { self.minimize() }
+    }
     actions.resume = { [weak self] in self?.resume() }
     actions.pause = { [weak self] in
       guard let self, let task = self.state.focusedTask,
         task.state.isRunning || task.state == .paused(.userTookOver)
+          || task.state == .paused(.listening)
       else { return }
       Task { await self.agent.pause(task.id, reason: .userPaused) }
     }
@@ -80,6 +84,7 @@ extension AppCoordinator {
       return
     }
     if demonstrationCommand(text) { return }
+    if let words = Dictation.start(text) { return beginDictation(with: words) }
     guard dependencies.safety.containsSecret(text) == nil else {
       state.problem =
         "This looks like private information. Enter it yourself in the destination app."

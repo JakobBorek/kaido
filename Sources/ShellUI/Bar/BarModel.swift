@@ -65,6 +65,8 @@ final class BarModel {
 
   /// The user's own words: live while they speak, then the request that's being answered.
   var userWords: String? {
+    // A text nobody can see growing is a text nobody trusts.
+    if state.isDictating { return state.dictated.isEmpty ? nil : state.dictated }
     guard state.showsOwnWords else { return nil }
     if let live = liveWords { return live }
     guard let said = state.said, !said.isEmpty else { return nil }
@@ -198,7 +200,8 @@ final class BarModel {
   /// A task is under way, so the line moves.
   var isWorking: Bool {
     switch state.focusedTask?.state {
-    case .queued, .thinking, .acting, .paused(.userTookOver): state.phase != .needsReview
+    case .queued, .thinking, .acting, .paused(.userTookOver), .paused(.listening):
+      state.phase != .needsReview
     default: false
     }
   }

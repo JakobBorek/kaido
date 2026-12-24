@@ -103,18 +103,21 @@ import WingsuitMocks
     rig.speculation.decisions.value = [.detail("the blue one"), .finish(remainder: nil)]
     say(rig, "the blue one")
     say(rig, "the blue one", isFinal: true)
-    await rig.wait("both to be heard") { rig.speculation.decisions.value.isEmpty }
-    first.call(.type("b"))
+    await rig.wait("the old reply to end") { first.isCancelled.value }
+    first.call(.type("never"))
+    let second = await provider.next()
+    #expect(second.request.instructions == ["the blue one"])
+    second.call(.type("b"))
     await rig.wait("typing to go on") { rig.actuator.performed.value.count == 2 }
     rig.speculation.decisions.value = [.correct("no the red one"), .finish(remainder: nil)]
     say(rig, "no the red one", 2)
     say(rig, "no the red one", 2, isFinal: true)
-    await rig.wait("the old reply to end") { first.isCancelled.value }
-    first.call(.type("never"))
-    let second = await provider.next()
-    #expect(second.request.instructions == ["the blue one", "no the red one"])
+    let third = await provider.next()
+    second.call(.type("never"))
+    #expect(third.request.instructions == ["no the red one"])
     #expect(rig.actuator.performed.value.count == 2)
-    second.call(.done)
+    third.call(.done)
+    third.finish()
     second.finish()
     first.finish()
     await rig.waitForEnd(of: task)
@@ -129,7 +132,7 @@ import WingsuitMocks
     first.call(.type("long"))
     await rig.waitForState("typing", of: task) { $0 == .acting }
     say(rig, "stop")
-    await rig.waitForState("holding still", of: task) { $0 == .paused(.userPaused) }
+    await rig.waitForState("holding still", of: task) { $0 == .paused(.listening) }
     say(rig, "stop", isFinal: true)
     await rig.waitForEnd(of: task)
     #expect(await rig.state(of: task) == .stopped(.stopButton))
@@ -142,7 +145,7 @@ import WingsuitMocks
     let task = await rig.run("play music")
     _ = await provider.next()
     say(rig, "stop")
-    await rig.waitForState("holding still", of: task) { $0 == .paused(.userPaused) }
+    await rig.waitForState("holding still", of: task) { $0 == .paused(.listening) }
     rig.speculation.decisions.value = [.wait, .finish(remainder: "stop the video first")]
     say(rig, "stop the video")
     say(rig, "stop the video first", isFinal: true)
@@ -216,6 +219,104 @@ import WingsuitMocks
     second.finish()
     first.finish()
     await rig.waitForEnd(of: task)
+  }
+
+  /// It holds still at the second word, long before the sentence is over.
+  @Test func itHoldsStillWhileSomebodyTalks() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    rig.actuator.duration.value = .seconds(20)
+    let task = await rig.run("open the first note")
+    let first = await provider.next()
+    first.call(.type("long"))
+    await rig.waitForState("typing", of: task) { $0 == .acting }
+    say(rig, "no")
+    say(rig, "no the")
+    await rig.waitForState("listening", of: task) { $0 == .paused(.listening) }
+    #expect(rig.actuator.performed.value.isEmpty, "not even the action under way goes on")
+    say(rig, "no the second one", isFinal: true)
+    let second = await provider.next()
+    #expect(second.request.instructions == ["no the second one"])
+    #expect(second.request.context.contains("interrupted you"))
+    rig.actuator.duration.value = .zero
+    second.call(.done)
+    second.finish()
+    first.finish()
+    await rig.waitForEnd(of: task)
+    #expect(await rig.state(of: task)?.isTerminal == true)
+  }
+
+  /// While it only thinks, nothing of the old answer is used any more.
+  @Test func thinkingStopsForNewWordsToo() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("open the first note")
+    let first = await provider.next()
+    say(rig, "wait open")
+    await rig.waitForState("listening", of: task) { $0 == .paused(.listening) }
+    await rig.wait("the old request to end") { first.isCancelled.value }
+    first.call(.type("never"))
+    say(rig, "wait open the second", isFinal: true)
+    let second = await provider.next()
+    #expect(rig.actuator.performed.value.isEmpty)
+    second.call(.done)
+    second.finish()
+    first.finish()
+    await rig.waitForEnd(of: task)
+  }
+
+  @Test func withItsNameInFrontTheOldTaskIsPushedAside() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let old = await rig.run("write a long letter")
+    let first = await provider.next()
+    first.call(.type("Dear"))
+    await rig.wait("typing") { rig.actuator.performed.value.count == 1 }
+    rig.speculation.decisions.value = [
+      .wait, .finish(remainder: "Kaido, find a hotel in Lisbon"),
+    ]
+    say(rig, "Kaido, find a")
+    say(rig, "Kaido, find a hotel in Lisbon", isFinal: true)
+    await rig.waitForEnd(of: old)
+    #expect(await rig.state(of: old) == .stopped(.replaced))
+    let second = await provider.next()
+    #expect(second.request.instructions == ["find a hotel in Lisbon"])
+    #expect(second.request.context.contains("write a long letter"), "it knows what came before")
+    first.call(.type("never"))
+    #expect(rig.actuator.performed.value.count == 1)
+    second.call(.done)
+    second.finish()
+    first.finish()
+  }
+
+  /// Words that come to nothing cost a moment, not the task.
+  @Test func itGoesOnWhenNothingWasMeant() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("open the first note")
+    let first = await provider.next()
+    say(rig, "la la")
+    await rig.waitForState("listening", of: task) { $0 == .paused(.listening) }
+    say(rig, "", isFinal: true)
+    let second = await provider.next()
+    second.call(.done)
+    second.finish()
+    first.finish()
+    await rig.waitForEnd(of: task)
+  }
+
+  @Test(arguments: [
+    ("Kaido, open Safari instead", "open Safari instead" as String?),
+    ("Hey Kaido, play some music please", "play some music please"),
+    ("no, forget that and open my calendar", "forget that and open my calendar"),
+    ("Okay Kaido, no, find a hotel", "find a hotel"),
+    ("Kaido, the blue one", nil), ("Kaido, that is wrong", nil), ("the second one", nil),
+    ("open Safari", nil), ("and then close Safari instead", nil), ("Kaido", nil),
+    ("Kaido stop", nil),
+    ("make it a little bigger", nil),
+  ])
+  func whatPushesATaskAside(_ words: String, _ new: String?) {
+    #expect(Wording.replacement(words) == new)
   }
 
   private func pause(_ rig: EngineRig, _ text: String) {
@@ -293,7 +394,7 @@ import WingsuitMocks
     let task = await rig.run("go")
     let first = await provider.next()
     say(rig, "stop")
-    await rig.waitForState("the pause", of: task) { $0 == .paused(.userPaused) }
+    await rig.waitForState("the pause", of: task) { $0 == .paused(.listening) }
     // The rest was a line of a song, or somebody else, and was left out.
     if endsEmpty { say(rig, "", isFinal: true) } else { rig.voice.send(.speechEnded(at: .now())) }
     await rig.waitForState("going on", of: task) { $0.isRunning }

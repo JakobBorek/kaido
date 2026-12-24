@@ -77,6 +77,8 @@ extension AppCoordinator {
           } else if state.isDictating {
             state.apply(event)
             dictate(update)
+          } else if update.isFinal, !demonstrating, let words = Dictation.start(update.text) {
+            beginDictation(with: words)
           } else if update.isFinal {
             demonstrationCommand(update.text)
           }
@@ -87,6 +89,7 @@ extension AppCoordinator {
       case .failed:
         dependencies.session.listen(false)
         state.inputMode = .typing
+        endDictation()
       default: break
       }
     }
@@ -108,6 +111,8 @@ extension AppCoordinator {
       else { return }
       // Talk in the room that wasn't meant for the app ends without a word, and without a sound.
       guard task.state != .finished(summary: "") else { return }
+      // Dropped for something new: that's only a beginning.
+      guard task.state != .stopped(.replaced) else { return }
       if case .finished = task.state { play(.success) } else { play(.stop) }
     case .actionFinished(let task, let action):
       if action.outcome == .succeeded { play(.tick) }
@@ -149,6 +154,7 @@ extension AppCoordinator {
     case .problem:
       if canWork, !state.isVisible { windows.showBar() }
     case .quitRequested: quit()
+    case .dictationRequested: beginDictation()
     default: break
     }
   }

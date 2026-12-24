@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "1.1.2",
+      "build": 307,
+      "date": "2026-12-25",
+      "notes": [
+        "Talk to Kaido while it's thinking or working: it stops at once, listens, and does the new thing. The drop moves whenever it hears you.",
+        "Say “Kaido, … instead” and the old task is dropped for the new one.",
+        "Dictation: say “dictate the following” and take all the time you need. Your text is written when you say “Kaido, stop dictating”."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.1.2/Kaido-1.1.2.zip",
+      "size": 16703485,
+      "sha256": "5ff4edcddd81f03c49f4d47d504601bee2a7d9338fee245748cff71ea9ede725",
+      "minimumSystem": "26.0",
+      "dmgSize": 15226927
+    },
+    {
       "version": "1.1.1",
       "build": 294,
       "date": "2026-12-24",

@@ -26,6 +26,11 @@ extension TaskRunner {
       }
     }
     tellNews()
+    if isCorrection, kind != .detail, !isInputOpen {
+      draft.note(
+        "the user interrupted you to say this. If it's something else than what you were doing, drop that and do only this, at once"
+      )
+    }
     // What was thought ahead was about half a sentence.
     if isCorrection || thinksAhead { apply(machine.interrupt(.correction)) }
     goOn()
@@ -135,6 +140,9 @@ extension TaskRunner {
       }
     }
   }
+
+  /// The user has said nothing after all, or their words went somewhere else.
+  func stopListening() { lift { $0 == .listening } }
 
   /// Takes away some of what holds the task up, and goes on when nothing is left.
   func lift(_ isLifted: (PauseReason) -> Bool) {

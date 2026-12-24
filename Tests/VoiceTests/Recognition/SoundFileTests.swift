@@ -35,6 +35,40 @@ struct SoundFileTests {
     #expect(count > 0)
   }
 
+  /// The same as a dictation: pauses, commands and all. Prints what would be written.
+  @Test func writesItDownAsDictation() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["KAIDO_SOUND"])
+    let engine = ParakeetEngine(
+      folder: URL.applicationSupportDirectory.appending(path: "Wingsuit/models/parakeet-v3"))
+    try #require(await engine.isInstalled)
+    try await engine.prepareInstalled()
+    engine.setDictating(true)
+    let samples = try Self.samples(URL(filePath: path)) + [Float](repeating: 0, count: 48_000)
+    let start = MonotonicTime.now()
+    let (stream, input) = AsyncStream<AudioChunk>.makeStream()
+    for offset in stride(from: 0, to: samples.count, by: 320) {
+      input.yield(
+        AudioChunk(
+          samples: Array(samples[offset..<min(offset + 320, samples.count)]),
+          startedAt: start + .seconds(Double(offset) / 16_000)))
+    }
+    input.finish()
+    var dictation: Dictation?
+    for try await event in engine.transcribe(stream) {
+      guard case .transcript(let update) = event, update.isFinal else { continue }
+      print("PIECE \(update.text)")
+      if dictation == nil {
+        guard let rest = Dictation.start(update.text) else { continue }
+        dictation = Dictation()
+        _ = dictation?.hear(rest)
+        print("DICTATION BEGINS")
+      } else if let step = dictation?.hear(update.text), step != .goOn {
+        print("DICTATION \(step)\nWRITTEN \(dictation?.text ?? "")")
+        dictation = nil
+      }
+    }
+  }
+
   /// One channel at 16 kHz, as from the microphone.
   private static func samples(_ url: URL) throws -> [Float] {
     let file = try AVAudioFile(forReading: url)

@@ -67,7 +67,7 @@ public enum PracticeTalk {
     print(
       "ready after \(Int(MonotonicTime.now().milliseconds(since: start.value))) ms, before anything is said"
     )
-    for sentence in sentences {
+    for (number, sentence) in sentences.enumerated() where Interruption(sentence) == nil {
       start.value = .now()
       print("YOU: \(sentence)")
       if let open = await engine.tasks().first(where: { !$0.state.isTerminal }),
@@ -76,6 +76,12 @@ public enum PracticeTalk {
         await engine.answer(open.id, with: sentence)
       } else {
         await engine.submit(TaskRequest(text: sentence, origin: .voice))
+      }
+      // "@1.5 Kaido, press Count instead" is said out loud 1.5 seconds into the sentence before it.
+      if number + 1 < sentences.count, let next = Interruption(sentences[number + 1]) {
+        try? await Task.sleep(for: next.wait)
+        note(start, "YOU, meanwhile: \(next.words)")
+        await (parts.voice as? MockVoice)?.say(next.words, wordInterval: .milliseconds(220))
       }
       let limit = ContinuousClock.now + .seconds(90)
       while ContinuousClock.now < limit {
@@ -102,6 +108,23 @@ public enum PracticeTalk {
     }
     await engine.stop(nil, cause: .quit)
     log.cancel()
+  }
+
+  private struct Interruption {
+    var wait: Duration
+    var words: String
+
+    init?(_ sentence: String) {
+      let parts = sentence.split(separator: " ", maxSplits: 1)
+      guard parts.count == 2, parts[0].first == "@", let seconds = Double(parts[0].dropFirst())
+      else { return nil }
+      (wait, words) = (.seconds(seconds), String(parts[1]))
+    }
+  }
+
+  private static func note(_ start: Locked<MonotonicTime>, _ text: String) {
+    let seconds = MonotonicTime.now().milliseconds(since: start.value) / 1000
+    print("  \(seconds.formatted(.number.precision(.fractionLength(1)))) s  \(text)")
   }
 
   /// Sends recorded speech through the real recognizer into the real bar and measures how well the box keeps

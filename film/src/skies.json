@@ -1,0 +1,9 @@
+{
+  "keys": ["#1F3FD0", "#8DB4FF", "#FFD3B8"],
+  "dinner": ["#C23F2E", "#FFA287", "#FFE2A8"],
+  "close": ["#0B7A86", "#6CCFC6", "#FFE3A3"],
+  "export": ["#B05A12", "#FFBE5E", "#FFF0B8"],
+  "maths": ["#1F7D4F", "#86CF86", "#FBEA9C"],
+  "rocket": ["#1D4FC4", "#7CC0FF", "#FFE2C8"],
+  "end": ["#2B2F9E", "#7C86F5", "#FFA79C"]
+}
