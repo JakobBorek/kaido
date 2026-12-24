@@ -1,0 +1,289 @@
+import Foundation
+import WingsuitCore
+
+// The tools that steer the loop itself: drawing, speaking, asking, changing displays, finishing.
+
+extension TaskRunner {
+  /// Looking, drawing and speaking. Never a click, key or scroll (§2.20).
+  static func isAllowedWhileTeaching(_ action: AgentAction) -> Bool {
+    switch action {
+    case .computer(let action):
+      switch action {
+      case .screenshot, .zoom, .cursorPosition, .wait: true
+      default: false
+      }
+    case .annotate, .draw, .quitSelf, .editDrawing, .showModel, .clearAnnotations, .say, .askUser,
+      .taskDone,
+      .askModel,
+      .findFiles,
+      .switchDisplay, .changeVolume:
+      true
+    case .requestReview, .openApp, .openURL, .axPress, .axSetValue, .revealInFinder, .attachFile:
+      false
+    }
+  }
+
+  func draw(_ request: AnnotateRequest) async throws -> CallOutcome {
+    guard let geometry = sent?.geometry else {
+      throw ActionStop.failed("There's no picture to draw on yet. Take a screenshot first.")
+    }
+    let color = dependencies.settings.current.annotationColor ?? .markerRed
+    var marks: [Annotation] = []
+    for shape in request.shapes {
+      guard
+        let mark = Annotation(shape, geometry: geometry, taskID: id, defaultColor: color)
+      else { throw ActionStop.failed("annotate \(shape.problem ?? "couldn't draw that shape").") }
+      marks.append(mark)
+    }
+    let (new, replacesAll) = (marks, request.replace)
+    environment.overlay.send { overlay in
+      if replacesAll { overlay.remove(nil) }
+      overlay.add(new)
+    }
+    hasDrawn = true
+    lastMark = marks.last { $0.kind != .text && $0.kind != .note }?.geometryBounds
+    if isTeaching { waitsForUserStep = true }
+    return .ok
+  }
+
+  /// Every layer is a mark of its own in the group with the picture's name, so all of it moves as one.
+  func draw(_ request: PictureRequest) async throws -> CallOutcome {
+    guard let geometry = sent?.geometry else {
+      throw ActionStop.failed("There's no picture to draw on yet. Take a screenshot first.")
+    }
+    let old = await environment.overlay.marks().filter {
+      $0.group == request.name && $0.kind == .picture
+    }
+    let screen = geometry.region
+    let side = min(screen.width, screen.height) * 0.6
+    let area =
+      request.rect.map { geometry.screenRect(for: $0) } ?? old.first?.geometryBounds
+      ?? ScreenRect(
+        x: screen.center.x - side / 2, y: screen.center.y - side / 2, width: side, height: side)
+    var mark = Annotation(
+      kind: .picture, geometry: .rect(area), displayID: geometry.displayID, taskID: id)
+    mark.group = request.name
+    mark.picture = request.svg
+    // A new layer goes wherever the others have been moved to meanwhile.
+    if request.isAddition, let first = old.first { mark.transform = first.transform }
+    let gone = request.isAddition ? [] : old.map(\.id)
+    environment.overlay.send { [mark] overlay in
+      if !gone.isEmpty { overlay.remove(gone) }
+      overlay.add([mark])
+    }
+    hasDrawn = true
+    lastMark = area
+    return CallOutcome(result: .text("Drawn at \(ContextWriter.place(area, in: geometry))."))
+  }
+
+  func show(_ request: SpatialRequest) async throws -> CallOutcome {
+    guard let geometry = sent?.geometry else {
+      throw ActionStop.failed("There's no picture to place it in yet. Take a screenshot first.")
+    }
+    let id = AnnotationID(rawValue: request.name)
+    let old = await environment.overlay.marks().first { $0.id == id && $0.kind == .model }
+    var model = SpatialModel(parts: request.parts, isSpinning: request.isSpinning)
+    model.around = request.around ?? old?.model?.around ?? model.around
+    model.tilt = request.tilt ?? old?.model?.tilt ?? model.tilt
+    let area: ScreenRect
+    if let old, request.center == nil, request.size == nil {
+      environment.overlay.send { [model] in $0.reshape([id: model]) }
+      area = old.bounds
+    } else {
+      // It replaces the old one, but keeps what wasn't mentioned.
+      let screen = geometry.region
+      let center = request.center.map { geometry.screenPoint(for: $0) } ?? old?.bounds.center
+      let side =
+        request.size.map { $0 * geometry.pointsPerPixelX } ?? old?.bounds.width
+        ?? min(screen.width, screen.height) * 0.5
+      let middle = center ?? screen.center
+      area = ScreenRect(
+        x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
+      var mark = Annotation(
+        id: id, kind: .model, geometry: .rect(area), displayID: geometry.displayID, taskID: self.id)
+      mark.model = model
+      environment.overlay.send { [mark] in $0.add([mark]) }
+    }
+    hasDrawn = true
+    lastMark = area
+    return CallOutcome(result: .text("Shown at \(ContextWriter.place(area, in: geometry))."))
+  }
+
+  /// "car/roof" is a part of the object "car". Everything else names marks and groups.
+  private static func partsByObject(
+    _ names: [String]?, among all: [Annotation]
+  ) -> [AnnotationID: Set<String>] {
+    var result: [AnnotationID: Set<String>] = [:]
+    for name in names ?? [] where marks([name], among: all).isEmpty {
+      for mark in all where name.hasPrefix(mark.id.rawValue + "/") {
+        let part = String(name.dropFirst(mark.id.rawValue.count + 1))
+        if mark.model?.partNames.contains(part) == true {
+          result[mark.id, default: []].insert(part)
+        }
+      }
+    }
+    return result
+  }
+
+  /// Marks and groups go by the names the model gave them.
+  static func marks(_ names: [String]?, among all: [Annotation]) -> [Annotation] {
+    guard let names else { return all }
+    let wanted = Set(names)
+    return all.filter { wanted.contains($0.id.rawValue) || $0.group.map(wanted.contains) ?? false }
+  }
+
+  func change(_ edit: DrawingEdit) async throws -> CallOutcome {
+    guard let geometry = sent?.geometry else {
+      throw ActionStop.failed("There's no picture to measure in yet. Take a screenshot first.")
+    }
+    let all = await environment.overlay.marks()
+    let color = edit.color.flatMap { AnnotationColor(parsing: $0) }
+    let fill = edit.fill.flatMap { AnnotationColor(parsing: $0) }
+    let marks = Self.marks(edit.names, among: all)
+    let parts = Self.partsByObject(edit.names, among: all)
+    var models: [AnnotationID: SpatialModel] = [:]
+    for mark in all {
+      guard var model = mark.model else { continue }
+      if marks.contains(where: { $0.id == mark.id }) {
+        model.around += edit.around
+        model.tilt += edit.tilt
+        if let spins = edit.spins { model.isSpinning = spins }
+        if let color = color ?? fill { model.paint(nil, color) }
+      } else if let names = parts[mark.id], let color = color ?? fill {
+        model.paint(names, color)
+      }
+      if model != mark.model { models[mark.id] = model }
+    }
+    if !models.isEmpty { environment.overlay.send { [models] in $0.reshape(models) } }
+    if marks.isEmpty, !parts.isEmpty {
+      guard color != nil || fill != nil else {
+        throw ActionStop.failed(
+          "A single part can only be repainted. Call show_3d with the same name to rebuild it.")
+      }
+      return CallOutcome(result: .text("Done."))
+    }
+    guard var area = marks.first?.bounds else {
+      throw ActionStop.failed(
+        all.isEmpty ? "Nothing is drawn." : "Nothing has that name. Drawn: \(Self.names(of: all)).")
+    }
+    for mark in marks.dropFirst() { area = area.union(mark.bounds) }
+    if edit.movesAnything {
+      // An object turns and grows around its own middle, all parts together.
+      let middle = area.center
+      var (dx, dy) = (edit.moveX * geometry.pointsPerPixelX, edit.moveY * geometry.pointsPerPixelY)
+      if let center = edit.center {
+        let new = geometry.screenPoint(for: center)
+        (dx, dy) = (new.x - middle.x, new.y - middle.y)
+      }
+      let step = DrawingTransform(
+        around: middle, scale: edit.scale, degrees: edit.degrees, dx: dx, dy: dy)
+      let changes = Dictionary(uniqueKeysWithValues: marks.map { ($0.id, $0.transform.then(step)) })
+      environment.overlay.send { $0.transform(changes) }
+      area = step.bounds(of: area)
+    }
+    if color != nil || fill != nil {
+      let ids = marks.filter { $0.model == nil }.map(\.id)
+      environment.overlay.send { $0.restyle(ids, color: color, background: fill) }
+    }
+    lastMark = area
+    return CallOutcome(result: .text("Done. Now at \(ContextWriter.place(area, in: geometry))."))
+  }
+
+  private static func names(of marks: [Annotation]) -> String {
+    Array(Set(marks.map { $0.group ?? $0.id.rawValue })).sorted().prefix(20)
+      .map { ContextWriter.quoted($0, limit: 40) }.joined(separator: ", ")
+  }
+
+  func say(_ text: String) -> CallOutcome {
+    messages.append(.init(role: .assistant, text: text))
+    lastSaid = text
+    // Next to what was just drawn, a short sentence is easier to follow than in the bar.
+    let near = isTeaching && text.count <= 160 ? lastMark : nil
+    events.send(.reply(id, Reply(text: text, near: near)))
+    if near != nil { environment.overlay.send { $0.showCaption(text, near: near) } }
+    if isTeaching { waitsForUserStep = true }
+    return .ok
+  }
+
+  func askForModel(_ question: String) -> CallOutcome {
+    if asksNothing {
+      return CallOutcome(
+        result: .text(
+          "The user doesn't want to be asked anything. Choose the most sensible option yourself, go on, and say at the end what you chose. If it can't be done without them, finish and say why."
+        ))
+    }
+    hold(question: question, for: .model)
+    return CallOutcome(
+      result: .text("The user has been asked. Their answer comes with the next message."),
+      end: .question)
+  }
+
+  func switchDisplay(to index: Int, _ call: ToolCall) async throws -> CallOutcome {
+    let displays = dependencies.displays
+    guard let display = displays.display(index: index) else {
+      let known = displays.displays().map { String($0.index) }.joined(separator: ", ")
+      throw ActionStop.failed("There's no display \(index). Connected: \(known).")
+    }
+    if !isTeaching { try await takeInput(for: call) }
+    try await environment.screen.show(display)
+    // The model knows no position on the new display until it has seen it.
+    sent?.geometry = nil
+    return CallOutcome(
+      result: .text(
+        "Display \(index) is \(ContextWriter.quoted(display.name, limit: 40)). Its picture follows; positions in this batch would still mean the old one."
+      ))
+  }
+
+  func finishTask(_ summary: String) async throws -> CallOutcome {
+    // The user may still be adding to the request.
+    while isInputOpen, draft.messages.isEmpty {
+      setStatus("Listening")
+      await nextNews()
+      try Task.checkCancellation()
+    }
+    guard draft.messages.isEmpty else {
+      return CallOutcome(
+        result: .text("Not finished yet: the user has added something. It follows below."),
+        end: .correction)
+    }
+    if let doubt {
+      self.doubt = nil
+      return CallOutcome(
+        result: .text(
+          "Not accepted yet: \(doubt). Check the new picture. If the result is really there, call task_done again."
+        ), end: .question)
+    }
+    if dependencies.watcher.status.isLoading, !hasCheckedLoading {
+      hasCheckedLoading = true
+      return CallOutcome(
+        result: .text("Not accepted yet: the screen is still loading. Check the new picture."),
+        end: .question)
+    }
+    finish(summary)
+    return CallOutcome(result: .ok, end: .finished)
+  }
+
+  // MARK: News from the user
+
+  /// Returns when the user says something, stops talking, or the calling task is cancelled.
+  func nextNews() async {
+    let ticket = UUID()
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        if Task.isCancelled { continuation.resume() } else { newsWaiters[ticket] = continuation }
+      }
+    } onCancel: {
+      Task { await self.wake(ticket) }
+    }
+  }
+
+  private func wake(_ ticket: UUID) {
+    newsWaiters.removeValue(forKey: ticket)?.resume()
+  }
+
+  func tellNews() {
+    let waiting = newsWaiters.values
+    newsWaiters = [:]
+    for waiter in waiting { waiter.resume() }
+  }
+}

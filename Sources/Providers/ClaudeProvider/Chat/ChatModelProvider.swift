@@ -1,0 +1,293 @@
+import Foundation
+import Synchronization
+import WingsuitCore
+
+/// Any other company's models, or a server on this Mac, over the chat-completions interface.
+///
+/// Services differ in small things: how the length of a reply is limited, whether effort can be chosen. The first
+/// refusal that names such a field is taken at its word, and the request goes out again without it.
+public final class ChatModelProvider: ModelProvider {
+  public let descriptor: ProviderDescriptor
+  private let endpoint: CustomEndpoint
+  private let key: String?
+  private let session: URLSession
+  private let retries: ReplyRetries
+  private let habits = Mutex(Habits())
+  private let warmedAt = Mutex<MonotonicTime?>(nil)
+
+  private struct Habits {
+    var limit = "max_completion_tokens"
+    var takesEffort = true
+    var takesUsage = true
+
+    /// Whether there's another way to ask.
+    mutating func learn(from message: String) -> Bool {
+      let words = message.lowercased()
+      if takesEffort, words.contains("reasoning") || words.contains("effort") {
+        takesEffort = false
+      } else if takesUsage, words.contains("stream_options") || words.contains("include_usage") {
+        takesUsage = false
+      } else if limit == "max_completion_tokens", words.contains("max_completion_tokens") {
+        limit = "max_tokens"
+      } else if limit == "max_tokens", words.contains("max_tokens") {
+        limit = ""
+      } else {
+        return false
+      }
+      return true
+    }
+  }
+
+  /// Reads the key once, bound to the address it was saved for.
+  public convenience init(endpoint: CustomEndpoint, secrets: any SecretStoring) throws {
+    guard CustomEndpoint.isAllowed(endpoint.baseURL) else {
+      throw ProviderError.badRequest("The address isn't secure.")
+    }
+    let key = BoundKey.key(in: try secrets.read(.customEndpointKey), for: endpoint.baseURL)
+    guard key != nil || endpoint.isLoopback else { throw ProviderError.missingCredential }
+    self.init(endpoint: endpoint, key: key)
+  }
+
+  init(endpoint: CustomEndpoint, key: String?, retries: ReplyRetries = ReplyRetries()) {
+    self.endpoint = endpoint
+    self.key = key
+    self.retries = retries
+    descriptor = ProviderDescriptor(
+      id: ChatMessages.providerID, engine: .custom, displayName: endpoint.name,
+      supportsKeyframes: false, isMetered: !endpoint.isFree)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil
+    configuration.httpCookieStorage = nil
+    configuration.timeoutIntervalForRequest = 90
+    configuration.timeoutIntervalForResource = 600
+    configuration.networkServiceType = .responsiveData
+    configuration.httpAdditionalHeaders = [
+      "User-Agent": AppIdentity.name, "Accept-Language": "en",
+    ]
+    if endpoint.isLoopback { configuration.connectionProxyDictionary = [:] }
+    session = URLSession(
+      configuration: configuration, delegate: ChatRedirects(), delegateQueue: nil)
+  }
+
+  deinit { session.finishTasksAndInvalidate() }
+
+  // MARK: Models and prices
+
+  /// Opens the connection with a free question.
+  public func warmUp() async throws {
+    let isWarm = warmedAt.withLock { $0.map { MonotonicTime.now() - $0 < .seconds(60) } ?? false }
+    guard !isWarm else { return }
+    // One service's list of models is a megabyte. It has something shorter to ask for.
+    let path = ModelService.at(endpoint.baseURL)?.id == "openrouter" ? "key" : "models"
+    var request = request(path)
+    request.timeoutInterval = 10
+    do {
+      let (body, response) = try await session.data(for: request)
+      warmedAt.withLock { $0 = .now() }
+      if (response as? HTTPURLResponse)?.statusCode == 401 { throw ProviderError.invalidCredential }
+      _ = body
+    } catch let error as ProviderError {
+      throw error
+    } catch { throw ProviderError.network(error.localizedDescription) }
+  }
+
+  public func availableModels() async throws -> [ModelInfo] {
+    [ModelInfo(id: endpoint.model, displayName: endpoint.model)]
+  }
+
+  public func model(for speed: ModelSpeed, override: String?) async -> String { endpoint.model }
+
+  public func cost(of usage: TokenUsage, model: String) -> Double {
+    endpoint.price?.cost(of: usage) ?? 0
+  }
+
+  // MARK: Replies
+
+  public func stream(
+    _ request: ModelRequest
+  ) -> AsyncThrowingStream<ModelStreamEvent, any Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task(priority: .userInitiated) {
+        do {
+          try await run(request) { continuation.yield($0) }
+          continuation.finish()
+        } catch { continuation.finish(throwing: error) }
+      }
+      continuation.onTermination = { reason in
+        if case .cancelled = reason { task.cancel() }
+      }
+    }
+  }
+
+  private func run(_ request: ModelRequest, deliver: (ModelStreamEvent) -> Void) async throws {
+    let messages = ChatMessages.all(for: request)
+    var failures = 0
+    while true {
+      try Task.checkCancellation()
+      let body = body(request, messages)
+      var reply = ChatReply(model: endpoint.model, turn: request.turn)
+      let pictures = Self.pictures(in: messages)
+      func spent() -> TokenUsage {
+        reply.usage(sent: body.count - pictures.bytes, pictures: pictures.count)
+      }
+      let failure: ProviderError
+      do {
+        try await receive(body) { chunk throws(ProviderError) in
+          for event in try reply.ingest(chunk) { deliver(event) }
+        }
+        for event in reply.end() { deliver(event) }
+        deliver(.usage(spent()))
+        deliver(.finished(reply.finished()))
+        warmedAt.withLock { $0 = .now() }
+        return
+      } catch let error as ProviderError {
+        failure = error
+      } catch {
+        try Task.checkCancellation()
+        failure =
+          reply.hasStarted
+          ? .streamInterrupted("The connection broke off.") : .network(error.localizedDescription)
+      }
+      try Task.checkCancellation()
+      if reply.hasStarted { deliver(.usage(spent())) }
+      // Calls that went out may have run. A second reply could run them again.
+      guard reply.calls.isEmpty else {
+        throw ProviderError.streamInterrupted("The connection broke off.")
+      }
+      if case .badRequest(let message) = failure, habits.withLock({ $0.learn(from: message) }) {
+        continue
+      }
+      guard failure.isTransient, failures < retries.limit,
+        let delay = retries.delay(afterFailures: failures, failure)
+      else { throw failure }
+      failures += 1
+      try await retries.sleep(delay)
+    }
+  }
+
+  private func body(_ request: ModelRequest, _ messages: [JSONValue]) -> Data {
+    let habits = habits.withLock { $0 }
+    var object: [String: JSONValue] = [
+      "model": .string(endpoint.model), "messages": .array(messages), "stream": true,
+    ]
+    let tools =
+      (request.includesComputerTools ? ComputerFunctions.all : [])
+      + request.tools.map(ComputerFunctions.function)
+    if !tools.isEmpty { object["tools"] = .array(tools) }
+    if !habits.limit.isEmpty { object[habits.limit] = .int(request.maxOutputTokens) }
+    if habits.takesUsage { object["stream_options"] = .object(["include_usage": true]) }
+    if habits.takesEffort { object["reasoning_effort"] = .string(request.effort.rawValue) }
+    return JSONValue.object(object).serialized()
+  }
+
+  private static func pictures(in messages: [JSONValue]) -> (count: Int, bytes: Int) {
+    var (count, bytes) = (0, 0)
+    for message in messages {
+      for part in message["content"]?.arrayValue ?? [] {
+        guard let url = part["image_url"]?["url"]?.stringValue else { continue }
+        count += 1
+        bytes += url.utf8.count
+      }
+    }
+    return (count, bytes)
+  }
+
+  private func request(_ path: String) -> URLRequest {
+    var request = URLRequest(url: endpoint.baseURL.appending(path: path))
+    if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+    return request
+  }
+
+  private func receive(
+    _ body: Data, _ take: (JSONValue) throws(ProviderError) -> Void
+  ) async throws {
+    var post = request("chat/completions")
+    post.httpMethod = "POST"
+    post.httpBody = body
+    post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    post.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+    post.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    let (bytes, response) = try await session.bytes(for: post)
+    guard let response = response as? HTTPURLResponse else {
+      throw ProviderError.network("No answer.")
+    }
+    guard response.statusCode == 200 else {
+      var body = Data()
+      for try await byte in bytes where body.count < 1 << 16 { body.append(byte) }
+      throw Self.failure(response, body)
+    }
+    var isFinished = false
+    var line: [UInt8] = []
+    for try await byte in bytes {
+      guard byte == UInt8(ascii: "\n") else {
+        line.append(byte)
+        continue
+      }
+      defer { line.removeAll(keepingCapacity: true) }
+      guard line.starts(with: "data:".utf8) else { continue }
+      let data = Data(line.dropFirst(5))
+      if String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        == "[DONE]"
+      {
+        return
+      }
+      guard let chunk = try? JSONValue(parsing: data) else { continue }
+      try take(chunk)
+      if chunk["choices"]?[0]?["finish_reason"]?.stringValue != nil { isFinished = true }
+    }
+    // Without a word that it's over, part of it may be missing.
+    guard isFinished else { throw ProviderError.streamInterrupted("The reply ended early.") }
+  }
+
+  private static func failure(_ response: HTTPURLResponse, _ body: Data) -> ProviderError {
+    var value = try? JSONValue(parsing: body)
+    // One service wraps its errors in a list.
+    if let first = value?[0] { value = first }
+    let message =
+      value?["error"]?["message"]?.stringValue ?? value?["message"]?.stringValue
+      ?? value?["error"]?.stringValue ?? ""
+    let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
+    Log.provider.error("another service answered HTTP \(response.statusCode)")
+    return ChatFailure.error(
+      status: response.statusCode, message: String(message.prefix(500)),
+      retryAfter: wait.map { .seconds($0) })
+  }
+
+  // MARK: Long conversations
+
+  public func compactionAdvice(
+    for conversation: Conversation, lastUsage: TokenUsage?
+  ) -> CompactionAdvice {
+    let size = ConversationSize(conversation)
+    let tokens = min(
+      lastUsage.map { $0.promptTokens + $0.output } ?? size.tokenEstimate, size.tokenCeiling)
+    let room = endpoint.contextTokens ?? 128_000
+    guard CompactionPolicy.cut(in: conversation.items) != nil else { return .unnecessary }
+    if tokens >= room * 3 / 4 { return .required }
+    // Services charge for the whole conversation again with each step.
+    return tokens >= min(60_000, room / 2) || size.pictureBytes >= 6_000_000
+      ? .recommended : .unnecessary
+  }
+
+  /// Keeps what was said and done and leaves out the old pictures. Free, and at once.
+  public func compact(_ request: ModelRequest) async throws -> (Conversation, TokenUsage) {
+    var conversation = request.conversation
+    guard let cut = CompactionPolicy.cut(in: conversation.items) else {
+      return (conversation, TokenUsage())
+    }
+    let summary = conversation.prefix(cut).transcript
+    conversation.compact(
+      first: cut,
+      into: CompactedHistory(
+        providerID: ChatMessages.providerID, rawContent: Data(), summary: summary))
+    return (conversation, TokenUsage())
+  }
+}
+
+/// Following a redirect would send the key and the screen to someone else.
+private final class ChatRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+  ) async -> URLRequest? { nil }
+}

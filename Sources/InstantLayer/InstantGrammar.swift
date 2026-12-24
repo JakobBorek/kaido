@@ -1,0 +1,214 @@
+import Foundation
+import WingsuitCore
+
+/// Recognizes the commands that need no model. It only says yes when the whole first part of the
+/// sentence is one of them: "open the file Anna sent" is not "open" plus something it ignored.
+struct InstantGrammar: Sendable {
+  /// Finds an app by name. Only certain matches count here.
+  var resolve: @Sendable (String) -> AppCandidate?
+
+  func parse(_ text: String) -> InstantParse? {
+    guard text.count <= 400 else { return nil }
+    var words = Words(text)
+    words.dropLeading(Self.leadingFillers)
+    words.dropTrailing(Self.trailingFillers)
+    guard !words.isEmpty else { return nil }
+    if let typing = parseQuoted(words) { return typing }
+
+    // The longest first part that is a command wins, so an "and" inside a name isn't cut.
+    for cut in cuts(in: words.all) {
+      let first = Words.droppingTrailing(words.all[..<cut.end], Self.trailingFillers)
+      guard let command = command(first, in: words) else { continue }
+      let rest = words.all[cut.next...]
+      // "scroll up and down" is one wish, not two.
+      if case .scroll = command, let next = rest.first, ScrollDirection(rawValue: next.text) != nil
+      {
+        return nil
+      }
+      return InstantParse(command: command, remainder: remainder(rest, of: words, after: command))
+    }
+    return nil
+  }
+
+  // MARK: Parts of a sentence
+
+  private struct Cut {
+    /// The first part ends here…
+    var end: Int
+    /// …and the next one starts here.
+    var next: Int
+  }
+
+  private func cuts(in words: [Words.Word]) -> [Cut] {
+    var result = [Cut(end: words.count, next: words.count)]
+    var index = words.count - 1
+    while index > 0 {
+      guard Self.connectors.contains(words[index].text) else {
+        index -= 1
+        continue
+      }
+      var start = index
+      while start > 1, Self.connectors.contains(words[start - 1].text) { start -= 1 }
+      result.append(Cut(end: start, next: index + 1))
+      index = start - 1
+    }
+    return result
+  }
+
+  /// "open Notes and Calendar" leaves "Calendar", which only makes sense with its verb.
+  private func remainder(
+    _ rest: ArraySlice<Words.Word>, of words: Words, after command: InstantCommand
+  ) -> String? {
+    guard !rest.isEmpty else { return nil }
+    let text = words.text(of: rest)
+    if case .openApp = command, resolve(text)?.confidence == 1 { return "open \(text)" }
+    return text
+  }
+
+  // MARK: Commands
+
+  private func command(_ words: [Words.Word], in sentence: Words) -> InstantCommand? {
+    let texts = words.map(\.text)
+    let essential = texts.filter { !Self.articles.contains($0) }
+    if let fixed = Self.phrases[essential.joined(separator: " ")] { return fixed }
+    if let volume = VolumeGrammar.command(essential) { return volume }
+    guard let verb = texts.first else { return nil }
+    switch verb {
+    case "scroll": return scroll(Array(essential.dropFirst()))
+    case "press", "hit", "druck", "drucke", "pressiona", "aperta":
+      return press(Array(texts.dropFirst()))
+    case "find": return find(words, in: sentence)
+    case "search": return searchPage(words, in: sentence)
+    case "type": return type(words, in: sentence)
+    default: return app(words, texts, in: sentence)
+    }
+  }
+
+  private func app(
+    _ words: [Words.Word], _ texts: [String], in sentence: Words
+  ) -> InstantCommand? {
+    for (verb, use) in Self.appVerbs
+    where texts.count > verb.count && Array(texts.prefix(verb.count)) == verb {
+      let object = words[verb.count...]
+      guard let app = resolve(sentence.text(of: object)) else { return nil }
+      switch use {
+      case .open: return app.confidence >= 0.85 ? .openApp(app) : nil
+      // "start the music" and "show my messages" may well mean something else.
+      case .openIfCertain:
+        let hasArticle = object.first.map { Self.articles.contains($0.text) } ?? false
+        return app.confidence == 1 && !hasArticle ? .openApp(app) : nil
+      case .quit: return app.confidence == 1 ? .quitApp(app) : nil
+      }
+    }
+    return nil
+  }
+
+  private func scroll(_ words: [String]) -> InstantCommand? {
+    var direction: ScrollDirection?
+    var pages = 0.8
+    for word in words {
+      if let match = ScrollDirection(rawValue: word) {
+        guard direction == nil else { return nil }
+        direction = match
+      } else if let number = Self.numbers[word] ?? Double(word) {
+        guard (0.1...50).contains(number) else { return nil }
+        pages = number
+      } else if let amount = Self.amounts[word] {
+        pages = amount
+      } else if !["page", "pages", "time", "times", "by", "further", "more"].contains(word) {
+        return nil
+      } else if word.hasPrefix("page"), pages == 0.8 {
+        pages = 1
+      }
+    }
+    return direction.map { .scroll($0, pages: pages) }
+  }
+
+  /// All words must be keys. "Press Send" is a button, not a key.
+  private func press(_ words: [String]) -> InstantCommand? {
+    var modifiers: KeyModifiers = []
+    var key: String?
+    var pending = words.filter { !["the", "+", "-", "key", "button", "bar"].contains($0) }[...]
+    while let word = pending.popFirst() {
+      if let modifier = Self.modifierSymbols[word] ?? KeyModifiers(name: word) {
+        guard key == nil else { return nil }
+        modifiers.insert(modifier)
+        continue
+      }
+      guard key == nil else { return nil }
+      if let next = pending.first, let name = Self.keys["\(word) \(next)"] {
+        pending.removeFirst()
+        key = name
+      } else if let name = Self.keys[word] {
+        key = name
+      } else if word.count == 1, let character = word.first,
+        character.isLetter || character.isNumber
+      {
+        key = word
+      } else {
+        return nil
+      }
+    }
+    guard let key, key.count > 1 || !modifiers.isEmpty else { return nil }
+    return .press(chord: (modifiers.names + [key]).joined(separator: "+"))
+  }
+
+  private func find(_ words: [Words.Word], in sentence: Words) -> InstantCommand? {
+    var object = Array(words.dropFirst())
+    let onPage = [["on", "this", "page"], ["on", "the", "page"], ["in", "this", "page"]]
+    let stripped = Words.droppingTrailing(object[...], onPage)
+    let isOnPage = stripped.count < object.count
+    object = stripped
+    guard let first = object.first, !object.isEmpty else { return nil }
+    if !isOnPage {
+      guard object.count <= 3, !Self.vagueStarts.contains(first.text) else { return nil }
+    }
+    return .find(sentence.text(of: object[...]))
+  }
+
+  /// "search this page for invoices"
+  private func searchPage(_ words: [Words.Word], in sentence: Words) -> InstantCommand? {
+    let texts = words.map(\.text)
+    guard texts.count > 4, ["this", "the"].contains(texts[1]), texts[2] == "page",
+      texts[3] == "for"
+    else { return nil }
+    return .find(sentence.text(of: words[4...]))
+  }
+
+  private func type(_ words: [Words.Word], in sentence: Words) -> InstantCommand? {
+    let object = words.dropFirst()
+    guard let first = object.first, object.count <= 6, !Self.describedTexts.contains(first.text)
+    else { return nil }
+    return .type(sentence.text(of: object))
+  }
+
+  /// Quotes say exactly what to type or find, so anything may be inside them.
+  private func parseQuoted(_ words: Words) -> InstantParse? {
+    guard let verb = words.all.first?.text, ["type", "write", "find"].contains(verb),
+      let opening = words.all.dropFirst().first, let close = Self.quotes[opening.text],
+      let end = words.original.range(
+        of: close, range: opening.range.upperBound..<words.original.endIndex)
+    else { return nil }
+    let quoted = String(words.original[opening.range.upperBound..<end.lowerBound])
+    guard !quoted.isEmpty else { return nil }
+    var rest = Words(String(words.original[end.upperBound...]))
+    rest.dropLeading(Self.connectors.map { [$0] })
+    rest.dropTrailing(Self.trailingFillers)
+    let texts = rest.all.map(\.text)
+    let isOnlyFiller =
+      texts.allSatisfy { Self.connectors.contains($0) }
+      || Self.trailingFillers.contains(texts) || texts == ["on", "this", "page"]
+    // "type 'hello' into the search field" needs the model to find the field.
+    if !isOnlyFiller,
+      let first = words.original[end.upperBound...].first(where: { !$0.isWhitespace })
+    {
+      let next = Words(String(words.original[end.upperBound...])).all.first?.text ?? ""
+      guard Self.connectors.contains(next) || Self.connectors.contains(String(first)) else {
+        return nil
+      }
+    }
+    return InstantParse(
+      command: verb == "find" ? .find(quoted) : .type(quoted),
+      remainder: isOnlyFiller ? nil : rest.text(of: rest.all[...]))
+  }
+}

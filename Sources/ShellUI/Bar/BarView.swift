@@ -1,0 +1,310 @@
+import SwiftUI
+import WingsuitCore
+
+/// A small icon with one quiet line below it. The field, the chips and the cards join when needed.
+struct BarView: View {
+  let model: BarModel
+  var width: CGFloat = DesignTokens.Size.barWidth
+  /// Fixed display options for the gallery. Nil follows the system.
+  var preferences: DisplayPreferences?
+  var typeSize: DynamicTypeSize?
+  /// For the gallery: as if the pointer were on the bar.
+  var isHovered = false
+  @Environment(\.dynamicTypeSize) private var systemTypeSize
+
+  var body: some View {
+    BarGroup(model: model, width: width, isHovering: isHovered)
+      .padding(model.state.opensUp ? .bottom : .top, BarMetrics.shadowRoom)
+      .padding(.horizontal, BarMetrics.shadowRoom)
+      .frame(
+        maxWidth: .infinity, maxHeight: .infinity, alignment: model.state.opensUp ? .bottom : .top
+      )
+      .modifier(BarEnvironment(fixed: preferences))
+      .environment(\.dynamicTypeSize, typeSize ?? systemTypeSize)
+  }
+}
+
+private struct BarGroup: View {
+  let model: BarModel
+  var width: CGFloat
+  @State var isHovering = false
+  /// A file is being held over the bar.
+  @State private var isTargeted = false
+  @Environment(\.displayPreferences) private var preferences
+  @Environment(\.barMetrics) private var metrics
+
+  var body: some View {
+    let state = model.state
+    let status = model.whisper
+    let isCompact = !model.showsField
+    let chips = model.chips
+    // Pieces only flow together when they touch, on their way out of the pill.
+    GlassEffectContainer(spacing: BarMetrics.gap / 2) {
+      VStack(alignment: alignment.horizontal, spacing: BarMetrics.gap) {
+        // The same pieces in the other order, so nothing starts anew when the bar moves down.
+        ForEach(state.opensUp ? Piece.allCases.reversed() : Piece.allCases, id: \.self) { piece in
+          switch piece {
+          case .pill:
+            BarPill(model: model, isHovering: $isHovering).frame(width: isCompact ? nil : width)
+              .scaleEffect(isTargeted ? 1.12 : 1).animation(
+                preferences.transition, value: isTargeted
+              )
+              .alignmentGuide(HorizontalAlignment.center) { size in
+                // Whatever appears beside it, the icon stays where it is.
+                isCompact ? iconCenter : size[HorizontalAlignment.center]
+              }
+              .zIndex(3)
+          case .status:
+            if model.speech != nil || model.userWords != nil {
+              SpeechPill(model: model, words: model.userWords, text: model.speech, status: status)
+                .frame(maxWidth: min(width, 420), alignment: alignment)
+                .modifier(DragsBar(model: model)).transition(emerge).zIndex(2)
+            } else if !status.isEmpty {
+              StatusLine(text: status)
+                .frame(maxWidth: min(width, 340), alignment: alignment)
+                .onTapGesture { model.correctHeard() }
+                .help(state.heard == nil ? status : "Click to correct what I heard")
+                .modifier(DragsBar(model: model)).transition(emerge).zIndex(2)
+            }
+          case .chips:
+            if !chips.isEmpty {
+              TaskChips(model: model, chips: chips).frame(width: width)
+                .modifier(DragsBar(model: model)).transition(emerge).zIndex(1)
+            }
+          case .cards: CardStack(state: state, actions: model.actions)
+          }
+        }
+      }
+      .frame(minWidth: width, alignment: alignment)
+      .dropDestination(for: URL.self) { files, _ in
+        model.drop(files)
+      } isTargeted: {
+        isTargeted = $0
+      }
+      .onGeometryChange(for: CGFloat.self, of: \.size.height) { model.height = $0 }
+    }
+    .shadow(
+      color: DesignTokens.Palette.shadow.color, radius: DesignTokens.Shadow.radius,
+      y: DesignTokens.Shadow.y
+    )
+    .animation(preferences.transition, value: status.isEmpty)
+    .animation(preferences.transition, value: model.speech == nil)
+    .animation(preferences.transition, value: model.userWords == nil)
+    .animation(preferences.transition, value: isCompact)
+    .animation(preferences.transition, value: chips.map(\.id))
+  }
+
+  /// From the bar outwards.
+  private enum Piece: CaseIterable { case pill, status, chips, cards }
+
+  private var iconCenter: CGFloat {
+    let before =
+      BarPill.showsButtons(model, isHovering: isHovering)
+      ? BarPill.room(for: model.compactButtons.leading.count, metrics) : 0
+    return before + metrics.barHeight / 2
+  }
+
+  /// In a corner the icon sits in the corner, not in the middle of the space the field would take.
+  private var alignment: Alignment {
+    switch model.state.side {
+    case .topLeft: .leading
+    case .topCenter: .center
+    case .topRight: .trailing
+    }
+  }
+
+  /// Out of the pill, because that's where these belong.
+  private var emerge: AnyTransition {
+    preferences.reduceMotion
+      ? .opacity
+      : .move(edge: model.state.opensUp ? .bottom : .top).combined(with: .opacity)
+        .combined(with: .scale(scale: 0.9, anchor: model.state.opensUp ? .bottom : .top))
+  }
+}
+
+/// Only the icon while nobody types. The pointer brings out the buttons, and typing brings out the field,
+/// which grows downward to four lines.
+struct BarPill: View {
+  let model: BarModel
+  @Binding var isHovering: Bool
+  @Environment(\.displayPreferences) private var preferences
+  @Environment(\.barMetrics) private var metrics
+
+  static func showsButtons(_ model: BarModel, isHovering: Bool) -> Bool {
+    // While Wingsuit waits for an answer, Continue would go on without one.
+    model.showsField || isHovering || (model.state.showsContinue && model.state.question == nil)
+  }
+
+  /// What `count` buttons take up on one side of the icon.
+  static func room(for count: Int, _ metrics: BarMetrics) -> CGFloat {
+    guard count > 0 else { return 0 }
+    return DesignTokens.Space.s + CGFloat(count) * metrics.hitTarget
+      + CGFloat(count - 1) * DesignTokens.Space.xs
+  }
+
+  var body: some View {
+    let state = model.state
+    let isCompact = !model.showsField
+    let sides = model.compactButtons
+    let showsButtons = Self.showsButtons(model, isHovering: isHovering)
+    let shape = RoundedRectangle(
+      cornerRadius: min(DesignTokens.Radius.bar, metrics.barHeight / 2), style: .continuous)
+    // Everything stays level with the first line while the pill grows.
+    HStack(alignment: .top, spacing: 0) {
+      if isCompact, showsButtons, !sides.leading.isEmpty {
+        BarButtons(model: model, controls: sides.leading).frame(height: metrics.barHeight)
+          .padding(.leading, DesignTokens.Space.s).transition(.opacity)
+      }
+      ListeningOrb(state: state, size: metrics.orb)
+        // As wide as it's high, so the ring around the drop is the same everywhere.
+        .frame(width: metrics.barHeight, height: metrics.barHeight)
+        .overlay { Color.clear.contentShape(.rect).onTapGesture { model.pressIcon() } }
+        .overlay(alignment: .topTrailing) { recordingDot }
+        .accessibilityElement()
+        .accessibilityLabel("\(AppIdentity.name)")
+        .accessibilityValue(state.isRecording ? "\(phaseName), recording" : phaseName)
+        .accessibilityHint(model.iconHelp)
+        .accessibilityAction { model.pressIcon() }
+        .help(model.iconHelp)
+      BarField(model: model)
+        .padding(.vertical, metrics.textInset)
+        .padding(.leading, isCompact ? 0 : DesignTokens.Space.s)
+        .padding(.trailing, isCompact ? 0 : DesignTokens.Space.s)
+        // It keeps its place in the window, so it can take the keyboard at any moment.
+        .frame(width: isCompact ? 0 : nil, height: isCompact ? metrics.barHeight : nil)
+        .clipped()
+        .opacity(isCompact ? 0 : 1)
+        .accessibilityHidden(isCompact)
+      let after = isCompact ? sides.trailing : BarButtons.besideField(state)
+      if showsButtons, !after.isEmpty {
+        BarButtons(model: model, controls: after).frame(height: metrics.barHeight)
+          .padding(.trailing, DesignTokens.Space.s).transition(.opacity)
+      }
+    }
+    .contentShape(shape)
+    .onTapGesture { if isCompact { model.pressIcon() } else { model.beginTyping() } }
+    .onHover { isHovering = $0 }
+    .barSurface(shape)
+    .modifier(DragsBar(model: model))
+    .animation(preferences.transition, value: isHovering)
+    .animation(preferences.transition, value: state.showsStop)
+    .animation(preferences.transition, value: state.showsContinue)
+    .animation(preferences.transition, value: model.fieldContent)
+    .animation(preferences.transition, value: state.draft)
+    .animation(preferences.transition, value: isCompact ? nil : state.transcript?.text)
+    .animation(preferences.transition, value: state.isRecording)
+  }
+
+  @ViewBuilder private var recordingDot: some View {
+    if model.state.isRecording {
+      Circle().fill(DesignTokens.Palette.recordingRed.color)
+        .frame(width: BarMetrics.recordingDot, height: BarMetrics.recordingDot)
+        .padding(2).background(Color(nsColor: .windowBackgroundColor), in: .circle)
+        // On the ring around the drop.
+        .offset(x: -1, y: 1)
+        .transition(
+          preferences.reduceMotion ? AnyTransition.opacity : .scale.combined(with: .opacity)
+        )
+        .help("Learning is recording")
+    }
+  }
+
+  private var phaseName: String {
+    switch model.state.phase {
+    case .idle: "Ready"
+    case .listening: "Listening"
+    case .thinking: "Thinking"
+    case .acting: "Acting"
+    case .paused: "Paused"
+    case .needsReview: "Needs your approval"
+    }
+  }
+}
+
+/// The middle of the pill: placeholder, typed text or live speech.
+struct BarField: View {
+  let model: BarModel
+  @Environment(\.barMetrics) private var metrics
+
+  var body: some View {
+    let state = model.state
+    let content = model.fieldContent
+    ZStack(alignment: .topLeading) {
+      if content == .placeholder {
+        Text(verbatim: state.question == nil ? BarWords.placeholder : BarWords.answerPlaceholder)
+          .font(Font(metrics.fieldFont))
+          .lineHeight(.exact(points: metrics.lineHeight))
+          .foregroundStyle(.quiet)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+          .transition(.opacity)
+      }
+      if content == .transcript, let update = state.transcript {
+        LiveTranscript(update: update, metrics: metrics).transition(.opacity)
+      }
+      // Always there, so it can take the keyboard at any moment.
+      DraftField(model: model, text: state.draft, metrics: metrics)
+        .frame(maxHeight: content == .transcript ? metrics.lineHeight : nil, alignment: .top)
+        .opacity(content == .transcript ? 0 : 1)
+        .accessibilityHidden(content == .transcript)
+    }
+    .pointerStyle(.horizontalText)
+  }
+}
+
+/// One short line on a small dark capsule. New text cross-fades.
+struct StatusLine: View {
+  var text: String
+  @Environment(\.barMetrics) private var metrics
+  @Environment(\.displayPreferences) private var preferences
+
+  var body: some View {
+    ZStack {
+      Text(verbatim: text)
+        .font(Font(metrics.statusFont).monospacedDigit())
+        .lineLimit(3)
+        .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(.white.opacity(preferences.increaseContrast ? 1 : 0.92))
+        .id(text)
+        .transition(.opacity)
+    }
+    .padding(.horizontal, DesignTokens.Space.m)
+    .padding(.vertical, DesignTokens.Space.xs + 1)
+    .background(
+      .black.opacity(preferences.reduceTransparency || preferences.increaseContrast ? 1 : 0.74),
+      in: .rect(cornerRadius: 12, style: .continuous)
+    )
+    .animation(DesignTokens.Motion.statusCrossFade, value: text)
+    .accessibilityElement()
+    .accessibilityLabel("Status")
+    .accessibilityValue(text)
+    .accessibilityAddTraits(.updatesFrequently)
+  }
+}
+
+/// The drop with the voice. On its own, because the microphone reports sixty times a second and nothing else in
+/// the bar has to be worked out anew for that.
+private struct ListeningOrb: View {
+  var state: ShellState
+  var size: CGFloat
+
+  var body: some View {
+    OrbView(
+      phase: state.phase, level: Double(state.micLevel), pitch: Double(state.micPitch),
+      isActive: state.isVisible, size: size)
+  }
+}
+
+/// Moves the whole bar when it's dragged. A press on a button that turns into a drag doesn't click.
+struct DragsBar: ViewModifier {
+  let model: BarModel
+
+  func body(content: Content) -> some View {
+    content.highPriorityGesture(
+      DragGesture(minimumDistance: 4)
+        .onChanged { _ in model.host?.dragMoved() }
+        .onEnded { _ in model.host?.dragEnded() })
+  }
+}

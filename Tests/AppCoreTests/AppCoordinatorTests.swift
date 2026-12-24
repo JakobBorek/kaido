@@ -1,0 +1,647 @@
+import AppKit
+import Foundation
+import Agent
+import Safety
+import ShellUI
+import Testing
+import WingsuitCore
+import WingsuitMocks
+@testable import AppCore
+
+@MainActor
+private final class Windows: AppWindows {
+  let state = ShellState()
+  var actions = ShellActions()
+  var setup = 0
+  var dock = false
+  var presented: ChatTranscript?
+  func install(actions: ShellActions) { self.actions = actions }
+  func showBar() {
+    state.isVisible = true
+    shown()
+  }
+  /// Looks at the app at the moment its first window appears.
+  var shown: () -> Void = {}
+  func hideBar() { state.isVisible = false }
+  func showOnboarding() { setup += 1 }
+  var settingsOpened = 0
+  var logsOpened = 0
+  func openSettings() { settingsOpened += 1 }
+  func openChat(_ transcript: ChatTranscript) { presented = transcript }
+  func openLogFolder() { logsOpened += 1 }
+  func showDockIcon(_ visible: Bool) { dock = visible }
+}
+
+@MainActor
+private final class Rig {
+  let windows = Windows()
+  let keys = MockHotkeys()
+  let agent: MockAgentController
+  let trainer = MockLearningTrainer()
+  let dependencies: AgentDependencies
+  let voice = MockVoice()
+  let permissions = MockPermissions.allGranted()
+  let log = MockActionLog()
+  let sounds = MockSoundPlayer()
+  let app: AppCoordinator
+  var state: ShellState { windows.state }
+
+  init(ready: Bool = true, voiceOnStart: Bool = true, learning: Bool = false) {
+    var settings = WingsuitSettings()
+    settings.hasCompletedOnboarding = ready
+    settings.voiceOnStart = voiceOnStart
+    settings.isLearningEnabled = learning
+    settings.spokenReplies = true
+    var d = AgentDependencies.mock(settings: settings)
+    d.voice = voice
+    d.permissions = permissions
+    d.recorder = MockEpisodeRecorder(isEnabled: learning)
+    d.log = log
+    d.sounds = sounds
+    dependencies = d
+    agent = MockAgentController(events: d.events)
+    app = AppCoordinator(
+      dependencies: d, agent: agent, hotkeys: keys, learning: trainer, windows: windows)
+  }
+
+  func wait(_ condition: () -> Bool, at location: SourceLocation = #_sourceLocation) async {
+    // Only a limit. The main thread is busy when every module's tests run at once.
+    let end = ContinuousClock.now + .seconds(30)
+    while !condition() && ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(1)) }
+    #expect(condition(), sourceLocation: location)
+  }
+}
+
+@MainActor
+@Suite struct AppCoordinatorTests {
+  @Test func shortcutTable() {
+    for bits in 0..<64 {
+      func bit(_ index: Int) -> Bool { bits & (1 << index) != 0 }
+      let decision = ShortcutDecision.decide(
+        blocked: bit(0), ready: bit(1), visible: bit(2),
+        hasTask: bit(3), wantsVoice: bit(4), microphone: bit(5))
+      switch decision {
+      case .ignore: #expect(bit(0))
+      case .show(let mode):
+        #expect(!bit(0) && !bit(2) && !bit(3))
+        #expect((mode == .voice) == (bit(4) && bit(5)))
+      case .minimize: #expect(!bit(0) && bit(2) && !bit(3))
+      case .stopAndMinimize: #expect(!bit(0) && bit(3))
+      }
+    }
+  }
+
+  @Test func firstLaunchAndMissingMicrophoneDoNotRequestPermissions() async {
+    let first = Rig(ready: false)
+    first.app.start()
+    first.app.start()
+    #expect(first.windows.setup == 1)
+    #expect(first.dependencies.session.suspended && !first.state.isVisible)
+    #expect(first.permissions.requested.value.isEmpty)
+    await first.app.shutdown()
+
+    let rig = Rig()
+    rig.permissions.set(.microphone, to: .denied)
+    rig.keys.taken[.optionUp] = "Another app"
+    rig.app.start()
+    #expect(rig.keys.registered[.toggleBar] == .controlOptionUp)
+    rig.keys.press(.toggleBar)
+    #expect(rig.state.inputMode == .typing && !rig.voice.isListening)
+    #expect(rig.keys.registered[.toggleVoice] != nil)
+    rig.keys.press(.toggleBar)
+    #expect(rig.keys.registered[.toggleVoice] == nil)
+    await rig.app.shutdown()
+    #expect(rig.keys.registered.isEmpty)
+  }
+
+  /// The start is slow as soon as anything slips in front of the first window.
+  @Test func theBarComesBeforeEverythingItDoesNotNeed() async {
+    let rig = Rig()
+    rig.dependencies.settings.update { $0.barCorner = .topRight }
+    var shortcuts: [HotkeyAction]?
+    var corner: BarCorner?
+    rig.windows.shown = {
+      guard shortcuts == nil else { return }
+      shortcuts = Array(rig.keys.registered.keys)
+      corner = rig.state.corner
+    }
+    rig.app.start(openingBar: true)
+    #expect(shortcuts == [] && corner == .topRight)
+    // By the time the start returns, all of it is there.
+    #expect(rig.state.isVisible)
+    for action in [HotkeyAction.hardKill, .toggleBar, .toggleVoice] {
+      #expect(rig.keys.registered[action] != nil, "\(action)")
+    }
+    // And what the bar has set in motion isn't lost.
+    await rig.wait { rig.voice.isListening && rig.state.isListening }
+    await rig.app.shutdown()
+  }
+
+  @Test func theFirstStartOffersSetupBehindTheBar() async {
+    let rig = Rig(ready: false)
+    var setupsBefore: Int?
+    rig.windows.shown = { if setupsBefore == nil { setupsBefore = rig.windows.setup } }
+    rig.app.start(openingBar: true)
+    #expect(setupsBefore == 0 && rig.windows.setup == 1 && rig.state.isVisible)
+    await rig.app.shutdown()
+  }
+
+  @Test func theMicrophoneGoesOffAfterALongSilence() async throws {
+    let rig = Rig()
+    rig.app.quietLimit = .milliseconds(150)
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.state.isListening }
+    await rig.wait { rig.voice.isMuted }
+    #expect(rig.state.isMuted && rig.state.isVisible, "the icon stays where it is")
+    rig.app.mute()
+    await rig.wait { !rig.voice.isMuted }
+
+    // While something runs, "stop" has to be heard.
+    rig.windows.actions.submit("sort my downloads")
+    await rig.wait { rig.state.tasks.contains { !$0.state.isTerminal } }
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(!rig.voice.isMuted && !rig.state.isMuted)
+    await rig.app.shutdown()
+  }
+
+  @Test func quickCommandsWorkBeforeSetupAndNothingElse() async throws {
+    let rig = Rig(ready: false)
+    rig.app.start()
+    rig.app.openBar()
+    // Listening at once, even before setup is finished.
+    #expect(rig.state.isVisible && rig.state.inputMode == .voice)
+    await rig.wait { rig.voice.isListening }
+    let instant = try #require(rig.dependencies.instant as? MockInstantLayer)
+    let app = AppCandidate(name: "Calculator", bundleID: "a", url: URL(filePath: "/a.app"))
+    instant.commands.value = [
+      "open calculator": InstantParse(command: .openApp(app)),
+      "close tab": InstantParse(command: .closeTab),
+    ]
+    rig.windows.actions.submit("open calculator")
+    await rig.wait { instant.executed.value == [.openApp(app)] }
+    // The bar makes room for the app. Saying it works as well.
+    await rig.wait { !rig.state.isVisible }
+    rig.app.openBar()
+    await rig.wait { rig.state.isListening }
+    let spoken = TranscriptUpdate(utterance: 1, stableText: "open calculator", isFinal: true)
+    // The engine passes on only what's routed to the coordinator.
+    #expect(rig.dependencies.session.route(spoken) == .coordinator)
+    rig.dependencies.events.send(.voice(.transcript(spoken)))
+    await rig.wait { instant.executed.value.count == 2 && !rig.state.isVisible }
+    rig.app.openBar()
+    let shown = rig.windows.setup
+    for text in ["close tab", "Book me a flight"] {
+      rig.state.draft = ""
+      rig.windows.actions.submit(text)
+      #expect(rig.state.draft == text && rig.state.problem != nil)
+    }
+    #expect(rig.windows.setup == shown + 2 && instant.executed.value.count == 2)
+    #expect(rig.agent.calls.value.isEmpty && rig.dependencies.session.suspended)
+    await rig.app.shutdown()
+  }
+
+  @Test func theAppCanKeepRealWorkLocked() async {
+    let rig = Rig(voiceOnStart: false)
+    rig.app.isUnlocked = { false }
+    rig.app.start()
+    rig.app.openBar()
+    rig.windows.actions.submit("Book me a flight")
+    #expect(rig.dependencies.session.suspended && rig.windows.setup == 2)
+    rig.app.isUnlocked = { true }
+    rig.app.accessChanged()
+    #expect(!rig.dependencies.session.suspended)
+    rig.state.draft = ""
+    rig.windows.actions.submit("Book me a flight")
+    await rig.wait { rig.agent.calls.value.count == 1 }
+    await rig.app.shutdown()
+  }
+
+  @Test func commandsAndEventsStayInOrder() async {
+    let rig = Rig(voiceOnStart: false)
+    rig.app.start()
+    rig.keys.press(.toggleBar)
+    rig.windows.actions.submit("Make a list")
+    await rig.wait { rig.state.focusedTask != nil }
+    guard var item = rig.state.focusedTask else { return }
+    let id = item.id
+    item.state = .paused(.waitingForAnswer("Which one?"))
+    rig.dependencies.events.send(.taskChanged(item))
+    rig.dependencies.events.send(.question(id, "Which one?"))
+    await rig.wait { rig.state.question?.task == id }
+    rig.windows.actions.submit("Blue")
+    await rig.wait { rig.agent.calls.value.last == .answer(id, "Blue") }
+    rig.windows.actions.submit("")
+    await rig.wait { rig.agent.calls.value.last == .resume(id) }
+    for i in 1...8 {
+      let action = ActionRecord(
+        id: "\(i)", toolName: "click", summary: "Button \(i)",
+        outcome: .succeeded, detail: "private details")
+      rig.dependencies.events.send(.actionFinished(id, action))
+    }
+    rig.dependencies.events.send(.reply(id, Reply(text: "Finished", isFinal: true)))
+    await rig.wait { rig.voice.spoken.value == ["Which one?", "Finished"] }
+    #expect(rig.log.entries.value.map(\.detail) == (1...8).map { "succeeded Button \($0)" })
+    #expect(rig.sounds.played.value == Array(repeating: SoundCue.tick, count: 8))
+    rig.keys.press(.toggleBar)
+    await rig.wait { rig.agent.calls.value.last == .stop(nil, .hotkey) }
+    #expect(!rig.state.isVisible)
+    await rig.app.shutdown()
+  }
+
+  /// Turning on the microphone to answer must not send the task on without the answer.
+  @Test func speakingTheAnswerDoesNotResumeFirst() async {
+    let rig = Rig(voiceOnStart: false)
+    rig.app.start()
+    rig.keys.press(.toggleBar)
+    rig.windows.actions.submit("Attach the file")
+    await rig.wait { rig.state.focusedTask != nil }
+    guard var item = rig.state.focusedTask else { return }
+    let id = item.id
+    item.state = .paused(.waitingForAnswer("Which one?"))
+    rig.dependencies.events.send(.taskChanged(item))
+    rig.dependencies.events.send(.question(id, "Which one?"))
+    await rig.wait { rig.state.question?.task == id }
+    rig.windows.actions.toggleVoice()
+    await rig.wait { rig.voice.isListening }
+    #expect(rig.state.inputMode == .voice && rig.state.question?.task == id)
+    #expect(!rig.agent.calls.value.contains(.resume(id)))
+    await rig.app.shutdown()
+  }
+
+  @Test(arguments: [
+    ("Approve.", SpokenDecision.approve), ("yes, approve", .approve), ("Send it!", .agree),
+    ("yes", .agree), ("ja", .agree), ("genehmigen", .approve),
+    ("It prove.", .approve), ("Proof.", .approve), ("Council.", .cancel),
+    ("Cancel", .cancel), ("no", .cancel), ("Don’t send it", .cancel),
+  ])
+  func oneWordDecides(_ words: String, _ decision: SpokenDecision) {
+    #expect(SpokenDecision(words) == decision)
+  }
+
+  @Test(arguments: [
+    "they didn't approve the plan", "should I approve this", "you can send it tomorrow to Anna", "",
+    "approval", "I said no such thing",
+  ])
+  func aSentenceDecidesNothing(_ words: String) { #expect(SpokenDecision(words) == nil) }
+
+  @Test func sayingApproveApprovesTheCardAndReachesNoTask() async throws {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    let session = ReviewSession(
+      request: ReviewRequest(
+        taskID: TaskID(), summary: "Send", kind: .send, targetDescription: "Send", source: .model))
+    rig.dependencies.events.send(.reviewOpened(session))
+    await rig.wait { !rig.state.reviews.isEmpty }
+    #expect(rig.voice.isListening, "it keeps listening")
+    for (number, words) in ["what does this do", "approve"].enumerated() {
+      let update = TranscriptUpdate(utterance: number + 1, stableText: words, isFinal: true)
+      #expect(rig.dependencies.session.route(update) == .coordinator, "never to the model")
+      rig.dependencies.events.send(.voice(.transcript(update)))
+    }
+    await rig.wait { session.outcomeIfResolved?.isApproved == true }
+    rig.dependencies.events.send(.reviewClosed(session.id, isApproved: true))
+    await rig.wait { rig.state.reviews.isEmpty }
+    #expect(
+      rig.dependencies.session.route(
+        TranscriptUpdate(utterance: 9, stableText: "open Safari", isFinal: true)) == .engine)
+    await rig.app.shutdown()
+  }
+
+  @Test func optionMMutesFromAnyApp() async {
+    let rig = Rig()
+    rig.app.start()
+    #expect(rig.keys.registered[.toggleMute] == .optionM, "also while the bar is closed")
+    rig.keys.press(.toggleMute)
+    #expect(!rig.state.isMuted, "nothing listens yet")
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    rig.keys.press(.toggleMute)
+    await rig.wait { rig.voice.isMuted }
+    #expect(rig.state.isMuted && rig.state.isVisible)
+    rig.keys.press(.toggleMute)
+    await rig.wait { !rig.voice.isMuted }
+    #expect(!rig.state.isMuted)
+    await rig.app.shutdown()
+    #expect(rig.keys.registered[.toggleMute] == nil)
+  }
+
+  @Test func optionDWritesWhatIsSaidIntoTheAppInFront() async throws {
+    let rig = Rig()
+    let actuator = try #require(rig.dependencies.actuator as? MockActuator)
+    rig.app.start()
+    #expect(rig.keys.registered[.toggleDictation] == .optionD)
+    func say(_ number: Int, _ words: String, isFinal: Bool = true) {
+      let update = TranscriptUpdate(utterance: number, stableText: words, isFinal: isFinal)
+      #expect(rig.dependencies.session.route(update) == .coordinator, "never to the model")
+      rig.dependencies.events.send(.voice(.transcript(update)))
+    }
+    rig.keys.press(.toggleDictation)
+    await rig.wait { rig.voice.isListening }
+    #expect(rig.state.isVisible && rig.state.isDictating)
+    #expect(rig.state.statusLine.contains("⌥D"))
+    say(1, "Open Safari and buy", isFinal: false)
+    say(1, "Open Safari and buy milk.")
+    say(2, "New line.")
+    say(3, "Click send.")
+    await rig.wait { actuator.performed.value.count == 3 }
+    #expect(
+      actuator.performed.value == [
+        .type("Open Safari and buy milk. "), .key(chord: "shift+Return", count: 1),
+        .type("Click send. "),
+      ])
+    #expect(rig.agent.calls.value.isEmpty && rig.state.tasks.isEmpty)
+
+    // Still speaking when the shortcut comes: the last words arrive, then the bar goes again.
+    say(4, "The last", isFinal: false)
+    await rig.wait { rig.state.transcript != nil }
+    rig.keys.press(.toggleDictation)
+    await rig.wait { rig.voice.finishedSentences.value == 1 }
+    say(4, "The last words.")
+    await rig.wait { !rig.state.isDictating }
+    #expect(actuator.performed.value.last == .type("The last words. "))
+    #expect(!rig.state.isVisible)
+    #expect(
+      rig.dependencies.session.route(
+        TranscriptUpdate(utterance: 9, stableText: "open Safari", isFinal: true)) != .coordinator)
+    await rig.app.shutdown()
+  }
+
+  @Test func dictationEndsWithTheBarAndNeverTypesPasswords() async throws {
+    let rig = Rig()
+    let actuator = try #require(rig.dependencies.actuator as? MockActuator)
+    let accessibility = try #require(rig.dependencies.accessibility as? MockAccessibility)
+    rig.app.start()
+    rig.app.openBar()
+    rig.keys.press(.toggleDictation)
+    await rig.wait { rig.voice.isListening }
+    accessibility.secureInput.value = true
+    rig.dependencies.events.send(
+      .voice(.transcript(TranscriptUpdate(utterance: 1, stableText: "hunter two", isFinal: true))))
+    await rig.wait { rig.state.problem != nil }
+    #expect(actuator.performed.value.isEmpty)
+    rig.app.minimize()
+    #expect(!rig.state.isDictating)
+    await rig.app.shutdown()
+  }
+
+  @Test func theRecognizerIsToldWhatIsOnTheScreen() async throws {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    let accessibility = try #require(rig.dependencies.accessibility as? MockAccessibility)
+    func element(_ id: AXElementID, _ role: String, _ label: String) -> AXElement {
+      AXElement(
+        id: id, role: role, label: label, frame: ScreenRect(x: 0, y: 0, width: 80, height: 20),
+        isPressable: role == "Button")
+    }
+    accessibility.tree.value = AXSnapshot(
+      app: AppInfo(bundleID: "x", name: "X"),
+      elements: [
+        element("e1", "Button", "Send (⌘Enter)"),
+        element("e2", "StaticText", "Call with Xhemil Today"),
+      ])
+    rig.dependencies.events.send(.voice(.speechStarted(at: .now())))
+    await rig.wait { !rig.voice.context.value.buttons.isEmpty }
+    #expect(rig.voice.context.value.buttons == ["Send"])
+    #expect(rig.voice.context.value.names == ["Xhemil"], "real words aren't names")
+    #expect(!rig.voice.context.value.isDeciding)
+    let session = ReviewSession(
+      request: ReviewRequest(
+        taskID: TaskID(), summary: "Send", kind: .send, targetDescription: "Send", source: .model))
+    rig.dependencies.events.send(.reviewOpened(session))
+    await rig.wait { rig.voice.context.value.isDeciding }
+    rig.dependencies.events.send(.reviewClosed(session.id, isApproved: false))
+    await rig.wait { !rig.voice.context.value.isDeciding }
+    await rig.app.shutdown()
+  }
+
+  @Test func talkInTheRoomMakesNoSound() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    for (summary, sounds) in [("", 0), ("Opened Safari", 1)] {
+      let before = rig.sounds.played.value.filter { $0 == .success }.count
+      var task = TaskSnapshot(title: "x", request: "x", state: .thinking)
+      rig.dependencies.events.send(.taskAdded(task))
+      task.state = .finished(summary: summary)
+      rig.dependencies.events.send(.taskChanged(task))
+      await rig.wait { rig.state.tasks.last?.state == task.state }
+      try? await Task.sleep(for: .milliseconds(40))
+      #expect(rig.sounds.played.value.filter { $0 == .success }.count - before == sounds)
+    }
+    await rig.app.shutdown()
+  }
+
+  @Test func theMenusDoWhatTheySay() async throws {
+    let rig = Rig()
+    rig.app.start()
+    let bar = StatusItemController(app: rig.app)
+    let dock = DockController()
+    dock.configure(app: rig.app)
+    func choose(_ title: String, in menu: NSMenu?) throws {
+      let entry = try #require(menu?.items.first { $0.title.hasPrefix(title) }, "\(title)")
+      _ = NSApplication.shared.sendAction(try #require(entry.action), to: entry.target, from: entry)
+    }
+    try choose("Open", in: bar.menu)
+    await rig.wait { rig.state.isVisible }
+    try choose("Settings", in: bar.menu)
+    #expect(rig.windows.settingsOpened == 1)
+    try choose("Stop", in: bar.menu)
+    await rig.wait { rig.agent.calls.value.contains { "\($0)".contains("stop") } }
+    try choose("Send Feedback", in: dock.menu)
+    #expect(rig.windows.logsOpened == 1)
+    #expect(bar.menu?.items.contains { $0.title.hasPrefix("Quit") } == true)
+    #expect(dock.menu.items.contains { $0.title.hasPrefix("Quit") })
+    await rig.app.shutdown()
+  }
+
+  /// Somebody else in the room says "yes" while a purchase waits for its approval.
+  @Test(arguments: [(ReviewActionKind.purchase, false), (.delete, false), (.send, true)])
+  func aYesInTheRoomBuysNothing(_ kind: ReviewActionKind, _ counts: Bool) async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    let session = ReviewSession(
+      request: ReviewRequest(
+        taskID: TaskID(), summary: "It", kind: kind, targetDescription: "It", source: .model))
+    rig.dependencies.events.send(.reviewOpened(session))
+    await rig.wait { !rig.state.reviews.isEmpty }
+    rig.dependencies.events.send(
+      .voice(.transcript(TranscriptUpdate(utterance: 1, stableText: "Yes.", isFinal: true))))
+    try? await Task.sleep(for: ReviewSession.minimumWait + .milliseconds(300))
+    #expect((session.outcomeIfResolved?.isApproved == true) == counts)
+    session.cancel(.taskStopped)
+    await rig.app.shutdown()
+  }
+
+  @Test func stopAndLockInvalidateQueuedWork() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.keys.press(.toggleBar)
+    rig.app.submit("Do this")
+    rig.keys.press(.hardKill)
+    rig.app.set(.screenLocked, active: true)
+    rig.app.set(.sleep, active: true)
+    rig.app.set(.sleep, active: false)
+    rig.app.submit("Save this draft")
+    await rig.wait { rig.agent.calls.value.contains(.stop(nil, .hardKill)) }
+    #expect(rig.dependencies.session.suspended)
+    #expect(rig.state.draft == "Save this draft")
+    #expect(!rig.state.isVisible && !rig.voice.isListening)
+    rig.app.set(.screenLocked, active: false)
+    #expect(!rig.dependencies.session.suspended)
+    #expect(!rig.agent.calls.value.contains { if case .submit = $0 { true } else { false } })
+    await rig.app.shutdown()
+  }
+
+  @Test func voiceRevocationAndBudget() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    // Mute while startListening may still be returning to the main actor.
+    rig.windows.actions.toggleMute()
+    await rig.wait { rig.voice.isMuted }
+    #expect(
+      rig.dependencies.session.route(.init(utterance: 1, stableText: "go", isFinal: true))
+        == .discard)
+    rig.permissions.set(.microphone, to: .denied)
+    await rig.wait { !rig.voice.isListening && rig.state.inputMode == .typing }
+    rig.dependencies.events.send(.budgetNotice(.init(percent: 50, kind: .pauseAndAsk)))
+    await rig.wait { rig.app.budgetBlocksInput }
+    rig.windows.actions.submit("Keep draft")
+    #expect(rig.state.draft == "Keep draft")
+    rig.windows.actions.resolveBudget(true)
+    await rig.wait { rig.agent.calls.value.contains(.budget(continuing: true)) }
+    rig.permissions.set(.accessibility, to: .denied)
+    await rig.wait { !rig.state.isVisible && rig.windows.setup == 1 }
+    #expect(rig.dependencies.session.suspended)
+    await rig.app.shutdown()
+  }
+
+  /// "I tried telling it to learn from me, but it didn't do anything."
+  @Test(arguments: [
+    "Watch me do this: Edit a note", "Learn from me how to edit a note", "Let me show you",
+  ])
+  func demonstrationsStayLocal(_ words: String) async {
+    let rig = Rig(learning: true)
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.state.isListening }
+    let start = TranscriptUpdate(utterance: 1, stableText: words, isFinal: true)
+    #expect(rig.dependencies.session.route(start) == .coordinator)
+    rig.dependencies.events.send(.voice(.transcript(start)))
+    await rig.wait { rig.state.isRecording && rig.state.reply != nil }
+    #expect(rig.state.statusLine.hasPrefix("Watching you"))
+    for (number, said) in ["this is the important one", "Done."].enumerated() {
+      let update = TranscriptUpdate(utterance: number + 2, stableText: said, isFinal: true)
+      #expect(rig.dependencies.session.route(update) == .coordinator)
+      rig.dependencies.events.send(.voice(.transcript(update)))
+    }
+    await rig.wait { !rig.state.isRecording && !rig.dependencies.recorder.isRecording }
+    #expect(rig.agent.calls.value.isEmpty, "nothing of it becomes a task")
+    await rig.app.shutdown()
+  }
+
+  @Test(
+    arguments: [
+      ("Learn from me how to play the game", "play the game"), ("watch me", ""),
+      ("I’ll show you", ""),
+      ("schau mir zu, wie ich das mache", ""), ("learn the word Kaido", nil),
+      ("watch the video", nil), ("watch men in black", nil), ("open Safari", nil),
+    ] as [(String, String?)])
+  func hearsThatSomethingIsShown(_ words: String, _ about: String?) {
+    #expect(SessionAccess.demonstration(words) == about)
+  }
+}
+
+extension AppCoordinatorTests {
+  @Test func aScriptedProviderCannotSkipTheRealReviewQueue() async throws {
+    let windows = Windows()
+    let provider = MockProvider([MockTurn(actions: [.axPress("e1")]), .done("Cancelled")])
+    var settings = WingsuitSettings()
+    settings.hasCompletedOnboarding = true
+    settings.voiceOnStart = false
+    var dependencies = AgentDependencies.mock(provider: provider, settings: settings)
+    dependencies.safety = SafetyRules()
+    let ax = try #require(dependencies.accessibility as? MockAccessibility)
+    ax.tree.update { $0?.elements[0].label = "Send" }
+    let frames = try #require(dependencies.frames as? MockFrameSource)
+    frames.push(SyntheticFrame.make())
+    dependencies.reviews = ReviewPresenter(state: windows.state, showBar: { windows.showBar() })
+    let engine = AgentEngine(dependencies: dependencies)
+    let app = AppCoordinator(
+      dependencies: dependencies, agent: engine, hotkeys: MockHotkeys(),
+      learning: MockLearningTrainer(), windows: windows)
+    app.start()
+    app.openBar()
+    windows.actions.submit("Send the draft")
+    // Only a limit. The main thread is busy when every module's tests run at once.
+    let deadline = ContinuousClock.now + .seconds(30)
+    while windows.state.reviews.isEmpty && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let review = try #require(windows.state.reviews.first)
+    #expect(windows.state.reviews.count == 1)
+    #expect(review.request.kind == .send)
+    #expect(review.request.targetDescription == "Send")
+    #expect(!review.canApprove)
+    let tool = try #require(
+      dependencies.tools.compactMap { $0 as? MockTool }.first { $0.definition.name == "ax_press" })
+    #expect(tool.runs.value.isEmpty)
+    review.cancel(.cancelButton)
+    while windows.state.focusedTask?.state.isTerminal != true && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(windows.state.reviews.isEmpty)
+    #expect(windows.state.focusedTask?.state.isTerminal == true)
+    #expect(tool.runs.value.isEmpty)
+    #expect(ax.actions.value.isEmpty)
+    await app.shutdown()
+  }
+
+  @Test func aThousandSessionSequences() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.state.draft = "unfinished draft"
+    var seed: UInt64 = 317
+    for _ in 0..<1000 {
+      for _ in 0..<12 {
+        seed = 6364136223846793005 &* seed &+ 1442695040888963407
+        switch (seed >> 32) % 12 {
+        case 0: rig.keys.press(.toggleBar)
+        case 1: rig.windows.actions.stop()
+        case 2: rig.app.set(.screenLocked, active: true)
+        case 3: rig.app.set(.sleep, active: true)
+        case 4: rig.app.set(.screenLocked, active: false)
+        case 5: rig.app.set(.sleep, active: false)
+        case 6: rig.windows.actions.minimize()
+        case 7: rig.windows.actions.toggleVoice()
+        case 8: rig.app.receive(.voice(.listening(true)))
+        case 9: rig.windows.actions.pause()
+        case 10:
+          rig.app.receive(
+            .voice(.transcript(.init(utterance: 1, stableText: "hello", isFinal: true))))
+        default: rig.app.openBar()
+        }
+        if !rig.state.isVisible || rig.dependencies.session.suspended {
+          #expect(!rig.state.isListening)
+          #expect(
+            rig.dependencies.session.route(.init(utterance: 1, stableText: "send", isFinal: true))
+              == .discard)
+        }
+        #expect(rig.state.draft == "unfinished draft")
+      }
+      rig.app.set(.sleep, active: false)
+      rig.app.set(.screenLocked, active: false)
+      rig.app.minimize()
+      await Task.yield()
+    }
+    await rig.app.shutdown()
+    #expect(!rig.voice.isListening)
+  }
+}

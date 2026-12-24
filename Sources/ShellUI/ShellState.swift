@@ -1,0 +1,278 @@
+import Foundation
+import Observation
+import WingsuitCore
+
+// Owned by the lead. The bar and card workers both read this file; neither edits it.
+
+/// What the orb and the status show.
+public enum ShellPhase: String, Sendable, Hashable, CaseIterable {
+  case idle, listening, thinking, acting, paused, needsReview
+}
+
+public enum InputMode: String, Sendable, Hashable {
+  case voice, typing
+}
+
+/// A question from the agent, waiting for the user's answer.
+public struct PendingQuestion: Sendable, Hashable {
+  public var task: TaskID
+  public var text: String
+  public init(task: TaskID, text: String) {
+    self.task = task
+    self.text = text
+  }
+}
+
+/// Everything the bar, chips and cards show. Views only read it; changes come from `apply(_:)` and
+/// from user actions through `ShellActions`.
+@MainActor
+@Observable
+public final class ShellState {
+  // Window
+  public var isVisible = false
+  public var corner = BarCorner.topCenter
+  /// Where the user put the bar, if it isn't in one of the corners.
+  public var spot: BarSpot?
+  /// Which way a bar outside the corners has room. The panel works it out.
+  var spotSide = BarCorner.topCenter
+  /// In the lower half of the display, cards open upwards.
+  var opensUp = false
+  /// The side the bar's content lines up with.
+  var side: BarCorner { spot == nil ? corner : spotSide }
+
+  // Input
+  public var inputMode = InputMode.voice
+  /// Text being typed. Survives pausing and minimizing (§2.21a).
+  public var draft = ""
+  public var isListening = false
+  public var isMuted = false
+  /// What's said is written into the app in front instead of starting a task.
+  public var isDictating = false
+  /// Microphone level, 0 to 1.
+  public var micLevel: Float = 0
+  /// How high the voice is, 0 to 1. Keeps the last tone while there's none.
+  public var micPitch: Float = 0.4
+  /// Live speech. Nil between utterances.
+  public var transcript: TranscriptUpdate?
+  /// The same, but calm enough to read along.
+  var steadyWords = SteadyWords()
+  /// What the box shows of it at this moment.
+  public var liveText: String { steadyWords.text }
+  /// The last whole sentence that was heard, to click on and correct.
+  public var heard: String?
+  /// What the user said or typed last. It stays on top of the answer, so it's clear what is being answered.
+  public var said: String?
+
+  // Tasks
+  public var tasks: [TaskSnapshot] = []
+  public var focusedTaskID: TaskID?
+
+  // Cards
+  public var reply: Reply?
+  /// The task the reply belongs to, for "Open in chat".
+  public var replyTaskID: TaskID?
+  public var question: PendingQuestion?
+  /// Reviews in the order they came. The first one is on screen.
+  public private(set) var reviews: [ReviewSession] = []
+  let reviewInteraction = ReviewInteraction()
+  public var budgetNotice: BudgetNotice?
+  public var usage = UsageSnapshot()
+  public var problem: String?
+  /// macOS has a question of its own open, and nothing goes on until the user has answered it.
+  public var isWaitingForKeychain = false
+
+  /// Learning is recording: show the red dot (§5b.1).
+  public var isRecording = false
+  /// The user holds the mouse or types while a task is under way.
+  public var isUserDriving = false
+
+  public init() {}
+
+  public var focusedTask: TaskSnapshot? {
+    tasks.first { $0.id == focusedTaskID } ?? tasks.last { !$0.state.isTerminal } ?? tasks.last
+  }
+
+  public var hasRunningTask: Bool { tasks.contains { $0.state.isRunning } }
+
+  public var phase: ShellPhase {
+    if !reviews.isEmpty { return .needsReview }
+    if let state = focusedTask?.state, !state.isTerminal {
+      switch state {
+      case .queued, .thinking: return .thinking
+      case .acting: return .acting
+      // It listens for the answer, so it looks like it.
+      case .paused(.waitingForAnswer) where isListening && !isMuted: return .listening
+      case .paused: return .paused
+      case .needsReview: return .needsReview
+      case .finished, .stopped, .failed: break
+      }
+    }
+    return isListening && !isMuted ? .listening : .idle
+  }
+
+  /// Stop is shown only while something runs.
+  public var showsStop: Bool { hasRunningTask }
+
+  public var showsContinue: Bool {
+    if case .paused = focusedTask?.state { return true }
+    return false
+  }
+
+  /// The thin line under the bar, e.g. `Opening Safari · Step 3`. Empty when there's nothing to say.
+  public var statusLine: String {
+    if isRecording { return "Watching you. Say “done” at the end" }
+    if isDictating { return isMuted ? "Muted. ⌥M goes on" : "Writing what you say. ⌥D ends it" }
+    guard let task = focusedTask else { return isListening && !isMuted ? "Listening" : "" }
+    switch task.state {
+    case .queued: return "Waiting for another task"
+    case .thinking: return withStep(task.statusLine.isEmpty ? "Thinking" : task.statusLine, task)
+    case .acting: return withStep(task.statusLine.isEmpty ? "Working" : task.statusLine, task)
+    case .paused(let reason): return Self.describe(reason)
+    case .needsReview:
+      return isListening && !isMuted ? "Say “approve” or “cancel”" : "Waiting for your approval"
+    case .finished(let summary): return summary
+    case .stopped: return "Stopped"
+    case .failed(let message): return message
+    }
+  }
+
+  public static func describe(_ reason: PauseReason) -> String {
+    switch reason {
+    case .userTookOver: "Paused. Click me to go on"
+    case .userPaused: "Paused"
+    case .budget: "Paused at half your weekly budget"
+    case .waitingForAnswer: "Waiting for your answer"
+    case .missingPermission(let kind):
+      switch kind {
+      case .screenRecording: "Needs Screen Recording permission"
+      case .accessibility: "Needs Accessibility permission"
+      case .microphone: "Needs Microphone permission"
+      }
+    case .userMustAct(let what): what
+    case .connection(let message): message
+    }
+  }
+
+  private func withStep(_ text: String, _ task: TaskSnapshot) -> String {
+    task.step > 0 ? "\(text) · Step \(task.step)" : text
+  }
+
+  /// Folds one agent event into the state.
+  public func apply(_ event: AgentEvent) {
+    switch event {
+    case .taskAdded(let task):
+      tasks.removeAll { $0.id == task.id }
+      tasks.append(task)
+      focusedTaskID = task.id
+      // A new task makes the last answer old news.
+      reply = nil
+      replyTaskID = nil
+      problem = nil
+    case .taskChanged(let task):
+      guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
+      tasks[index] = task
+      if task.state.isTerminal, question?.task == task.id { question = nil }
+      // The words weren't meant for the app.
+      if task.id == focusedTaskID, task.state == .finished(summary: "") { said = nil }
+    case .taskRemoved(let id):
+      tasks.removeAll { $0.id == id }
+      if focusedTaskID == id { focusedTaskID = nil }
+      if question?.task == id { question = nil }
+    case .focusChanged(let id): focusedTaskID = id
+    case .reply(let id, let reply):
+      self.reply = reply
+      replyTaskID = id
+    case .question(let id, let text): question = PendingQuestion(task: id, text: text)
+    case .reviewOpened(let session):
+      if session.outcomeIfResolved == nil && !reviews.contains(where: { $0.id == session.id }) {
+        reviews.append(session)
+      }
+    case .reviewClosed(let id, _): reviews.removeAll { $0.id == id }
+    case .resumed(let id):
+      if question?.task == id { question = nil }
+      isUserDriving = false
+    case .userTookOver: isUserDriving = true
+    case .userWentIdle: isUserDriving = false
+    case .usage(let usage): self.usage = usage
+    case .budgetNotice(let notice): budgetNotice = notice
+    case .voice(let event): apply(event)
+    case .problem(_, let message): problem = message
+    case .turnStarted, .turnFinished, .actionStarted, .actionFinished, .batchAborted, .paused,
+      .injectionSuspected, .speculation, .instantCommand,
+      .quitRequested:
+      break
+    }
+  }
+
+  private func apply(_ event: VoiceEvent) {
+    switch event {
+    case .listening(let isListening):
+      self.isListening = isListening
+      if !isListening {
+        micLevel = 0
+        transcript = nil
+      }
+    case .muted(let isMuted):
+      self.isMuted = isMuted
+      if isMuted { micLevel = 0 }
+    case .level(let level): micLevel = isMuted ? 0 : level
+    case .pitch(let pitch): micPitch = pitch
+    case .transcript(let update):
+      transcript = update
+      steadyWords.hear(update)
+      if update.isFinal {
+        // From here on the words belong to the request. Left as live speech, they once hid every answer.
+        transcript = nil
+        if !update.text.isEmpty { (heard, said) = (update.text, update.text) }
+      }
+    case .speechStarted, .speechEnded, .speaking, .bargeIn: break
+    case .failed(let error):
+      isListening = false
+      micLevel = 0
+      problem =
+        switch error {
+        case .microphoneDenied:
+          "\(AppIdentity.name) can't use the microphone. Allow it in System Settings."
+        case .noInputDevice: "No microphone found."
+        case .modelNotInstalled: "The speech model isn't installed yet."
+        case .engineFailed: "Speech recognition stopped working. Try turning the mic off and on."
+        }
+    }
+  }
+}
+
+/// What the user can do in the bar and cards. The app connects these to the agent, voice and
+/// windows; galleries and tests leave them empty.
+@MainActor
+public struct ShellActions {
+  /// Return in the text field: a new task, a redirect, an answer or, with an empty field while
+  /// paused, Continue.
+  public var submit: (String) -> Void = { _ in }
+  /// The user corrected what was heard. Teaches the words and does the right thing instead.
+  public var correct: (_ heard: String, _ right: String) -> Void = { _, _ in }
+  public var stop: () -> Void = {}
+  public var resume: () -> Void = {}
+  public var pause: () -> Void = {}
+  public var minimize: () -> Void = {}
+  /// ⌘D and the mic button.
+  public var toggleVoice: () -> Void = {}
+  public var toggleMute: () -> Void = {}
+  public var focusTask: (TaskID) -> Void = { _ in }
+  public var openInChat: (TaskID) -> Void = { _ in }
+  public var dismissReply: () -> Void = {}
+  public var resolveBudget: (_ continuing: Bool) -> Void = { _ in }
+  public var openSettings: () -> Void = {}
+  /// The user dragged the bar to a corner, or to any other spot.
+  public var moved: (BarCorner, BarSpot?) -> Void = { _, _ in }
+  /// The keyboard button: the field opens and the microphone goes off.
+  public var typeInstead: () -> Void = {}
+  /// Whether the text field has focus and text, so Esc clears focus instead of stopping (§2.15).
+  public var draftFocusChanged: (_ hasDraft: Bool) -> Void = { _ in }
+
+  public init() {}
+}
+
+/// Every state of the bar and cards, for screenshots. Each worker adds scenes in its own file.
+public enum ShellUIGallery {
+  public static var scenes: [GalleryScene] { BarGallery.scenes + CardGallery.scenes }
+}

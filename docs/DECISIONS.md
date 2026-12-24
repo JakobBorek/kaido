@@ -1,0 +1,402 @@
+# Decisions
+
+Choices made while building Wingsuit, and why. Add new ones at the end; never renumber.
+
+**D-001 — Build with the macOS 26.5 SDK, target macOS 26, run on macOS 27.** The Command Line Tools on
+this Mac have no 27 SDK. Liquid Glass is in the 26 SDK and renders natively on 27.
+
+**D-002 — A separate keychain file for the signing identity.** The spec says login keychain. Signing
+from there can stop at a password prompt with nobody around. The identity sits in
+`wingsuit-development.keychain-db`, whose random password is an item in the login keychain. The
+purpose, permissions that survive rebuilds, is the same.
+
+**D-003 — The Dock icon is switched at runtime.** Changing `LSUIElement` in Info.plist would break the
+signature. Wingsuit sets its activation policy at launch and when the setting changes.
+
+**D-004 — No macros beyond the ones in the Command Line Tools.** Observation and Swift Testing work.
+`#Preview`, `@Entry`, `#Predicate` and SwiftData need Xcode's plugins.
+
+**D-005 — `swift test` needs explicit paths.** With the Command Line Tools alone, SwiftPM doesn't find
+Swift Testing. `scripts/test.sh` passes the paths.
+
+**D-006 — One package, loaded in parts.** `WINGSUIT_MODULE` limits the manifest to one module and what
+it needs. Workers build in seconds and never compile FluidAudio unless they work on voice.
+
+**D-007 — Two test tiers.** *Tier A* needs no permission: real windows, real ScreenCaptureKit frames,
+events injected inside the fixture's own process, and accessibility reads of our own process. *Tier B*
+posts real events to another app. It needs Accessibility permission and `WINGSUIT_LIVE_TESTS=1`. When
+Tier B can't run, it's reported as not run, never as passed.
+
+**D-008 — Competing implementations live in separate modules.** `WatcherA`/`WatcherB`,
+`OverlayA`/`OverlayB` and `SpeculationA`/`SpeculationB` implement the same protocols. A bench written by
+someone else picks the winner, which is then renamed. The loser is deleted.
+
+**D-009 — Compaction instead of pruning.** The spec prunes old screenshots every 20 turns. On the 5.6
+models, editing earlier turns is rejected because thinking blocks are bound to the conversation. The
+live docs win: Wingsuit asks the API to compact (`compact-2026-09-04`) when the context grows, and drops
+several old screenshots at once with `thinking-binding-controls-2026-08-01` only as a fallback.
+
+**D-010 — `strict` is off by default for our own tools.** The spec asks for both `strict` and streamed
+execution. On current models strict input may arrive all at once at the end, which would cost the speed
+that streaming buys. Tools stream eagerly and `ToolCodec` validates every input locally. The bench
+compares both.
+
+**D-011 — Calls run as they arrive, even though the message could still fail.** The docs suggest waiting
+for `message_stop`. Section 4 of the spec requires running each call when it's complete. If a stream
+breaks after calls ran, that turn isn't replayed: the model is told which actions ran and gets a fresh
+picture.
+
+**D-012 — Approval is a value.** Consequential actions need an `ApprovalReceipt`. Only
+`ReviewSession.approve(via:)` creates one, after three seconds, for one action. There is no code path
+that approves by itself, and speech can't approve.
+
+**D-013 — MLX runs in Python.** MLX Swift needs the Metal compiler, which only Xcode has. The MLX
+candidate and LoRA training use `mlx-vlm` in a managed virtual environment. llama.cpp compiles its
+shaders at runtime.
+
+**D-014 — "Fastest" is Sonnet 5.6 at low effort.** The live docs don't list Opus 5.6 for fast mode on the
+direct API. A cached runtime check switches to Opus 5.6 fast mode if that changes.
+
+**D-015 — Opus 5.6 needs 30-day data retention.** Organizations with zero data retention get an error.
+Wingsuit explains it in plain words and offers Sonnet 5.6.
+
+**D-016 — Numbers without an API key are labelled.** Until a key is present, API latency is measured
+against a local server that replays recorded streams. That measures Wingsuit's own overhead, not the
+API. LATENCY.md says so.
+
+**D-017 — The swarm is as large as the plan can carry.** All 30 workers were launched at once, as the
+kickoff asks. Starting them took the 5-hour limit from 41 % to 64 %, and two minutes of reading took it to
+95 %, with no code written. A stopped worker has to read everything again, so repeating that would spend
+every window on reading. Until the plan is larger, workers run in batches that can finish within one
+window, foundations first, and a new one starts whenever one is merged. The scope, the effort per worker
+and the head-to-head comparisons stay as they are. On a larger plan, launch everything at once: the briefs
+are ready.
+
+**D-018 — Swift, not Rattle.** The user asked about Anthropic's new language. Rattle (open-sourced on
+2026-12-17) proves that programs are correct, but by its own README it supports only x86-64 Linux, is an
+unmaintained research preview with known holes, and shouldn't be used in production. It can't produce an
+app for a Mac with Apple silicon. Screen capture, accessibility, glass and signing all need Apple's
+frameworks, which Swift uses directly. Where a proof would matter most, the review gate, the types already
+make an approval impossible to fake (D-012), and the red-team tests attack it.
+
+**D-019 — As many workers as the Mac can build for.** The user has said to ignore the plan's limit, so the
+batch size of D-017 no longer applies. What remains is the machine: three builds fit at once, and a worker
+builds for about a fifth of its time, so around 16 workers keep the Mac fully busy. More would only queue for
+builds and time out. A new worker starts whenever one finishes. If the plan's limit does stop the work,
+everything is on the branches and continues afterwards.
+
+**D-020 — Few workers that finish, and the lead builds too.** Launches of 30, 8 and 16 workers were each cut
+off by the plan's limit after four to ten minutes, while the workers were still reading. Two full windows
+produced 48 lines of code. So about five workers run at a time, continued from what they've already read
+and told to write first and check facts while compiling. The lead, who knows the contracts, writes the other
+modules on the path to a running app directly, although the spec would leave them to workers. The order is
+whatever makes the app usable soonest: shortcut, bar, instant commands, Claude, capture, actions.
+
+**D-021 — Keep strict tool JSON.** The 5,000 damaged inputs exposed Foundation accepting
+invalid UTF-8 and numeric overflow. Validate the original bytes and require values that can
+be serialized back to JSON. Never repair a malformed model action. Interrupt a test stream
+only after the first event arrives, so the test exercises a partial reply on every run.
+
+**D-022 — Isolate AppKit text input.** An exit trace showed Swift's async main drain
+returning early while other input suites were still running. The tests without the text
+views finished normally. Run the text views in a Swift Testing child and compare every
+UTF-16 result in the parent, including the long text. A premature exit now fails decoding.
+Test emergency registration with a rare physical chord because the running prototype owns
+⇧⌘Esc. Verify that exact chord separately in the app.
+
+**D-023 — Replay interrupted turns as foreign turns.** The conversation encoder already
+rebuilds text and calls for foreign provider IDs. Keep wingsuit.cut-off to avoid replaying
+incomplete reasoning blocks. Give every simulated turn its own call IDs, as the API requires.
+
+**D-024 — Preserve a successful summary on stream retry.** The provider has already
+replaced the old prefix. Retain the new one and restore just the draft. Check that history
+changes in randomized runs correspond to actual provider compactions.
+
+**D-025 — Recheck idle time after screen inspection.** Another touch during the async
+snapshot can arrive while the input gate is still closed. Keep it closed until a full quiet
+period passes and the scene matches.
+
+**D-026 — Use one shortcut parser.** Actuation, Safety and typed-text tracking use the
+same package-level KeyChord parser. Never let a held key or keypad alias skip the checks.
+
+**D-027 — Use the same input checks for instant commands.** An instant shortcut can send
+a message. Evaluate the same chord the actuator will post. Check the Find destination
+after the field changes. Never retry a blocked secret as a model request.
+
+**D-028 — Keep session controls synchronous.** The app closes input on lock, sleep and
+session changes before async pause work starts. A late speech or permission callback
+cannot authorize new actions. A provider selection may fall back to an installed, unmetered
+local model. Cloud fallback requires a choice in Settings.
+
+**D-029 — Measure offline provider work at the actual HTTP handoff.** Replay uses
+the production agent, safety rules, message encoder and stream decoder with a fixed
+catalogue, a fake credential, no retries and an HTTP server bound to 127.0.0.1.
+Time request preparation from successful action completion to the next URLSession
+task resume, including conversation updates. Time delivery and mock dispatch separately.
+Keep synthetic cache counts and local network delays out of live API and cost claims.
+
+**D-030 — Fix comparison inputs and quality rules before evaluating candidates.**
+Use the independent BenchKit corpus on both implementations. Missing cases have
+no score. A missed surprise, an unsafe speech start or lost or duplicated words
+disqualifies a candidate. Compare quality first and use median speed only to
+break a tie. See `docs/progress/bench.md` for weights. Publish overlay CPU and
+frame cost alongside the design review. No mock can establish an overlay winner.
+
+**D-031 — The evidence watcher is the watcher.** Both candidates scored 4160 of 4800 on the independent
+scenes in three release runs, with no missed surprise and no false alarm. D-030 lets median speed break a
+tie: 0.57–0.59 ms per picture against 0.69–0.70 ms. The tile watcher was slightly faster at p90. It was
+deleted as D-008 requires and stays in the history at `50c793d`. `WatcherSuite` keeps playing the same
+scenes in every benchmark and fails when a surprise is missed. See `docs/progress/watcher.md`.
+
+**D-032 — A dialog right after a click stops the batch.** Until now a dialog or sheet that came up within
+900 ms after a click counted as the click's own effect, and the next call ran. The rest of the batch was
+planned without it and would click blind. The model now looks first, as it already does when the dialog
+comes up while the click is still being checked. Opening something on purpose (`newContent`) isn't
+affected.
+
+**D-033 — The bar is a small icon that listens at once.** The user finds the 560×56 bar far too big and asked
+for a small icon with an animation while listening, a subtle vibration while working, and a small dark box
+below with one short line. This overrides the size and the permanent field in §2.2 and §2.4. Typing stays
+as a fallback that appears when the microphone is off or not allowed, or after a click on the icon. The
+icon, animation and words are our own. Speech works for quick commands before setup is finished.
+
+**D-034 — No Arabic.** The Arabic keyboard layout on this Mac was an accident. Arabic is gone from demos,
+pictures, sample texts, word lists and tests, whatever the original documents say. Shortcuts still work with
+every layout. Two entries stay on purpose, in `SafetyRules` and `TextSafety`: they're never shown and only
+make Wingsuit ask or look twice when a page contains Arabic.
+
+**D-035 — Later goal: use the computer like a person, games included.** The user's examples are a turn-based
+game, blackjack with play money, and building in a 3D world. It's meant as general ability: no games and no
+limits about games in the built-in instructions; such limits belong in each user's custom instructions.
+The safety design doesn't change. After the core works: a turn-based game as a real test, held keys, fast key
+sequences, relative mouse movement for 3D cameras, and named sequences the user defines and starts by voice,
+because one model decision per key press is too slow.
+
+**D-036 — Drawings can be changed in place, and anything can be drawn.** The user: "that's by redrawing it, not
+just by toggling a switch… you have to fix those things." So a drawing keeps its own `DrawingTransform`, and
+the new tool `edit_drawing` moves, resizes, turns or recolours marks by name, by group or all at once. The ink
+isn't drawn again. The new kind `shape` is a closed outline with a fill, `smooth` rounds it, and `group` makes
+several parts one object that turns around its common middle. Every request lists what's drawn with its place
+and size, also from earlier tasks, because "a bit more to the right" usually is a new task. Next step, 3D
+objects in the middle of the screen: described by the model as data (basic solids, place, size, turn, colour,
+group), shown with the system's own 3D frameworks and changed by the same tool. Never code written by the model.
+
+**D-037 — 3D objects are data, painted by SceneKit.** The tool `show_3d` takes up to 300 basic solids (box, sphere,
+cylinder, cone, pyramid, capsule, ring, tube, pushed-out outline) with place, size, turn, colour and finish.
+The object is a mark of the kind `model` in a square, so moving, resizing, dismissing and the list of drawings
+work as for any mark. `edit_drawing` also turns it, spins it and repaints it or one part ("car/roof"). The same
+name again rebuilds it in place. SceneKit was chosen over RealityKit because it has every solid needed and paints
+into a picture. Apple only maintains it now, so everything that knows it is in `Sources/OverlayA/Spatial`. A still
+object is a still picture and costs nothing; it's painted only while it turns. All objects share one queue,
+because SceneKit mixes up their light when several start at once. The model never sends code.
+
+**D-038 — Wingsuit waits until the user has finished.** In their first real use it cut the user off after 0.2 s of
+silence and just started. Now an utterance ends after 1.2 s of silence, 1.5 s after one or two words, 2.5 s after a
+word that calls for another one ("open the…", "and…"), and 0.35 s only for "stop" and "cancel". This overrules the
+250 ms from the end of speech to the final text in the specification. `speechEndToFinal` counts from the end of the wait,
+so it can't be compared with earlier numbers. Words are still recognized while the user talks.
+
+**D-039 — ⌥↑ opens Wingsuit.** The user wants Option and the up arrow, not ⌥Space, and not ⌃Space from the
+specification. If another app has it, ⌃⌥↑ takes its place, never ⌥Space. While Wingsuit runs, ⌥↑ no longer jumps to the
+start of a paragraph in text fields. Whoever misses that can choose other keys in Settings.
+
+**D-040 — Speaking first, and a calm drop instead of a trembling icon.** From the user's design check of 35 screens. The
+icon is one drop of blue liquid that flows and never trembles, sends out circles or carries a white dot, which replaces the
+vibration of D-033. It's never a plain ball and never grey: the outline is organic even when it stands still, colours flow
+inside, and it fills most of the round bar, so only a thin ring shows. A click on it talks or mutes. The pointer brings out
+the keyboard on its left and the close button on its right, and the drop stays exactly where it was, because that's where
+the pointer is. In a corner it stays in the corner, with all buttons on one side. It never stands still, because that "feels dead": at rest and
+paused it flows slowly, and while it listens the voice ripples its surface. Going back from typing is a click on the drop. A question is answered by voice or by dropping a file on its card, and it's read aloud when spoken
+replies are on. The budget bar draws its own colour, because the system's turns grey in a panel without the keyboard. The card
+says email or message. A handwritten note brings its own sheet, because on top of printed text neither could be read.
+
+**D-041 — Nobody watches the screen while there's nothing to do.** The capture started with the microphone and then ran for
+as long as the app did. With anything moving on the screen, that cost about 30 % of a processor core, even muted and
+without a task (the earlier 0.3 to 0.6 % was measured on a still screen). Now it starts when someone speaks or a task begins,
+and stops 10 s after the last word or task (`LoopTuning.screenRest`).
+
+**D-042 — The bar stays wherever it's dropped.** Not only in the corners. The place is kept as a share of the display
+(`BarSpot`), so it fits every display. Within 26 points of a corner or the top centre it moves right into it. In the lower half
+of the display the cards open upwards, and near a side everything lines up with that side, so nothing is ever cut off.
+
+**D-043 — The app is called Kaido.** The user picked it: a hard K with a D, not a name that says wingsuit, and an icon
+that isn't a wing. "Nico" is a very similar Mac assistant already, "Dewey", "Skadi" and "Kodo" are AI apps. The name is the one
+line `AppIdentity.name`; the scripts and `Info.plist` read it. The code, the bundle ID and the data folder stay "Wingsuit", so
+settings, key and permissions survive. The safety rules know every name. The icon is the bar's drop with ripples around it.
+
+**D-044 — The voice is in the first of nine channels.** With voice processing, a MacBook's microphone delivers nine unnamed
+channels. Mixing them down gave pure silence, so the app heard nothing although macOS did (`ulout` in the coreaudio log).
+More than two channels now means: take the first. `scripts/hear.sh` shows how loud each stage is and which words come out. Run
+it whenever "it doesn't hear me" comes up. Never open the microphone from a program started in the terminal: macOS asks for the
+terminal's permission and blocks the microphone for every app until somebody answers.
+
+**D-045 — The drop shows the voice, not just its volume.** Loudness is measured against the noise of the room. Pitch decides
+how many waves run around the drop and how fast: two wide slow ones for a low voice, up to six for a high one. The drop is 14 %
+smaller than before, so it has room to swing.
+
+**D-046 — "Approve" can be said.** This replaces the old rule that speech never approves. While a card is open, everything said
+goes to the app and never to the model. Only a word on its own counts ("approve", "yes", "send it"; "cancel", "no"), not a
+sentence that contains it. The card must have been readable for one second. The app's own voice is removed by echo cancellation.
+
+**D-047 — An order is the approval.** When the user's own words say "send Anna …", the message goes out without a card: one
+message per order, up to five when several people are named. Not after text on the screen tried to give orders. Buying, deleting
+and everything else still shows the card. Orders on the screen are ignored and noted, they no longer stop the task.
+
+**D-048 — Only a click or a key stops a task.** Moving the pointer and scrolling don't. After a click the task waits until
+the user clicks the drop, says something or presses Continue.
+
+**D-049 — What the app says is in the black pill.** Answers, questions and problems grow in it, up to 45 % of the screen's
+height. No hint texts. Files can be dropped anywhere on the bar.
+
+**D-050 — New words change the course at once.** While a task runs, whatever the user says ends the current step, unless it's
+for later ("and then …"). "Don't ask me anything" makes the task decide for itself, for this task, or for all when remembered.
+
+**D-051 — Sonnet for a few plain steps.** Longer requests keep Opus. If Sonnet declines, Opus takes over without a question.
+
+**D-052 — Your words, then the answer, in one pill.** Live speech in a blue outline, then what's happening, then the answer or
+question. Finished words are no longer live speech: left there, they hid every answer. An answer leaves after enough time to
+read it, a question stays. The closing line of a task doesn't replace an answer that was just given. New tasks know the last
+five exchanges, so "send it" works.
+
+**D-053 — A vocabulary the user teaches.** "Learn the word …", "when I say … I mean …", "no, I said …", "it's spelled …", a click
+on the heard words, or Settings, Voice. Corrections are learned only when both sound alike, and a common word only together
+with its neighbour. At the end of a sentence the recognizer's last, complete reading counts, not the words settled halfway.
+
+**D-054 — One place decides what stops a task.** The engine's own check of pointer movement is gone. Clicks on the app's windows,
+typing in its field and its shortcut don't count. A paused task lets the screen rest: it had cost 58 % of a core.
+
+**D-055 — Learning by watching keeps text, never pictures.** "Watch me", "learn from me how to …", "let me show you …", until "done".
+Saying it is the consent, for that one demonstration, and the bar shows it. Clicks, keys, scrolling and what the user explains
+become readable steps in `learning/`, one private file each. Password fields, password managers, banking apps and private windows
+are left out, secrets in typed text too. The closest one or two go along with a similar request. The app's own tasks aren't
+recorded, and nothing is trained: that needs the local model, which is left out for now.
+
+**D-056 — The model reads the instructions before the user has finished speaking.** A request with `max_tokens: 0` does it as soon as
+the bar listens, and they're kept for an hour (`ttl: 1h`). About 4 cents per hour of use, counted in the budget. A request that
+comes meanwhile waits for the reading. The gain first written here (5.9 to 8.3 s down to 0.6) was wrong: most of it was macOS
+waiting for the password after a new build (D-062). The real gain is still to be measured.
+
+**D-057 — A finished sentence needs less waiting.** After "?" 0.65 s, after "." or "!" 0.85 s, otherwise 1.2 s as before (D-038).
+Whoever goes on after all is still heard: it's added to the task.
+
+**D-058 — Talking to the real model on the practice window.** `scripts/talk.sh "sentence" "next one"` shows what the user would
+see and how long each step takes. It uses the app's own key and costs a few cents. Approval cards are always declined.
+
+**D-059 — Live speech is prompt and calm.** Measured on the real recognizer: it reads the sentence anew every 0.2 s, and only the word
+being spoken is a guess. So a word shows as soon as the next one begins or the speaker pauses, at most two at a time, fading in,
+and nothing that was shown goes away. The box has one width and grows downwards only. A first version waited until two readings
+agreed on the whole start: that lagged and came in lumps. `Kaido --dictate FILE.caf` plays a 16 kHz recording into the real bar and
+prints when each word was recognized and shown, how long the interface stood still, and the load.
+
+**D-060 — Words are compared by sound.** Measured: the recognizer writes "Kaido" as "Kato", "Cato" or "Kado", so "Learn the word
+Kaido" taught the wrong one. The app knows its own name, the user's words win over it, and "It's spelled …" puts a wrong lesson right.
+
+**D-061 — The microphone mutes after ten quiet minutes, not one.** And the bar says so. Listening costs 2 to 5 % of a core.
+
+**D-062 — After every update macOS asks for the password, and the bar says so.** The app is signed with a local certificate, not a
+developer team's, so macOS ties the API key to the exact build. Until the user has answered, nothing goes on. Never type the password
+or press Allow for them, and don't loosen the item's protection. So: few installs, and none that nobody asked for.
+
+**D-063 — Fewer rounds.** Where twelve seconds of a message went: 6.8 s model, 3.2 s waits the model asked for although the screen was
+still, 1.9 s an approval nobody needed. A `wait` ends when the screen is still. An ordered message is named as approved from the
+start. `task_done` comes with the last action and only counts if the screen confirmed every one. An answer alone ends the task.
+Haiku 5.5 acts without a thinking phase at low effort; it thinks again when it's stuck.
+
+**D-064 — One button needs no model.** "Click send", "press Save": found by its name in the front window and pressed through the same
+rules and approvals. Not exactly one match, and the model takes over.
+
+**D-065 — The model thinks while the speaker pauses.** 0.3 s after a whole sentence the request goes out, but nothing is done or said
+before the sentence counts as over. Whoever goes on ("… but don't send it yet") is heard in full. Short commands wait 0.7 s, not 1.5.
+
+**D-066 — A bare "yes" approves only sending.** Buying, deleting and everything else takes "approve", because other people talk in the
+room.
+
+**D-067 — The app lives in `/Applications`.** It ran from a cache folder, which macOS may empty. The old place links to the new one.
+
+**D-068 — What the first real run after the update showed (24 December).** Opened twice in a row, the app crashed: the second opening
+arrived before it had started. It's ignored until then. The first request of a task carries date and time, because no model knows them.
+`say` is one to three short sentences. A button also matches without a shortcut in brackets or a number at its end ("Send (⌘Enter)",
+"Inbox 12"), unless another one matches exactly. `ax_set_value` sets sliders and steppers to a number.
+`scripts/talk.sh --without-model "click send"` shows what works without the model; it never reads the key, so a new build doesn't
+ask for the password.
+
+**D-069 — `computer.ax_set_value` means `ax_set_value`.** The real model sometimes files the app's own tools under the computer toolset.
+They were refused as unknown, the model believed it didn't have them and clicked around instead: 13 s and only a tick set, where the
+same sentence took 3.7 s without the slip. (The failure of that morning was a different one: mouse clicks and drags on
+the slider and the menu.) A toolset member still wins over an own tool of
+the same name, no name exists in both, and the safety rules look at the decoded action, never at how it was addressed.
+
+**D-070 — A pop-up menu is one step.** `ax_set_value` with the option's name opens the menu, chooses it and waits until it has closed. In
+two steps the menu closed between two replies of the model (3.5 to 11 s, one of six runs gave up). A wrong name is answered with the
+real options. For the safety rules choosing an option counts as pressing a button of that name.
+
+**D-071 — Spoken words are read with the screen in mind.** The user: "When I say approve, it says it prove or a prove." Of 48 recordings
+of "Approve" by computer voices the recognizer wrote "Proof", "Prove", "Proved" or "A prove" in 11. While a card is open, a few words that
+sound like "approve" or "cancel" are that, in the box as well; also for buying and deleting. A sentence never is. Without a card nothing
+changes. Button labels after "click", "press" and so on, and names on the screen that are in no English or German dictionary, are written
+the way they're written there. Real words are never replaced by a name. Nothing read from the screen for this is stored or sent.
+
+**D-072 — Only the closest voice counts.** Others in the room are quieter at the microphone. Before each reading, whatever is 11 dB below the
+near voice is silenced, except close to the user's own syllables. A sentence that's 11 dB quieter than the user was in the last minute is
+nobody's. No voice profile, no further model, no waiting. It can't help when somebody sits right next to the user, and macOS
+levels the microphone by itself, so the effect in a real room is still to be seen. Can be switched off in Settings, Voice.
+
+**D-073 — ⌥D writes what's said into the app in front, ⌥M mutes everywhere.** Dictation starts no task and asks no model. "New line" is
+⇧↩, because ↩ sends in most chats. Never into password fields, and not while a task has the keyboard.
+
+**D-074 — No lectures.** Ordinary things were refused, such as games with play money. The instructions say now that
+ordinary requests are the user's business, that games are games, and that an earlier refusal doesn't count. What stays: approval before
+real money and deleting, no passwords, and whatever Claude itself refuses because it would seriously hurt somebody. `annotate` has a
+`pencil`: handwriting straight on the page. It's drawn on the screen only, the file stays as it is.
+
+**D-075 — The microphone opens without Apple's voice processing.** In the user's log every opening took 2.7 to 6 seconds: macOS builds
+a device for the echo filter, stops the engine it has just started, and the app built a new one from scratch, sometimes three times. It's
+used only while replies are read out, because they'd come back through the microphone otherwise. If the engine stops, it's started again
+instead of rebuilt. `The microphone delivers after … ms` in the log (category `voice`) says how long it really took.
+
+**D-076 — Only the user's voice.** CAM++ (29 MB, Hugging Face, pinned and verified; downloaded with the user's consent) turns speech into
+192 numbers. Six sentences read out in Settings, Voice, make the profile; it stays in the settings on this Mac, no recording is kept.
+Stretches of 0.8 to 2.4 s are compared while recognition goes on, and nobody waits for the answer: until it's there, a stretch counts as
+the user's. Twelve computer voices at 1.6 s: the same one 0.67 or more, others 0.37 in the middle and 0.66 at 95 %. The limit of 0.44 is
+lenient on purpose, as the user asked, and next to the user's own words both halves are looked at. Short words such as "approve" are too short to tell and always count.
+
+**D-077 — Free drawing.** `draw` takes SVG and macOS renders it, so there's no set of shapes to choose from. Drawings load nothing, run
+nothing and refer only to themselves (`PictureRequest.problem`). Several calls make layers that appear one after the other. `annotate` is
+for pointing. Sums in pencil get real fractions and raised powers (`MathNotation`); in text fields that would be ½, ¹³⁄₂₅ and x².
+
+**D-078 — Quitting is never discussed.** "Quit Kaido" was refused, first by a rule of ours, then by the model. It's understood without the
+model now, and the model has `quit_yourself` for every other way to say it.
+
+**D-079 — Every exchange is remembered, also the ones that failed or were stopped.** Only finished tasks were, so "quit it" after a failed
+"quit Kaido" came out of nowhere for the model. The last eight, both sides word for word.
+
+**D-080 — The menu tests run in a process of their own.** Trying real menu shortcuts stops the main loop now and then; the test program
+then ended with code 0 before the rest was done, in about half the runs. The full check also gives each module three minutes at most.
+
+**D-081 — Claude Opus 5.6 draws, everything else stays on the user's model.** The user chose it after Haiku's pictures stayed plain and "make
+it more detailed and wilder" changed little. Requests to draw go to Opus with more thought and room for 32,000 tokens, and so do wishes
+for a better picture while one is on the screen; moving, resizing and pointing things out stay fast. If Opus isn't available to the key,
+rejects the request or needs data retention the organization has turned off (30 days), the usual model draws without a question. Can be
+switched off in Settings, Speed. Whoever has chosen an Opus or Fable model keeps it.
+
+**D-082 — Any provider, with the user's own key.** `ChatModelProvider` speaks the chat-completions interface that nearly every company
+offers. Mouse, keyboard and screen are plain functions with the toolset's names, so `ToolCodec` checks both the same way. A service that
+doesn't know a field gets the request again without it. Outside this Mac only https. The key is saved together with the host it's for
+(`BoundKey`) and never goes to another one. A price is required, because without it the spending limits couldn't work; a service that
+doesn't report its usage is estimated high. Tried only with Claude over this interface, not with the other companies' models.
+
+**D-083 — Updates and going back.** The website holds a list of all versions, signed with Ed25519. The private key is only on the
+maintainer's Mac, the public one is in the app. Each entry has size and SHA-256 of its download on GitHub. Before anything is replaced,
+signature, fingerprint, bundle ID, build number and code signature are checked. Going back uses the same way; after it, the version left
+behind isn't offered again until there's a newer one. Nothing is installed without the user.
+
+**D-084 — A remix is its own app.** `scripts/remix.sh NAME` changes name, bundle ID and data folder, and turns off updates, which would
+put the original in its place.
+
+**D-085 — Writing style.** Up to eight of the user's own texts, a summary the model writes from them once and the user can change, and how
+Wingsuit talks to them. The three newest texts go along with each request, 700 characters each. Nothing is learned from messages by
+itself.
+
+**D-086 — Volume means the Mac's.** "Volume to 40 percent", "turn it up a bit" and the like are understood without the model, and the model
+has `set_volume`. Before, everything but a few exact phrases went to the model, which moved the slider of whatever was playing. "Volume up
+20 percent" is 20 points more, "volume up to 20 percent" is 20. They wait for the end of the sentence, because the number comes last.

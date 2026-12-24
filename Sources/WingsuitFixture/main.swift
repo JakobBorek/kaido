@@ -1,0 +1,3 @@
+import FixtureKit
+
+FixtureApp.run()

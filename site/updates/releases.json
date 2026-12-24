@@ -1,0 +1,20 @@
+{
+  "releases": [
+    {
+      "version": "1.0.0",
+      "build": 258,
+      "date": "2026-12-24",
+      "notes": [
+        "The first version for everybody.",
+        "Works with Claude, OpenAI, Google, OpenRouter, xAI, Mistral, Groq or your own server, with your own key.",
+        "Writes in your style, draws on your screen, and sets your Mac’s volume to the percentage you say.",
+        "Only listens to you, if you teach it your voice."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.0.0/Kaido-1.0.0.zip",
+      "size": 16520955,
+      "sha256": "43d2828429293f20e5639c811cbb0e27281d7d9b77dfe934bb786492aa2fc71b",
+      "minimumSystem": "26.0",
+      "dmgSize": 15259807
+    }
+  ]
+}

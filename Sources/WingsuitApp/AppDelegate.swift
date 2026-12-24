@@ -1,0 +1,294 @@
+import Actuation
+import Agent
+import AgentTools
+import AppCore
+import AppKit
+import ClaudeProvider
+import InstantLayer
+import Learning
+import OverlayA
+import Perception
+import Safety
+import SetupUI
+import ShellUI
+import Voice
+import Watcher
+import WingsuitCore
+
+/// Creates every module once and connects them. The rest of the app only knows protocols.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  private let settings = UserDefaultsSettingsStore()
+  private let secrets = KeychainStore()
+  private let permissions = PermissionService()
+  private let hotkeys = HotkeyCenter()
+  private let takeover = TakeoverMonitor()
+  private let practice = Practice()
+  /// Built when somebody opens onboarding or Settings. Most starts need neither.
+  private lazy var setup = makeSetup()
+  private var usage: (any UsageTracking)?
+  private var safety: (any SafetyChecking)?
+  private var log: (any ActionLogging)?
+  private var chat: ChatWindowController?
+  private var coordinator: AppCoordinator?
+  private var engine: AgentEngine?
+  private var windows: MacWindows?
+  private var events: AgentEventBus?
+  private var ownInput: OwnInput?
+  private var recorder: EpisodeRecorder?
+  private var styleReader: StyleReader?
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    LaunchTrace.reached("did finish launching")
+    let windows = MacWindows(
+      onboarding: { [weak self] in self?.showSetup() },
+      settings: { [weak self] in self?.setup.settings.show() },
+      chat: { [weak self] in self?.chat?.open($0) })
+    self.windows = windows
+    let parts = dependencies(reviews: windows.reviewPresenter)
+    (events, usage, log, safety) = (parts.events, parts.usage, parts.log, parts.safety)
+    styleReader = StyleReader(parts)
+    followAppearance()
+    LaunchTrace.reached("modules")
+    let engine = AgentEngine(dependencies: parts)
+    self.engine = engine
+    chat = ChatWindowController(dependencies: parts, agent: engine) { [weak windows] in
+      windows?.state.budgetNotice
+    }
+    let coordinator = AppCoordinator(
+      dependencies: parts, agent: engine, hotkeys: hotkeys, learning: NoTraining(),
+      windows: windows)
+    coordinator.isUnlocked = { PracticeProof.isGiven }
+    self.coordinator = coordinator
+    LaunchTrace.reached("engine, chat and coordinator")
+    practice.onStart = { [weak windows] in windows?.hideBar() }
+    practice.onProven = { [weak coordinator] in coordinator?.accessChanged() }
+
+    ownInput = OwnInput(takeover, settings: settings)
+    KeychainStore.onWaiting { [weak windows] isWaiting in
+      Task { @MainActor in windows?.state.isWaitingForKeychain = isWaiting }
+    }
+    hotkeys.onHardKill = { [takeover] in takeover.hardKill() }
+    let opensBar = CommandLine.arguments.contains("--bar") || LaunchTrace.isPrinting
+    coordinator.start(openingBar: opensBar)
+    windows.installMenus(for: coordinator)
+    LaunchTrace.reached("menus")
+    // Loading speech recognition takes a moment. The bar is up by now.
+    Task(priority: .utility) { [voice = parts.voice] in try? await voice.prepare() }
+    windows.openUpdates = { [weak self] in self?.setup.settings.show(.updates) }
+    lookForUpdates(windows)
+    if !opensBar, coordinator.isSetUp { openSettings() }
+    Log.app.notice("Integrated app started")
+  }
+
+  /// Light, dark, or whatever the Mac is set to. Changes at once in every window.
+  private func followAppearance() {
+    func apply(_ appearance: AppAppearance) {
+      let name: NSAppearance.Name? =
+        switch appearance {
+        case .system: nil
+        case .light: .aqua
+        case .dark: .darkAqua
+        }
+      NSApp.appearance = name.flatMap(NSAppearance.init(named:))
+    }
+    let changes = settings.changes()
+    apply(settings.current.appearance)
+    Task {
+      for await settings in changes { apply(settings.appearance) }
+    }
+  }
+
+  /// Once a day, and a moment after the start, when nobody waits for anything.
+  private func lookForUpdates(_ windows: MacWindows) {
+    Task { [weak self, weak windows, settings] in
+      try? await Task.sleep(for: .seconds(20))
+      while !Task.isCancelled, UpdateFeed.isOn {
+        if settings.current.checksForUpdates, settings.current.hasCompletedOnboarding {
+          guard let self, let windows else { return }
+          let updates = self.setup.settings.updates
+          await updates.check()
+          windows.offerUpdate(updates.news?.version)
+        }
+        try? await Task.sleep(for: .seconds(24 * 60 * 60))
+      }
+    }
+  }
+
+  /// Settings, or what's left of setup.
+  private func openSettings() {
+    if coordinator?.isSetUp == true { setup.settings.show() } else { showSetup() }
+  }
+
+  private let parakeet = ParakeetEngine()
+  private let ownVoice = OwnVoice()
+
+  private func makeSetup() -> SetupWindows {
+    guard let usage, let log, let safety else {
+      preconditionFailure("Setup opened before the app started")
+    }
+    var services = SetupServices(
+      settings: settings, secrets: secrets, credentials: CredentialValidator(), hotkeys: hotkeys,
+      permissions: permissions, usage: usage, log: log)
+    services.isSecret = { [safety] in safety.containsSecret($0) != nil }
+    services.recorder = recorder
+    services.speechEngines = [parakeet, SystemSpeechEngine()]
+    services.voiceLearning = VoiceTeacher(own: ownVoice)
+    if UpdateFeed.isOn { services.updater = Updater() }
+    services.styleLearner = styleReader
+    services.events = events
+    services.quiet = { [weak self] in self?.coordinator?.minimize() }
+    if let usage = usage as? UsageTracker {
+      services.weeklySpend = {
+        await usage.weeklyTotals().map { WeeklySpend(start: $0.start, usd: $0.usd) }
+      }
+    }
+    return SetupWindows(
+      services: services,
+      tryIt: { [weak self] in self?.firstTask() ?? AsyncStream { $0.finish() } },
+      finished: { [weak self] in self?.coordinator?.openBar() })
+  }
+
+  /// Whatever still keeps Wingsuit from working: the rest of setup, or only the practice.
+  private func showSetup() {
+    let hasPermissions =
+      permissions.status(of: .screenRecording) == .granted
+      && permissions.status(of: .accessibility) == .granted
+    if settings.current.hasCompletedOnboarding, hasPermissions, !PracticeProof.isGiven {
+      // Not inside whatever called this: the question waits for an answer.
+      Task { practice.offer() }
+    } else {
+      setup.onboarding.show()
+    }
+  }
+
+  /// "Try it" at the end of onboarding. The approval is practised before anything real happens.
+  private func firstTask() -> AsyncStream<TryItEvent> {
+    AsyncStream { continuation in
+      let work = Task {
+        if !PracticeProof.isGiven {
+          continuation.yield(.waiting("Practice first. " + Practice.invitation))
+          guard await practice.run() else {
+            continuation.yield(
+              .failed("The practice ended without your approval. Please try again."))
+            return continuation.finish()
+          }
+        }
+        if let engine, let events, !Task.isCancelled {
+          for await event in FirstTask.run(agent: engine, events: events) {
+            continuation.yield(event)
+          }
+        }
+        continuation.finish()
+      }
+      continuation.onTermination = { _ in work.cancel() }
+    }
+  }
+
+  private func dependencies(reviews: any ReviewPresenting) -> AgentDependencies {
+    let events = AgentEventBus()
+    let frames = CaptureSource()
+    let encoder = FrameEncoder()
+    let accessibility = AccessibilityService()
+    let catalog = AppCatalog()
+    let actuator = GuardedActuator(EventActuator())
+    let overlay = InkOverlay()
+    let voice = VoiceController(
+      settings: settings, parakeet: parakeet, own: ownVoice,
+      isCommon: { AppCoordinator.isInDictionary($0) })
+    let safety = SafetyRules()
+    let recorder = EpisodeRecorder(takeover: takeover, accessibility: accessibility) {
+      safety.containsSecret($0) != nil
+    }
+    self.recorder = recorder
+    let provider = SwitchingProvider(
+      events: events,
+      claude: { [secrets, settings] in ClaudeModelProvider(secrets: secrets, settings: settings) },
+      custom: { [secrets, settings] in
+        guard let endpoint = settings.current.customEndpoint else {
+          throw ProviderError.missingCredential
+        }
+        return try ChatModelProvider(endpoint: endpoint, secrets: secrets)
+      })
+    var parts = AgentDependencies(
+      settings: settings, events: events, provider: { try await provider.provider(for: $0) },
+      displays: DisplayManager(), frames: frames, encoder: encoder,
+      screenshots: ScreenshotPrefetcher(source: frames, encoder: encoder),
+      accessibility: accessibility, accessibilityActions: GuardedControls(accessibility),
+      compactor: ElementListCompactor(), watcher: EvidenceWatcher(), actuator: actuator,
+      takeover: takeover, overlay: overlay,
+      instant: InstantCommands(
+        catalog: catalog, actuator: actuator, clearDrawings: { await overlay.remove(nil) }),
+      apps: catalog, tools: [], safety: safety, reviews: reviews,
+      usage: UsageTracker(settings: settings), log: ActionLog(settings: settings),
+      permissions: permissions, voice: voice, speculation: LiveSpeculation(catalog: catalog),
+      sounds: SoundPlayer(settings: settings),
+      recorder: recorder, examples: recorder)
+    // Before the engine exists: it tells the model only about tools that are there.
+    parts.tools = AgentTools.all(parts)
+    return parts
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    // The shortcut opens the bar. Whoever clicks the app itself wants to change something. Opened twice
+    // in a row, the second time arrives before the app has started, and starting opens Settings anyway.
+    if coordinator != nil, !NSWindow.isReopeningApp { openSettings() }
+    return false
+  }
+
+  func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { windows?.dock.menu }
+
+  /// Input stops at once. The rest gets a moment to finish, but never holds up quitting.
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let coordinator else { return .terminateNow }
+    Task {
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { await coordinator.shutdown() }
+        group.addTask { try? await Task.sleep(for: .seconds(3)) }
+        await group.next()
+        group.cancelAll()
+      }
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+}
+
+/// Another copy holds the data folder.
+@MainActor
+enum OlderCopy {
+  static func offerToReplace(_ app: NSApplication) {
+    app.setActivationPolicy(.regular)
+    let others = NSRunningApplication.runningApplications(
+      withBundleIdentifier: AppIdentity.bundleID
+    )
+    .filter { $0.processIdentifier != getpid() }
+    let alert = NSAlert()
+    alert.messageText = "\(AppIdentity.name) is already running"
+    alert.informativeText =
+      others.isEmpty
+      ? "Its data folder is in use or can't be opened."
+      : "Replace the running copy with this one? Whatever it's doing will stop."
+    if others.isEmpty {
+      alert.addButton(withTitle: "OK")
+    } else {
+      alert.addButton(withTitle: "Replace")
+      alert.addButton(withTitle: "Cancel")
+    }
+    app.activate()
+    guard alert.runModal() == .alertFirstButtonReturn, !others.isEmpty else { return }
+    for other in others { other.terminate() }
+    openAgain(after: others.map(\.processIdentifier) + [getpid()])
+  }
+
+  /// Opens this app once these processes are gone, so two copies never share the data folder.
+  private static func openAgain(after pids: [pid_t]) {
+    let wait = pids.map { "while kill -0 \($0) 2>/dev/null; do sleep 0.1; done" }
+      .joined(separator: "; ")
+    let process = Process()
+    process.executableURL = URL(filePath: "/bin/sh")
+    // The path is an argument, never part of the script.
+    process.arguments = ["-c", wait + "; exec /usr/bin/open \"$1\"", "sh", Bundle.main.bundlePath]
+    try? process.run()
+  }
+}

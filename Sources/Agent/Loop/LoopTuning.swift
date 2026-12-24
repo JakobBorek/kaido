@@ -1,0 +1,66 @@
+import WingsuitCore
+
+/// Every limit of the loop in one place. All of them are upper bounds on waiting for an event, never
+/// a pause for its own sake: the watcher and the user decide when things go on.
+struct LoopTuning: Sendable {
+  /// How long the user must leave the mouse and keyboard alone before a task goes on (§2.14).
+  var quietAfterTakeover = Duration.milliseconds(1500)
+  /// Off: a click on the screen means "stop", so the task waits until the user lets it go on.
+  var resumesAfterTouch = false
+
+  /// Before the first picture of a task the screen is usually still already.
+  var firstSettle = Duration.milliseconds(250)
+  var settle = Duration.seconds(3)
+  /// A page that's visibly loading gets this much longer, because a turn spent looking at a spinner
+  /// costs more.
+  var loading = Duration.milliseconds(2500)
+  /// An instant command's window gets this long to appear in the first picture.
+  var instantResult = Duration.milliseconds(500)
+
+  /// A dropped batch gives its reply this long to end by itself. A complete reply keeps the model's
+  /// reasoning; one that's cut off loses it.
+  var drain = Duration.milliseconds(300)
+  /// After the task is done the reply only matters for its token count.
+  var usageDrain = Duration.seconds(5)
+
+  var targetLookup = Duration.milliseconds(150)
+  var snapshot = Duration.milliseconds(400)
+  /// Takes about 50 ms. Generous, because the safety rules know nothing about such a button without it.
+  var textRecognition = Duration.milliseconds(1000)
+  var examples = Duration.milliseconds(60)
+  /// How much longer than its nominal time a glide may take when the main thread is busy.
+  var glideSlack = Duration.milliseconds(250)
+  /// How long `stop` waits for something that ignores being cancelled.
+  var stop = Duration.seconds(2)
+
+  /// Windows may appear this long after an action without counting as a surprise.
+  var ownEffect = Duration.milliseconds(900)
+
+  var elementTokens = 1500
+  var keyframes = 3
+  var injectionConfidence = 0.7
+  /// Turns before the user is asked whether to keep going.
+  var turnsBeforeAsking = 120
+  var emptyReplies = 2
+  var brokenReplies = 3
+  var reviewsPerTarget = 2
+  /// How long a finished task stays in the list.
+  var keepFinished = Duration.seconds(30)
+  /// How long the screen is still watched after the last task or word. Starting again takes a fraction of a
+  /// second, while watching a moving screen costs a third of a processor core.
+  var screenRest = Duration.seconds(10)
+  var budgetInterval = Duration.seconds(60)
+  /// An approval that isn't used soon is void: the screen has moved on.
+  var approval = Duration.seconds(60)
+
+  /// How long to wait for an action's effect. The watcher answers as soon as it's clear.
+  func verdict(for effect: ExpectedEffect.Kind) -> Duration {
+    switch effect {
+    case .nothing: .milliseconds(60)
+    case .nearTarget, .textEntry, .scroll, .anything: .milliseconds(400)
+    case .menu: .milliseconds(600)
+    case .newContent: .milliseconds(1500)
+    case .appSwitch: .seconds(2)
+    }
+  }
+}

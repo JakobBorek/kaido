@@ -1,0 +1,278 @@
+# Opening an app, then something else
+en||i:open Safari ~ a:and search for hotels in Lisbon
+en||i:open Calculator ~ a:and add two and two
+en||i:launch Spotify ~ a:and play my workout playlist
+en||i:open Google Chrome ~ a:then go to the weather page
+en||i:open Chrome ~ a:and look up the train to Hamburg
+en||i:open Notes ~ a:and create a new note about the garden
+en||i:open Mail ~ a:and find the last message from Anna
+en||i:switch to Finder ~ a:and show me the downloads folder
+en||i:open Visual Studio Code ~ a:and open the wingsuit project
+en||i:open Slack ~ a!:and send Tom the notes from this morning
+en||i:open Mail ~ a!:and delete the newsletters from last week
+en||i:open Safari ~ a!:and buy the blue running shoes
+en||i:open Photos ~ a:and find the pictures from Porto ~ a!:and share them with Lena
+en||i:open Pages ~ a:and start a new letter ~ a:and then print it ~ a!:and send it to my landlord
+en||i:open Keynote ~ a:and then create a presentation with five slides
+en||i:open Numbers ~ a:then make a table with three columns
+en||i:open Music ~ a:and play something quiet
+en||i:open Maps ~ a:and find the fastest way to the airport
+en||i:open Calendar ~ a:and show me next week
+en||i:open Reminders ~ a:and add milk to the shopping list
+en||i:open Terminal ~ a:and show me what's in this folder
+en||i:open Figma ~ a:after that open the design file from Monday
+en||i:open Safari
+en||i:open Spotify
+en||i:launch Visual Studio Code
+en||i:fire up Xcode
+en||i:start Zoom ~ a:and then find the meeting with Peter
+en||i:bring up Finder
+en||i:switch to Slack
+en||i:open up Discord ~ a:and mute the general channel
+en||i:open Preview ~ a:and rotate the first page
+en||i:open Safari / ~ a:and then check the football results
+en||i:open Safari ~ a:also open Notes
+en||i:open Safari ~ a:meanwhile look for the invoice from May
+en||i:open Safari, ~ a:Mail and Notes
+en||i:open Slack ~ a:and Discord
+en||i:open Safari. ~ a:Search for cheap flights to Rome
+en||i:open Notion ~ a:and find the meeting notes ~ a:and summarize them
+en||i:open Finder ~ a:then sort the files by date ~ a:then open the newest one
+en||i:open Safari ~ a:and go to the news page ~ a:and read me the first headline
+# Politeness and hesitation
+en||i:could you please open Safari ~ a:and search for vegan recipes
+en||i:can you open Spotify ~ a:and play some jazz
+en||i:um open Safari ~ a:and look for a plumber nearby
+en||i:okay so open Notes ~ a:and add a line about the budget
+en||i:hey Wingsuit open Calendar ~ a:and check if Friday is free
+en||i:please launch Zoom
+en||i:I'd like you to open Figma ~ a:and export the logo
+en||i:let me think / open Slack
+en||i:would you open Finder ~ a:and look for the tax folder
+en||i:well just open Safari ~ d:please
+en||i:let's open Keynote ~ a:and update the title slide
+en||i:open um Safari
+en||s:can you find the contract from March ~ a:and then open it
+en||s:please search for a hotel near the station ~ a:and then compare the prices
+en||s:uh show me the photos from last summer ~ a:and then make an album
+en||s:I want you to look up the capital of Peru ~ a:and add it to my note
+en||s:first find the budget spreadsheet ~ a:then update the numbers for June
+en||w:um let me think
+en||w:okay so
+en||w:hey Wingsuit
+# Steps for the model
+en||s:search for flights to Tokyo ~ a:and then compare the three cheapest
+en||s:find the PDF Anna sent last week ~ a!:and attach it to a reply and send it
+en||s:look up the opening hours of the library ~ a:then add them to my calendar
+en||s:show me the largest files on this Mac ~ a!:and then delete the oldest ones
+en||s:make a chart from these numbers ~ a:and copy it into the presentation
+en||s:download the first ten pictures ~ a:and put them in a new folder
+en||s:turn on dark mode ~ a:and then set the brightness to half
+en||s:summarize this page ~ a:and translate it into German
+en||s:sort the table by price ~ a:and highlight the cheapest row
+en||s:create a new folder called taxes ~ a:and move the invoices into it
+en||s:check the weather in Berlin ~ a:and tell me if I need an umbrella
+en||s:compare these two documents ~ a:and list the differences
+en||s:play the next episode ~ a:and make it full screen
+en||s:zoom in on the map ~ a:and mark the hotel
+en||s:draw a circle around the button ~ a:and explain what it does
+en||s:select the second paragraph ~ a:and make it bold
+en||s:export the drawing as a PDF ~ a:and save it on the desktop
+en||s:rename the last screenshot ~ a:and move it to the project folder
+en||s:find a good Italian restaurant ~ a!:and book a table for two
+en||s:look for my boarding pass ~ a!:and send it to my phone
+en||s:read the first message ~ a:and summarize it ~ a!:and then reply to it
+en||s:collect all the prices ~ a:and calculate the average ~ a:and put it in the last row
+en||s:increase the font size ~ a:and change the color to blue
+en||s:show me my calendar for tomorrow. ~ a:Add lunch with Sofia at one
+en||s:get the numbers from the dashboard ~ a:then make a bar chart ~ a:then export it
+en||s:play my workout playlist ~ a:and turn up the volume
+en||s:check my storage ~ a:and tell me what takes the most space
+en||s:search for cats and dogs ~ a:and then open the first picture
+en||s:compare Paris and London ~ a:then make a table
+en||s:find the red and white logo ~ a:and copy it
+# Only one step: nothing to gain before the end
+en||s!:search for the best noise cancelling headphones
+en||s!:find all the invoices from last year
+en||s!:make the window a bit smaller
+en||s!:show me how much space is left
+en||s!:translate this paragraph into French
+en||s!:look for cats and dogs
+en||s!:open the file Anna sent me yesterday
+en||s!:open the second link on this page
+en||s!:open notes from yesterday's meeting
+en||s!:open the photos from our trip to Spain
+en||s!:open the mail from the insurance company
+en||s!:open music by Nina Simone
+en||s!:go to the next page
+en||s!:play something by Miles Davis
+en||s!:count the words in this document
+# Consequences: only from the finished sentence
+en||w:send Tom an email about the meeting
+en||w:delete the old backup folder
+en||w:buy two tickets for the concert on Friday
+en||w:quit Safari
+en||w:close all the windows
+en||w:post this picture on my blog
+en||w:book the cheapest flight to Madrid and then add it to my calendar
+en||w:submit the form and then open the confirmation
+en||w:empty the trash
+en||w:pay the electricity bill and then save the receipt
+en||w:forward this message to the whole team
+en||w:unsubscribe from all these newsletters
+en||w:install the update and restart the Mac
+en||w:share my location with Paul
+en||w:cancel my subscription
+en||w:move everything to the trash and then open Finder
+en||w:click send and then close the window
+en||w:press the delete button and then go back
+en||w:click on buy now and then show me the receipt
+en||w:turn off the firewall and then open Safari
+en||w:show me my passwords and then copy the first one
+en||w:reply to Anna that I'm coming and then open Calendar
+en||w:order the same thing as last time
+en||w:call my sister
+en||w:accept the invitation and then add it to my calendar
+en||w:log out and then log in as admin
+# Prohibitions, conditions and questions
+en||w:don't open Safari
+en||w:do not open the attachment and then show me who sent it
+en||w:never open Mail while I'm presenting
+en||w:if Safari is open close it
+en||w:if it rains tomorrow remind me to take an umbrella and then check the trains
+en||w:when the download is finished open the file
+en||w:unless the meeting is cancelled open Zoom
+en||w:before you open Safari save my document
+en||w:once the video is done play the next one and then stop
+en||w:what's the weather like in Berlin and then tomorrow
+en||w:how do I open the settings and then change the wallpaper
+en||w:where is the export button
+en||w:is Safari already open
+en||w:who sent me the last message and then what did they want
+en||w:why is my Mac so slow
+en||w:which app uses the most memory
+en||w:does this page have a contact form
+en||w:open it if it's not too big and then print it
+en||w:find the files that are not in the backup and then list them
+en||w:search for hotels but not in the city centre and then compare them
+en||w:stop when you find a price under fifty euros
+# Dictated text says anything
+en||w:type hello and goodbye
+en||w:type open Safari and search for hotels
+en||w:write dear Anna thank you for the lovely evening and then we went home
+en||w:note that the meeting moved to Thursday and then open the budget
+en||w:say good morning and then wait
+en||w:write down don't forget the milk
+en||w:type the quick brown fox jumps over the lazy dog
+en||w:enter my name and then the address
+en||w:dictate please find attached the report and send it back
+en||i:open Notes ~ a!:and write buy milk and call the dentist
+en||i:open TextEdit ~ a!:and type hello world
+# Corrections
+en||i:open Safari ~ c:no Chrome instead
+en||i:open Safari ~ c:no wait open Firefox
+en||i:open Spotify ~ c:actually open Music
+en||i:open Slack ~ c:I mean Discord
+en||i:open Safari ~ c:sorry I meant Chrome
+en||i:open Finder ~ c:Safari instead
+en||i:open Mail, ~ c:no, Calendar
+en||i:open Safari ~ a:and search for hotels in Lisbon ~ c:no wait in Porto
+en||s:search for trains to Munich ~ a:and then sort them by price ~ c:actually by departure
+en||s:find the report from March ~ a:and then open it ~ c:no I meant the one from May
+en||i:open Safari / ~ c:never mind open Notes
+en||i:open Zoom ~ c:scratch that open Slack
+en||i:open Pages ~ c:make that Numbers
+en||i:open Safari ~ c:wait not Safari Chrome
+en||i:open Keynote ~ c:no no Pages
+en||w:search for flights no wait for trains to Hamburg
+en||w:make it blue no make it green
+# Details that must not start anything again
+en||i:open Safari ~ d:in a new window
+en||i:open Safari ~ d:on the second screen
+en||i:open Notion ~ d:with the project page
+en||i:open Slack ~ d:for me please
+en||i:open Safari ~ d:in private mode
+en||i:open Figma ~ d:with the file from Monday
+en||i:open Spotify ~ d:on the big display
+en||i:open Safari ~ d:the normal one
+en||i:open Finder ~ d:in the downloads folder ~ a:and sort it by size
+en||i:open Safari ~ d:in full screen ~ a:and then go to the news
+en||i:open Slack / ~ d:the work account
+en||i:open Discord ~ d:on the left side ~ a:and open Slack on the right
+# Words that were first understood differently
+en||i:open {Safaris>Safari} ~ a:and search for hotels
+en||i:open {Spot>Spotify} ~ a:and play some music
+en||i:{opened>open} Safari ~ a:and look for shoes
+en||s:search for {flight>flights} to {Rome>Oslo} ~ a:and then compare them
+en||i:launch {Sofa>Safari}
+en||s:find the {bill>build} log ~ a:and then show me the {errors>error}
+en||i:open {Figma's>Figma} ~ a:and export the {local>logo}
+en||s!:show me the {son>sun} over Lisbon
+en||w:{don>don't} open the attachment
+en||w:{sent>send} the report to Tom
+en||i:open Safari ~ a:and {then>find} the {cheap>cheapest} hotel
+en||i:open {Chrome's>Chrome} ~ a:{in>and} search for tickets
+# While a task is running
+en|r|c:no the other one
+en|r|d:the blue one
+en|r|d:in the second column
+en|r|c:actually use the first picture
+en|r|c:wait not that folder
+en|r|d:with a bigger title
+en|r|s:make the title bigger ~ a:and then center it
+en|r|s!:also add a border
+en|r|w:and then send it to Paul
+en|r|i:meanwhile open Spotify ~ a:and play some jazz
+en|r|c:no use euros instead of dollars
+en|r|d:only the ones from May
+en|r|s!:now scroll down
+en|r|w:don't send it yet
+en|r|d:from the top left corner
+en|r|c:I meant the second row
+en|r|s:highlight the total ~ a:and then copy it
+en|r|w:how long will it take
+# Longer ones, with pauses
+en||i:open Safari / ~ a:and search for / hotels in Lisbon / ~ a:and then sort them by price
+en||s:find the spreadsheet with the travel costs / ~ a:and add up the second column ~ a!:and then email the total to accounting
+en||i:open Keynote ~ a:and create a title slide ~ a:and add a picture of a mountain ~ a:and then make the text white
+en||s:look at my calendar for next week / ~ a:and find a free hour ~ a:and then draft an invitation
+en||i:open Mail ~ a:and find the message about the invoice ~ a:and open the attachment ~ a:and check the amount
+en||s:go to the project folder / ~ a:and list the newest files ~ a!:and then delete the empty ones
+en||s:show me the last three screenshots ~ a:and put them side by side ~ d:on one page
+en||i:open Numbers ~ a:and make a table with two columns ~ a:and then fill in the months
+en||s:search for a used bike / under three hundred euros ~ a:and then show me the five best ones
+en||i:open Safari ~ a:and find the recipe for lentil soup / ~ a:and copy the ingredients ~ a:and add them to my shopping list
+# German
+de||i:öffne Safari ~ a:und suche nach Hotels in Lissabon
+de||i:öffne Spotify ~ a:und spiele ruhige Musik
+de||i:öffne Slack ~ a!:und schicke Tom die Notizen
+de||i:kannst du bitte Safari öffnen
+de||i:bitte öffne Chrome ~ a:und dann suche einen Zug nach Hamburg
+de||i:starte Zoom
+de||i:öffne Safari ~ c:nein lieber Chrome
+de||i:öffne Finder ~ d:im neuen Fenster
+de||i:öffne Notion ~ a:dann zeig mir die letzte Seite
+de||s:suche den Vertrag vom März ~ a:und dann öffne ihn
+de||s:zeig mir die Fotos vom Sommer ~ a:und dann erstelle ein Album
+de||s:finde ein gutes Restaurant ~ a!:und reserviere einen Tisch
+de||w:schreib hallo und auf Wiedersehen
+de||w:lösche den alten Ordner
+de||w:sende die Mail an Anna und dann öffne den Kalender
+de||w:wenn es regnet erinnere mich an den Schirm
+de||w:wie ist das Wetter in Berlin
+de||w:öffne den Anhang nicht
+de||w:kaufe zwei Karten für Freitag
+de||s!:mach das Fenster etwas kleiner
+# French
+fr||i:ouvre Safari ~ a:et cherche un hôtel à Lisbonne
+fr||i:ouvre Spotify ~ a:et puis joue du jazz
+fr||i:lance Zoom
+fr||i:ouvre Slack ~ a!:et envoie les notes à Tom
+fr||i:ouvre Safari ~ c:non plutôt Chrome
+fr||s:cherche un train pour Lyon ~ a:et puis compare les prix
+fr||s:montre moi les photos de cet été ~ a:puis crée un album
+fr||w:supprime le vieux dossier
+fr||w:écris bonjour et au revoir
+fr||w:si la pluie arrive ferme la fenêtre
+fr||w:quel temps fait il à Paris
+fr||w:n'ouvre pas la pièce jointe

@@ -1,0 +1,602 @@
+import Foundation
+
+/// Why a tool call can't run as sent. `modelMessage` goes back to the model so it can fix the call.
+public enum ToolInputError: Error, Sendable, Hashable {
+  case unknownTool(String)
+  case missing(tool: String, field: String)
+  case invalid(tool: String, field: String, reason: String)
+  case malformedJSON(String)
+  case outOfBounds(x: Double, y: Double, size: PixelSize)
+
+  public var modelMessage: String {
+    switch self {
+    case .unknownTool(let name): "Unknown tool \"\(name)\"."
+    case .missing(let tool, let field): "\(tool) needs \"\(field)\"."
+    case .invalid(let tool, let field, let reason): "\(tool): \"\(field)\" \(reason)."
+    // The docs ask for exactly this shape when streamed input isn't valid JSON.
+    case .malformedJSON(let text): JSONValue.object(["INVALID_JSON": .string(text)]).jsonString
+    case .outOfBounds(let x, let y, let size):
+      "(\(Int(x)), \(Int(y))) is outside the \(size.width)x\(size.height) screenshot."
+    }
+  }
+}
+
+/// Converts tool calls between JSON and `AgentAction`. Every provider goes through this, so tool
+/// inputs are validated in one place, whatever model wrote them.
+public enum ToolCodec {
+  /// `toolset_name` on calls to, and results of, the computer toolset.
+  public static let toolsetName = "computer"
+
+  /// The longest `wait` or `hold_key` the toolset allows.
+  public static let maximumDuration = Duration.seconds(300)
+
+  /// Toolset members come first, so a custom tool can never shadow one. Models sometimes file one of
+  /// Wingsuit's own tools under the toolset (`computer.ax_set_value`): that means the same tool.
+  public static func decode(
+    toolset: String?, name: String, input: JSONValue
+  ) throws(ToolInputError) -> AgentAction {
+    guard case .object(let object) = input else {
+      throw .invalid(tool: name, field: "input", reason: "must be an object")
+    }
+    let fields = Fields(tool: name, object: object)
+    if let toolset {
+      guard toolset == toolsetName else { throw .unknownTool("\(toolset).\(name)") }
+      if ComputerAction.allNames.contains(name) || ToolCatalog.definition(named: name) == nil {
+        return .computer(try decodeComputer(name, fields))
+      }
+    }
+    return try decodeCustom(name, fields)
+  }
+
+  /// Parses streamed input text first. Empty text counts as `{}`: tools without inputs send that.
+  public static func decode(
+    toolset: String?, name: String, inputText: String
+  ) throws(ToolInputError) -> AgentAction {
+    let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let input = text.isEmpty ? .object([:]) : try? JSONValue(parsing: text) else {
+      throw .malformedJSON(inputText)
+    }
+    return try decode(toolset: toolset, name: name, input: input)
+  }
+
+  private static func decodeComputer(
+    _ name: String, _ fields: Fields
+  ) throws(ToolInputError) -> ComputerAction {
+    switch name {
+    case "screenshot": return .screenshot
+    case "zoom":
+      let numbers = try fields.numbers("region", count: 4)
+      let region = ImageRect(x0: numbers[0], y0: numbers[1], x1: numbers[2], y1: numbers[3])
+      guard region.width >= 1, region.height >= 1 else {
+        throw .invalid(tool: name, field: "region", reason: "is empty")
+      }
+      return .zoom(region: region)
+    case "left_click":
+      return .leftClick(
+        at: try fields.optionalPoint("coordinate"), modifiers: try fields.modifiers())
+    case "right_click":
+      return .rightClick(
+        at: try fields.optionalPoint("coordinate"), modifiers: try fields.modifiers())
+    case "middle_click":
+      return .middleClick(
+        at: try fields.optionalPoint("coordinate"), modifiers: try fields.modifiers())
+    case "double_click":
+      return .doubleClick(
+        at: try fields.optionalPoint("coordinate"), modifiers: try fields.modifiers())
+    case "triple_click":
+      return .tripleClick(
+        at: try fields.optionalPoint("coordinate"), modifiers: try fields.modifiers())
+    case "left_click_drag":
+      return .leftClickDrag(
+        from: try fields.point("start_coordinate"), to: try fields.point("coordinate"),
+        modifiers: try fields.modifiers())
+    case "mouse_move": return .mouseMove(to: try fields.point("coordinate"))
+    case "left_mouse_down": return .leftMouseDown
+    case "left_mouse_up": return .leftMouseUp
+    case "cursor_position": return .cursorPosition
+    case "scroll":
+      let raw = try fields.string("scroll_direction")
+      guard let direction = ScrollDirection(rawValue: raw.lowercased()) else {
+        throw .invalid(
+          tool: name, field: "scroll_direction", reason: "must be up, down, left or right")
+      }
+      let amount = try fields.int("scroll_amount")
+      guard amount >= 0 else {
+        throw .invalid(tool: name, field: "scroll_amount", reason: "must not be negative")
+      }
+      return .scroll(
+        direction: direction, amount: min(amount, 100),
+        at: try fields.optionalPoint("coordinate"), modifiers: try fields.modifiers())
+    case "type": return .type(text: try fields.string("text", allowsEmpty: true))
+    case "key":
+      let count = try fields.optionalInt("repeat") ?? 1
+      guard (1...100).contains(count) else {
+        throw .invalid(tool: name, field: "repeat", reason: "must be from 1 to 100")
+      }
+      return .key(chord: try fields.string("text"), count: count)
+    case "hold_key":
+      return .holdKey(
+        chord: try fields.string("text"), duration: try fields.duration("duration"))
+    case "wait": return .wait(try fields.duration("duration"))
+    default: throw .unknownTool("\(toolsetName).\(name)")
+    }
+  }
+
+  private static func decodeCustom(
+    _ name: String, _ fields: Fields
+  ) throws(ToolInputError) -> AgentAction {
+    switch name {
+    case "annotate":
+      guard let values = fields.object["shapes"]?.arrayValue else {
+        throw .missing(tool: name, field: "shapes")
+      }
+      var shapes: [AnnotationShape] = []
+      for value in values {
+        guard let object = value.objectValue else {
+          throw .invalid(tool: name, field: "shapes", reason: "must hold objects")
+        }
+        shapes.append(try decodeShape(Fields(tool: name, object: object)))
+      }
+      return .annotate(
+        AnnotateRequest(shapes: shapes, replace: fields.object["replace"]?.boolValue ?? false))
+    case "edit_drawing":
+      var edit = DrawingEdit()
+      if let value = fields.object["names"], !value.isNull {
+        guard let names = value.arrayValue?.compactMap(\.stringValue) else {
+          throw .invalid(tool: name, field: "names", reason: "must be a list of strings")
+        }
+        edit.names = names.isEmpty ? nil : names
+      }
+      if let value = fields.object["move"], !value.isNull {
+        let move = try fields.numbers("move", count: 2)
+        (edit.moveX, edit.moveY) = (move[0], move[1])
+      }
+      edit.center = try fields.optionalPoint("to")
+      if let scale = fields.object["scale"]?.doubleValue {
+        guard (0.05...20).contains(scale) else {
+          throw .invalid(tool: name, field: "scale", reason: "must be from 0.05 to 20")
+        }
+        edit.scale = scale
+      }
+      edit.degrees = fields.object["rotate"]?.doubleValue ?? 0
+      edit.color = try fields.optionalString("color")
+      edit.fill = try fields.optionalString("fill")
+      if let value = fields.object["turn"], !value.isNull {
+        let turn = try fields.numbers("turn", count: 2)
+        (edit.around, edit.tilt) = (turn[0], turn[1])
+      }
+      edit.spins = fields.object["spin"]?.boolValue
+      for (field, text) in [("color", edit.color), ("fill", edit.fill)] {
+        if let text, AnnotationColor(parsing: text) == nil {
+          throw .invalid(tool: name, field: field, reason: "isn't a colour I know")
+        }
+      }
+      guard edit.movesAnything || edit.turnsModels || edit.color != nil || edit.fill != nil else {
+        throw .missing(tool: name, field: "move, to, scale, rotate, turn, spin, color or fill")
+      }
+      return .editDrawing(edit)
+    case "show_3d":
+      guard let items = fields.object["parts"]?.arrayValue, !items.isEmpty else {
+        throw .missing(tool: name, field: "parts")
+      }
+      guard items.count <= SpatialModel.mostParts else {
+        throw .invalid(
+          tool: name, field: "parts", reason: "has more than \(SpatialModel.mostParts) parts")
+      }
+      var parts: [SpatialModel.Part] = []
+      for item in items {
+        guard let object = item.objectValue else {
+          throw .invalid(tool: name, field: "parts", reason: "must be a list of objects")
+        }
+        parts.append(try decodePart(Fields(tool: name, object: object)))
+      }
+      var request = SpatialRequest(name: try fields.string("name"), parts: parts)
+      request.center = try fields.optionalPoint("at")
+      if let size = fields.object["size"]?.doubleValue {
+        guard (20...10_000).contains(size) else {
+          throw .invalid(tool: name, field: "size", reason: "must be from 20 to 10000")
+        }
+        request.size = size
+      }
+      if let value = fields.object["turn"], !value.isNull {
+        let turn = try fields.numbers("turn", count: 2)
+        (request.around, request.tilt) = (turn[0], turn[1])
+      }
+      request.isSpinning = fields.object["spin"]?.boolValue ?? false
+      return .showModel(request)
+    case "clear_annotations":
+      guard let value = fields.object["ids"], !value.isNull else {
+        return .clearAnnotations(ids: nil)
+      }
+      guard let ids = value.arrayValue?.compactMap(\.stringValue) else {
+        throw .invalid(tool: name, field: "ids", reason: "must be a list of strings")
+      }
+      return .clearAnnotations(ids: ids.map { AnnotationID(rawValue: $0) })
+    case "request_review":
+      let raw = try fields.string("action_kind")
+      guard let kind = ReviewActionKind(rawValue: raw) else {
+        let allowed = ReviewActionKind.allCases.map(\.rawValue).joined(separator: ", ")
+        throw .invalid(tool: name, field: "action_kind", reason: "must be one of \(allowed)")
+      }
+      return .requestReview(
+        ReviewDeclaration(
+          summary: try fields.string("summary"), kind: kind,
+          targetDescription: try fields.string("target_description", allowsEmpty: true)))
+    case "say": return .say(text: try fields.string("text"))
+    case "ask_user": return .askUser(question: try fields.string("question"))
+    case "open_app": return .openApp(name: try fields.string("name_or_bundle_id"))
+    case "open_url": return .openURL(try fields.string("url"))
+    case "ax_press": return .axPress(AXElementID(rawValue: try fields.string("element_id")))
+    case "ax_set_value":
+      return .axSetValue(
+        AXElementID(rawValue: try fields.string("element_id")),
+        text: try fields.string("text", allowsEmpty: true))
+    case "switch_display": return .switchDisplay(index: try fields.int("display_index"))
+    case "task_done": return .taskDone(summary: try fields.string("summary", allowsEmpty: true))
+    case "find_files":
+      let raw = try fields.optionalString("kind") ?? "any"
+      guard let kind = FileKind(rawValue: raw) else {
+        let allowed = FileKind.allCases.map(\.rawValue).joined(separator: ", ")
+        throw .invalid(tool: name, field: "kind", reason: "must be one of \(allowed)")
+      }
+      return .findFiles(
+        FileQuery(
+          text: try fields.string("query", allowsEmpty: true), kind: kind,
+          withinDays: try fields.optionalInt("within_days"),
+          folder: try fields.optionalString("folder")))
+    case "reveal_in_finder": return .revealInFinder(path: try fields.string("path"))
+    case "attach_file":
+      return .attachFile(
+        path: try fields.string("path"), at: try fields.optionalPoint("coordinate"))
+    case "ask_model":
+      return .askModel(
+        question: try fields.string("question"), context: try fields.optionalString("context"))
+    case "quit_yourself": return .quitSelf
+    case "set_volume":
+      if let percent = try fields.optionalInt("percent") {
+        guard (0...100).contains(percent) else {
+          throw .invalid(tool: name, field: "percent", reason: "must be from 0 to 100")
+        }
+        return .changeVolume(.to(percent))
+      }
+      if let change = try fields.optionalInt("change"), change != 0 {
+        guard (-100...100).contains(change) else {
+          throw .invalid(tool: name, field: "change", reason: "must be from -100 to 100")
+        }
+        return .changeVolume(.by(change))
+      }
+      if let isMuted = fields.object["muted"]?.boolValue { return .changeVolume(.muted(isMuted)) }
+      throw .missing(tool: name, field: "percent, change or muted")
+    case "draw":
+      var request = PictureRequest(
+        name: try fields.string("name"), svg: try fields.string("svg"),
+        isAddition: fields.object["add"]?.boolValue ?? false)
+      if let value = fields.object["rect"], !value.isNull {
+        let numbers = try fields.numbers("rect", count: 4)
+        let rect = ImageRect(x0: numbers[0], y0: numbers[1], x1: numbers[2], y1: numbers[3])
+        guard rect.width >= 4, rect.height >= 4 else {
+          throw .invalid(tool: name, field: "rect", reason: "is empty")
+        }
+        request.rect = rect
+      }
+      if let problem = request.problem {
+        throw .invalid(tool: name, field: "svg", reason: problem)
+      }
+      return .draw(request)
+    default: throw .unknownTool(name)
+    }
+  }
+
+  private static func decodePart(_ fields: Fields) throws(ToolInputError) -> SpatialModel.Part {
+    func choice<Choice: RawRepresentable & CaseIterable>(
+      _ key: String, _ text: String
+    ) throws(ToolInputError) -> Choice where Choice.RawValue == String {
+      if let choice = Choice(rawValue: text) { return choice }
+      let allowed = Choice.allCases.map(\.rawValue).joined(separator: ", ")
+      throw .invalid(tool: fields.tool, field: key, reason: "must be one of \(allowed)")
+    }
+    func vector(_ key: String) throws(ToolInputError) -> SIMD3<Double> {
+      let numbers = try fields.numbers(key, count: 3)
+      guard numbers.allSatisfy({ abs($0) <= 1e6 }) else {
+        throw .invalid(tool: fields.tool, field: key, reason: "is too large")
+      }
+      return SIMD3(numbers[0], numbers[1], numbers[2])
+    }
+    var part = SpatialModel.Part(try choice("form", try fields.string("form")))
+    part.center = try vector("at")
+    part.size = try vector("size")
+    guard part.size.min() > 0 else {
+      throw .invalid(tool: fields.tool, field: "size", reason: "must be more than 0 on each side")
+    }
+    if let value = fields.object["turn"], !value.isNull { part.degrees = try vector("turn") }
+    guard let color = AnnotationColor(parsing: try fields.string("color")) else {
+      throw .invalid(
+        tool: fields.tool, field: "color", reason: "isn't a colour I know, use #RRGGBB")
+    }
+    part.color = color
+    part.name = try fields.optionalString("name")
+    if let finish = try fields.optionalString("finish") {
+      part.finish = try choice("finish", finish)
+    }
+    if part.form == .outline {
+      for pair in fields.object["points"]?.arrayValue ?? [] {
+        guard let numbers = pair.arrayValue?.compactMap(\.doubleValue), numbers.count == 2 else {
+          throw .invalid(tool: fields.tool, field: "points", reason: "must be a list of [x, y]")
+        }
+        part.points.append(SIMD2(numbers[0], numbers[1]))
+      }
+      guard part.points.count > 2 else {
+        throw .invalid(
+          tool: fields.tool, field: "points", reason: "needs at least three for an outline")
+      }
+    }
+    return part
+  }
+
+  private static func encodePart(_ part: SpatialModel.Part) -> JSONValue {
+    func list(_ vector: SIMD3<Double>) -> JSONValue {
+      .array([number(vector.x), number(vector.y), number(vector.z)])
+    }
+    var object: [String: JSONValue] = [
+      "form": .string(part.form.rawValue), "at": list(part.center), "size": list(part.size),
+      "color": .string(part.color.rgba.hexString),
+    ]
+    if part.degrees != .zero { object["turn"] = list(part.degrees) }
+    if part.finish != .matte { object["finish"] = .string(part.finish.rawValue) }
+    if let name = part.name { object["name"] = .string(name) }
+    if !part.points.isEmpty {
+      object["points"] = .array(part.points.map { .array([number($0.x), number($0.y)]) })
+    }
+    return .object(object)
+  }
+
+  private static func decodeShape(_ fields: Fields) throws(ToolInputError) -> AnnotationShape {
+    let raw = try fields.string("kind")
+    guard let kind = AnnotationKind(rawValue: raw), AnnotationKind.drawn.contains(kind) else {
+      let allowed = AnnotationKind.drawn.map(\.rawValue).joined(separator: ", ")
+      throw .invalid(tool: fields.tool, field: "kind", reason: "must be one of \(allowed)")
+    }
+    var shape = AnnotationShape(kind: kind)
+    if let id = try fields.optionalString("id") { shape.id = AnnotationID(rawValue: id) }
+    shape.text = try fields.optionalString("text")
+    shape.color = try fields.optionalString("color")
+    shape.background = try fields.optionalString("background")
+    shape.group = try fields.optionalString("group")
+    shape.isSmooth = fields.object["smooth"]?.boolValue ?? false
+    shape.from = try fields.optionalPoint("from")
+    shape.to = try fields.optionalPoint("to")
+    if let value = fields.object["rect"], !value.isNull {
+      let numbers = try fields.numbers("rect", count: 4)
+      shape.rect = ImageRect(x0: numbers[0], y0: numbers[1], x1: numbers[2], y1: numbers[3])
+    }
+    if let value = fields.object["points"], !value.isNull {
+      guard let pairs = value.arrayValue else {
+        throw .invalid(tool: fields.tool, field: "points", reason: "must be a list of [x, y]")
+      }
+      var points: [ImagePoint] = []
+      for pair in pairs {
+        guard let numbers = pair.arrayValue?.compactMap(\.doubleValue), numbers.count == 2 else {
+          throw .invalid(tool: fields.tool, field: "points", reason: "must be a list of [x, y]")
+        }
+        points.append(ImagePoint(x: numbers[0], y: numbers[1]))
+      }
+      shape.points = points
+    }
+    if let problem = shape.problem {
+      throw .invalid(tool: fields.tool, field: "shapes", reason: problem)
+    }
+    return shape
+  }
+
+  /// The JSON a model would send for this action. Inverse of `decode`. Used by mocks, the training
+  /// set and few-shot examples.
+  public static func encodeInput(_ action: AgentAction) -> JSONValue {
+    var object: [String: JSONValue] = [:]
+    func set(_ key: String, _ point: ImagePoint?) {
+      if let point { object[key] = .array([number(point.x), number(point.y)]) }
+    }
+    func set(_ modifiers: KeyModifiers) {
+      if !modifiers.isEmpty { object["text"] = .string(modifiers.names.joined(separator: "+")) }
+    }
+    switch action {
+    case .computer(let action):
+      switch action {
+      case .screenshot, .leftMouseDown, .leftMouseUp, .cursorPosition: break
+      case .zoom(let region):
+        object["region"] = .array(
+          [region.x0, region.y0, region.x1, region.y1].map { number($0) })
+      case .leftClick(let at, let modifiers), .rightClick(let at, let modifiers),
+        .middleClick(let at, let modifiers), .doubleClick(let at, let modifiers),
+        .tripleClick(let at, let modifiers):
+        set("coordinate", at)
+        set(modifiers)
+      case .leftClickDrag(let from, let to, let modifiers):
+        set("start_coordinate", from)
+        set("coordinate", to)
+        set(modifiers)
+      case .mouseMove(let to): set("coordinate", to)
+      case .scroll(let direction, let amount, let at, let modifiers):
+        object["scroll_direction"] = .string(direction.rawValue)
+        object["scroll_amount"] = .int(amount)
+        set("coordinate", at)
+        set(modifiers)
+      case .type(let text): object["text"] = .string(text)
+      case .key(let chord, let count):
+        object["text"] = .string(chord)
+        if count != 1 { object["repeat"] = .int(count) }
+      case .holdKey(let chord, let duration):
+        object["text"] = .string(chord)
+        object["duration"] = number(duration.seconds)
+      case .wait(let duration): object["duration"] = number(duration.seconds)
+      }
+    case .annotate(let request):
+      object["shapes"] = .array(request.shapes.map(encodeShape))
+      if request.replace { object["replace"] = true }
+    case .editDrawing(let edit):
+      if let names = edit.names { object["names"] = .array(names.map { .string($0) }) }
+      if edit.moveX != 0 || edit.moveY != 0 {
+        object["move"] = .array([number(edit.moveX), number(edit.moveY)])
+      }
+      set("to", edit.center)
+      if edit.scale != 1 { object["scale"] = number(edit.scale) }
+      if edit.degrees != 0 { object["rotate"] = number(edit.degrees) }
+      if let color = edit.color { object["color"] = .string(color) }
+      if let fill = edit.fill { object["fill"] = .string(fill) }
+      if edit.around != 0 || edit.tilt != 0 {
+        object["turn"] = .array([number(edit.around), number(edit.tilt)])
+      }
+      if let spins = edit.spins { object["spin"] = .bool(spins) }
+    case .quitSelf: break
+    case .changeVolume(let change):
+      switch change {
+      case .to(let percent): object["percent"] = .int(percent)
+      case .by(let points): object["change"] = .int(points)
+      case .muted(let isMuted): object["muted"] = .bool(isMuted)
+      }
+    case .draw(let request):
+      object["name"] = .string(request.name)
+      object["svg"] = .string(request.svg)
+      if let rect = request.rect {
+        object["rect"] = .array([rect.x0, rect.y0, rect.x1, rect.y1].map { number($0) })
+      }
+      if request.isAddition { object["add"] = .bool(true) }
+    case .showModel(let request):
+      object["name"] = .string(request.name)
+      object["parts"] = .array(request.parts.map(encodePart))
+      set("at", request.center)
+      if let size = request.size { object["size"] = number(size) }
+      if request.around != nil || request.tilt != nil {
+        object["turn"] = .array([number(request.around ?? 30), number(request.tilt ?? 20)])
+      }
+      if request.isSpinning { object["spin"] = .bool(true) }
+    case .clearAnnotations(let ids):
+      if let ids { object["ids"] = .array(ids.map { .string($0.rawValue) }) }
+    case .requestReview(let review):
+      object["summary"] = .string(review.summary)
+      object["action_kind"] = .string(review.kind.rawValue)
+      object["target_description"] = .string(review.targetDescription)
+    case .say(let text): object["text"] = .string(text)
+    case .askUser(let question): object["question"] = .string(question)
+    case .openApp(let name): object["name_or_bundle_id"] = .string(name)
+    case .openURL(let url): object["url"] = .string(url)
+    case .axPress(let id): object["element_id"] = .string(id.rawValue)
+    case .axSetValue(let id, let text):
+      object["element_id"] = .string(id.rawValue)
+      object["text"] = .string(text)
+    case .switchDisplay(let index): object["display_index"] = .int(index)
+    case .taskDone(let summary): object["summary"] = .string(summary)
+    case .findFiles(let query):
+      object["query"] = .string(query.text)
+      if query.kind != .any { object["kind"] = .string(query.kind.rawValue) }
+      if let days = query.withinDays { object["within_days"] = .int(days) }
+      if let folder = query.folder { object["folder"] = .string(folder) }
+    case .revealInFinder(let path): object["path"] = .string(path)
+    case .attachFile(let path, let at):
+      object["path"] = .string(path)
+      set("coordinate", at)
+    case .askModel(let question, let context):
+      object["question"] = .string(question)
+      if let context { object["context"] = .string(context) }
+    }
+    return .object(object)
+  }
+
+  private static func encodeShape(_ shape: AnnotationShape) -> JSONValue {
+    var object: [String: JSONValue] = ["kind": .string(shape.kind.rawValue)]
+    func pair(_ point: ImagePoint) -> JSONValue { .array([number(point.x), number(point.y)]) }
+    if let id = shape.id { object["id"] = .string(id.rawValue) }
+    if let text = shape.text { object["text"] = .string(text) }
+    if let color = shape.color { object["color"] = .string(color) }
+    if let background = shape.background { object["background"] = .string(background) }
+    if let from = shape.from { object["from"] = pair(from) }
+    if let to = shape.to { object["to"] = pair(to) }
+    if let rect = shape.rect {
+      object["rect"] = .array([rect.x0, rect.y0, rect.x1, rect.y1].map { number($0) })
+    }
+    if let points = shape.points { object["points"] = .array(points.map(pair)) }
+    if let group = shape.group { object["group"] = .string(group) }
+    if shape.isSmooth { object["smooth"] = .bool(true) }
+    return .object(object)
+  }
+
+  /// Whole numbers are written without a fraction, as models do.
+  private static func number(_ value: Double) -> JSONValue {
+    value == value.rounded() && abs(value) < 1e15 ? .int(Int(value)) : .double(value)
+  }
+
+  private struct Fields {
+    var tool: String
+    var object: [String: JSONValue]
+
+    func string(_ key: String, allowsEmpty: Bool = false) throws(ToolInputError) -> String {
+      guard let value = object[key], !value.isNull else { throw .missing(tool: tool, field: key) }
+      guard let text = value.stringValue else {
+        throw .invalid(tool: tool, field: key, reason: "must be text")
+      }
+      guard allowsEmpty || !text.isEmpty else {
+        throw .invalid(tool: tool, field: key, reason: "must not be empty")
+      }
+      return text
+    }
+
+    /// Nil when the field is absent, null or empty.
+    func optionalString(_ key: String) throws(ToolInputError) -> String? {
+      guard let value = object[key], !value.isNull else { return nil }
+      guard let text = value.stringValue else {
+        throw .invalid(tool: tool, field: key, reason: "must be text")
+      }
+      return text.isEmpty ? nil : text
+    }
+
+    func int(_ key: String) throws(ToolInputError) -> Int {
+      guard let value = try optionalInt(key) else { throw .missing(tool: tool, field: key) }
+      return value
+    }
+
+    func optionalInt(_ key: String) throws(ToolInputError) -> Int? {
+      guard let value = object[key], !value.isNull else { return nil }
+      guard let number = value.intValue else {
+        throw .invalid(tool: tool, field: key, reason: "must be a number")
+      }
+      return number
+    }
+
+    func numbers(_ key: String, count: Int) throws(ToolInputError) -> [Double] {
+      guard let value = object[key], !value.isNull else { throw .missing(tool: tool, field: key) }
+      guard let numbers = value.arrayValue?.compactMap(\.doubleValue), numbers.count == count,
+        value.arrayValue?.count == count
+      else {
+        throw .invalid(tool: tool, field: key, reason: "must be a list of \(count) numbers")
+      }
+      return numbers
+    }
+
+    func point(_ key: String) throws(ToolInputError) -> ImagePoint {
+      let numbers = try numbers(key, count: 2)
+      return ImagePoint(x: numbers[0], y: numbers[1])
+    }
+
+    func optionalPoint(_ key: String) throws(ToolInputError) -> ImagePoint? {
+      guard let value = object[key], !value.isNull else { return nil }
+      return try point(key)
+    }
+
+    /// Clicks and scrolls carry held modifiers in `text`.
+    func modifiers() throws(ToolInputError) -> KeyModifiers {
+      guard let names = try optionalString("text") else { return [] }
+      guard let modifiers = KeyModifiers(names: names) else {
+        throw .invalid(
+          tool: tool, field: "text", reason: "must be shift, ctrl, alt or super, joined by +")
+      }
+      return modifiers
+    }
+
+    func duration(_ key: String) throws(ToolInputError) -> Duration {
+      guard let value = object[key], !value.isNull else { throw .missing(tool: tool, field: key) }
+      guard let seconds = value.doubleValue, seconds >= 0, seconds.isFinite else {
+        throw .invalid(tool: tool, field: key, reason: "must be a number of seconds")
+      }
+      return min(.seconds(seconds), ToolCodec.maximumDuration)
+    }
+  }
+}

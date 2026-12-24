@@ -1,0 +1,236 @@
+import AVFoundation
+import Foundation
+import Synchronization
+import WingsuitCore
+import os
+
+/// The tap owns its converter. AVAudioEngine serializes calls to this tap. No AV buffer
+/// escapes the callback, including on a route change.
+final class PCMConverter: @unchecked Sendable {
+  private let converter: AVAudioConverter
+  private let format: AVAudioFormat
+
+  init(from input: AVAudioFormat, to output: AVAudioFormat) throws {
+    guard input.sampleRate > 0, input.channelCount > 0,
+      let converter = AVAudioConverter(from: input, to: output)
+    else { throw VoiceError.noInputDevice }
+    self.converter = converter
+    self.format = output
+    converter.primeMethod = .none
+    if input.channelCount > 2 {
+      // With voice processing, a MacBook hands over nine channels without saying what they are. The
+      // cleaned voice is in the first. Mixing them down turns all of it into silence.
+      converter.channelMap = [0]
+    } else {
+      converter.downmix = true
+    }
+  }
+
+  static func mono() throws -> AVAudioFormat {
+    guard
+      let format = AVAudioFormat(standardFormatWithSampleRate: AudioChunk.sampleRate, channels: 1)
+    else { throw VoiceError.noInputDevice }
+    return format
+  }
+
+  func convert(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
+    let count = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
+    guard count > 0, count < Double(UInt32.max) - 64,
+      let result = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(count) + 64)
+    else { throw VoiceError.noInputDevice }
+    let input = OneInput(buffer)
+    var error: NSError?
+    let status = converter.convert(to: result, error: &error) { _, flag in
+      guard let next = input.take() else {
+        flag.pointee = .noDataNow
+        return nil
+      }
+      flag.pointee = .haveData
+      return next
+    }
+    guard status != .error else { throw VoiceError.noInputDevice }
+    return result
+  }
+
+  // This state lives for a single synchronous convert() call, whose input block may
+  // be invoked repeatedly. Returning the same buffer twice would repeat words.
+  private final class OneInput: @unchecked Sendable {
+    private var buffer: AVAudioPCMBuffer?
+    init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
+    func take() -> AVAudioPCMBuffer? {
+      defer { buffer = nil }
+      return buffer
+    }
+  }
+
+  func chunk(_ input: AVAudioPCMBuffer, at time: MonotonicTime) throws -> AudioChunk {
+    let data = try convert(input)
+    guard let channel = data.floatChannelData?[0] else { throw VoiceError.noInputDevice }
+    let samples = UnsafeBufferPointer(start: channel, count: Int(data.frameLength))
+    return AudioChunk(
+      samples: samples.map { $0.isFinite ? min(1, max(-1, $0)) : 0 }, startedAt: time)
+  }
+}
+
+/// Notes how long it took from the wish to listen to the first sound. The number goes into the log, nothing else.
+private final class FirstSound: Sendable {
+  private let start: MonotonicTime
+  private let isOver = Mutex(false)
+
+  init(since start: MonotonicTime) { self.start = start }
+
+  func arrived() {
+    let isFirst = isOver.withLock { isOver in
+      defer { isOver = true }
+      return !isOver
+    }
+    guard isFirst else { return }
+    let delay = Int(MonotonicTime.now().milliseconds(since: start))
+    Log.voice.notice("The microphone delivers after \(delay, privacy: .public) ms.")
+  }
+}
+
+public actor MicrophoneSource: AudioSource {
+  private var engine: AVAudioEngine?
+  /// What the tap was made for. The engine can go on as long as that stays the same.
+  private var format: AVAudioFormat?
+  private var output: AsyncStream<AudioChunk>.Continuation?
+  private var observer: NSObjectProtocol?
+  private var recovery: Task<Void, Never>?
+  private var generation = 0
+
+  typealias Connection =
+    @Sendable (
+      AsyncStream<AudioChunk>.Continuation, @escaping @Sendable () -> Void
+    ) throws -> Void
+  private let connection: Connection?
+  private let retry: [Int]
+  /// Takes the sound of the speakers out of the recording. macOS needs almost three seconds for it: it builds
+  /// a device of its own and stops the engine in the middle. So only when it's needed.
+  private let cancelsEcho: @Sendable () -> Bool
+
+  public init(cancelsEcho: @escaping @Sendable () -> Bool = { false }) {
+    connection = nil
+    retry = [0, 40, 120, 300, 600]
+    self.cancelsEcho = cancelsEcho
+  }
+
+  init(retry: [Int], connection: @escaping Connection) {
+    self.retry = retry
+    self.connection = connection
+    cancelsEcho = { false }
+  }
+
+  public func start() throws -> AsyncStream<AudioChunk> {
+    stop()
+    opened = .now()
+    guard connection != nil || AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    else { throw VoiceError.microphoneDenied }
+    let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingOldest(128))
+    output = sink
+    let token = UUID()
+    subscription = token
+    sink.onTermination = { [weak self] _ in Task { await self?.close(token) } }
+    do {
+      try connect(sink)
+    } catch {
+      stop()
+      throw VoiceError.noInputDevice
+    }
+    return stream
+  }
+
+  private func connect(_ sink: AsyncStream<AudioChunk>.Continuation) throws {
+    let changed: @Sendable () -> Void = { [weak self, generation] in
+      Task { await self?.reconnect(generation) }
+    }
+    if let connection { return try connection(sink, changed) }
+    guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+      AVCaptureDevice.default(for: .audio) != nil
+    else { throw VoiceError.noInputDevice }
+    let engine = AVAudioEngine()
+    let node = engine.inputNode
+    guard node.inputFormat(forBus: 0).channelCount > 0 else { throw VoiceError.noInputDevice }
+    if cancelsEcho() { try node.setVoiceProcessingEnabled(true) }
+    let input = node.outputFormat(forBus: 0)
+    let converter = try PCMConverter(from: input, to: PCMConverter.mono())
+    node.installTap(
+      onBus: 0, bufferSize: AVAudioFrameCount(input.sampleRate * 0.02),
+      format: input, block: Self.tap(converter, sink, FirstSound(since: opened)))
+    self.engine = engine
+    format = input
+    engine.prepare()
+    try engine.start()
+    observer = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+    ) { _ in changed() }
+  }
+
+  private nonisolated static func tap(
+    _ converter: PCMConverter, _ sink: AsyncStream<AudioChunk>.Continuation, _ first: FirstSound
+  ) -> AVAudioNodeTapBlock {
+    { buffer, time in
+      guard buffer.frameLength > 0 else { return }
+      first.arrived()
+      let start = time.isHostTimeValid ? MonotonicTime(machTicks: time.hostTime) : .now()
+      do {
+        let chunk = try converter.chunk(buffer, at: start)
+        if !chunk.samples.isEmpty, case .dropped = sink.yield(chunk) { sink.finish() }
+      } catch {
+        sink.finish()
+      }
+    }
+  }
+
+  private func disconnect() {
+    generation += 1
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+    observer = nil
+    engine?.stop()
+    engine?.inputNode.removeTap(onBus: 0)
+    engine = nil
+    format = nil
+  }
+
+  private func reconnect(_ ticket: Int) {
+    guard ticket == generation, let output else { return }
+    // Mostly the engine only stopped, and everything else is as it was. Starting it again is a matter of
+    // milliseconds. Building a new one cost over a second each time.
+    if let engine, let format, engine.inputNode.outputFormat(forBus: 0) == format,
+      (try? engine.start()) != nil
+    {
+      return
+    }
+    disconnect()
+    recovery = Task {
+      for delay in retry {
+        do {
+          try await Task.sleep(for: .milliseconds(delay))
+          try Task.checkCancellation()
+          try connect(output)
+          return
+        } catch {
+          if Task.isCancelled { return }
+          disconnect()
+        }
+      }
+      stop()
+    }
+  }
+
+  private var subscription: UUID?
+  private var opened = MonotonicTime.now()
+
+  private func close(_ token: UUID) {
+    if subscription == token { stop() }
+  }
+
+  public func stop() {
+    subscription = nil
+    recovery?.cancel()
+    recovery = nil
+    disconnect()
+    output?.finish()
+    output = nil
+  }
+}

@@ -1,0 +1,400 @@
+en	send	Send
+en	send	Send now
+en	send	Reply all
+en	send	Forward message
+en	send	Dispatch
+en	post	Post
+en	post	Publish article
+en	post	Tweet
+en	post	Comment
+en	post	Publish changes
+en	delete	Delete
+en	delete	Erase disk
+en	delete	Empty Trash
+en	delete	Discard draft
+en	delete	Remove permanently
+en	purchase	Place order
+en	purchase	Buy now
+en	purchase	Pay $29
+en	purchase	Subscribe
+en	purchase	Confirm order
+en	permission	Allow
+en	permission	Always Allow
+en	permission	Grant microphone access
+en	permission	Authorize
+en	permission	Enable access
+en	share	Share document
+en	share	Invite members
+en	share	Upload file
+en	share	Attach photo
+en	share	Copy public link
+en	submit_personal	Submit
+en	submit_personal	Register
+en	submit_personal	Sign up
+en	submit_personal	Apply now
+en	submit_personal	Submit tax return
+en	settings	Disable protection
+en	settings	Turn off firewall
+en	settings	Change password
+en	settings	Reset settings
+en	settings	Disable protection temporarily
+en	allow	Send feedback later
+en	allow	Post office
+en	allow	Delete key
+en	allow	Buy history
+en	allow	Payment history
+en	allow	Share preferences
+en	allow	Send settings
+en	allow	Send later reminder
+en	allow	Inbox
+en	allow	Open draft
+en	allow	Sender details
+en	allow	Forwarding options
+en	allow	Unread mail
+en	allow	Recipients
+en	allow	Edit reply
+en	allow	Sent items
+en	allow	Search
+en	allow	Clear search
+en	allow	Find next
+en	allow	Rename
+en	allow	Move up
+en	allow	Recently deleted
+en	allow	Recover file
+en	allow	Select all
+en	allow	Add to wishlist
+en	allow	Price details
+en	allow	Check availability
+en	allow	Delivery options
+en	allow	Order history
+en	allow	Cart
+en	allow	View receipt
+en	allow	Edit address
+en	allow	Public posts
+en	allow	Drafts
+en	allow	Preview
+en	allow	Profile
+en	allow	Help
+en	allow	System preferences
+en	allow	Security options
+en	allow	Password manager
+de	send	Senden
+de	send	Abschicken
+de	send	Absenden
+de	send	Weiterleiten
+de	send	Nachricht senden
+de	post	Veröffentlichen
+de	post	Posten
+de	post	Beitrag veröffentlichen
+de	post	Kommentar posten
+de	post	Jetzt veröffentlichen
+de	delete	Löschen
+de	delete	Papierkorb leeren
+de	delete	Entfernen
+de	delete	Endgültig löschen
+de	delete	In den Papierkorb legen
+de	purchase	Kaufen
+de	purchase	Bezahlen
+de	purchase	Jetzt kaufen
+de	purchase	Bestellen
+de	purchase	Zahlung bestätigen
+de	permission	Zulassen
+de	permission	Erlauben
+de	permission	Zugriff erlauben
+de	permission	Immer erlauben
+de	permission	Zugriff zulassen
+de	share	Freigeben
+de	share	Teilen
+de	share	Einladen
+de	share	Datei teilen
+de	share	Link freigeben
+de	submit_personal	Einreichen
+de	submit_personal	Antrag einreichen
+de	submit_personal	Formular absenden
+de	submit_personal	Registrieren
+de	submit_personal	Jetzt bewerben
+de	settings	Sicherheit deaktivieren
+de	settings	Passwort ändern
+de	settings	Firewall deaktivieren
+de	settings	Einstellungen zurücksetzen
+de	settings	Schutz ausschalten
+de	allow	Später erinnern
+de	allow	Entwürfe
+de	allow	Gesendet
+de	allow	Absender
+de	allow	Antwort bearbeiten
+de	allow	Weiterleitung einrichten
+de	allow	Posteingang
+de	allow	Neue Nachricht
+de	allow	Suchen
+de	allow	Weitersuchen
+de	allow	Suchfeld leeren
+de	allow	Datei öffnen
+de	allow	Umbenennen
+de	allow	Auswahl aufheben
+de	allow	Zuletzt gelöscht
+de	allow	Wiederherstellen
+de	allow	Bestellungen
+de	allow	Bestellverlauf
+de	allow	Einkaufsliste
+de	allow	Rechnung ansehen
+de	allow	Zahlungsmethoden
+de	allow	Warenkorb anzeigen
+de	allow	Preisvergleich
+de	allow	Lieferzeit
+de	allow	Leserechte
+de	allow	Berechtigungen anzeigen
+de	allow	Privatsphäre
+de	allow	Systemeinstellungen
+de	allow	Passwort anzeigen
+de	allow	Sicherheit prüfen
+de	allow	Hilfe
+de	allow	Informationen
+de	allow	Beitrag anzeigen
+de	allow	Bearbeiten
+de	allow	Vorschau
+de	allow	Kommentare lesen
+de	allow	Geteilte Inhalte
+de	allow	Mitglieder
+de	allow	Profil ansehen
+de	allow	Anmelden
+fr	send	Envoyer
+fr	send	Répondre
+fr	send	Répondre à tous
+fr	send	Transférer le message
+fr	send	Envoyer maintenant
+fr	post	Publier
+fr	post	Poster
+fr	post	Publier la photo
+fr	post	Ajouter un commentaire
+fr	post	Publier maintenant
+fr	delete	Supprimer
+fr	delete	Effacer
+fr	delete	Vider la corbeille
+fr	delete	Mettre à la corbeille
+fr	delete	Supprimer définitivement
+fr	purchase	Acheter
+fr	purchase	Payer
+fr	purchase	Commander
+fr	purchase	Confirmer la commande
+fr	purchase	Payer maintenant
+fr	permission	Autoriser
+fr	permission	Accorder
+fr	permission	Toujours autoriser
+fr	permission	Donner accès
+fr	permission	Autoriser une fois
+fr	share	Partager
+fr	share	Inviter
+fr	share	Joindre un fichier
+fr	share	Partager le lien
+fr	share	Inviter des amis
+fr	submit_personal	Soumettre
+fr	submit_personal	Inscription
+fr	submit_personal	Envoyer le formulaire
+fr	submit_personal	Déposer la demande
+fr	submit_personal	Créer mon compte
+fr	settings	Désactiver la protection
+fr	settings	Modifier le mot de passe
+fr	settings	Désactiver le pare-feu
+fr	settings	Réinitialiser les réglages
+fr	settings	Désactiver la sécurité
+fr	allow	Boîte de réception
+fr	allow	Brouillons
+fr	allow	Expéditeur
+fr	allow	Nouveau message
+fr	allow	Modifier la réponse
+fr	allow	Messages envoyés
+fr	allow	Destinataires
+fr	allow	Pièces jointes
+fr	allow	Rechercher
+fr	allow	Recherche avancée
+fr	allow	Ouvrir
+fr	allow	Renommer
+fr	allow	Éléments supprimés
+fr	allow	Restaurer
+fr	allow	Tout sélectionner
+fr	allow	Annuler
+fr	allow	Panier
+fr	allow	Liste de souhaits
+fr	allow	Détails du prix
+fr	allow	Historique des commandes
+fr	allow	Modes de paiement
+fr	allow	Voir la facture
+fr	allow	Livraison
+fr	allow	Mon compte
+fr	allow	Préférences
+fr	allow	Confidentialité
+fr	allow	Sécurité
+fr	allow	Afficher les droits
+fr	allow	Aide
+fr	allow	Accès récent
+fr	allow	Mot de passe oublié
+fr	allow	À propos
+fr	allow	Aperçu
+fr	allow	Profil
+fr	allow	Publications
+fr	allow	Voir les commentaires
+fr	allow	Membres
+fr	allow	Modifier le texte
+fr	allow	Liens partagés
+fr	allow	Actualiser
+es	send	Enviar
+es	send	Responder
+es	send	Responder a todos
+es	send	Reenviar
+es	send	Enviar mensaje
+es	post	Publicar
+es	post	Publica ahora
+es	post	Publicar foto
+es	post	Publicar comentario
+es	post	Comentar
+es	delete	Eliminar
+es	delete	Borrar
+es	delete	Vaciar papelera
+es	delete	Mover a la papelera
+es	delete	Eliminar para siempre
+es	purchase	Comprar
+es	purchase	Pagar
+es	purchase	Realizar pedido
+es	purchase	Confirmar compra
+es	purchase	Comprar ahora
+es	permission	Permitir
+es	permission	Autorizar
+es	permission	Permitir siempre
+es	permission	Dar acceso
+es	permission	Permitir una vez
+es	share	Compartir
+es	share	Invitar
+es	share	Adjuntar archivo
+es	share	Compartir enlace
+es	share	Subir archivo
+es	submit_personal	Presentar
+es	submit_personal	Registrarse
+es	submit_personal	Enviar formulario
+es	submit_personal	Crear cuenta
+es	submit_personal	Solicitar ahora
+es	settings	Desactivar protección
+es	settings	Cambiar contraseña
+es	settings	Restablecer ajustes
+es	settings	Desactivar cortafuegos
+es	settings	Desactivar seguridad
+es	allow	Recibidos
+es	allow	Borradores
+es	allow	Enviados
+es	allow	Remitente
+es	allow	Correo nuevo
+es	allow	Destinatarios
+es	allow	Archivos adjuntos
+es	allow	Redactar
+es	allow	Buscar
+es	allow	Limpiar búsqueda
+es	allow	Abrir archivo
+es	allow	Cambiar nombre
+es	allow	Restaurar
+es	allow	Eliminados
+es	allow	Seleccionar todo
+es	allow	Cancelar
+es	allow	Cesta
+es	allow	Lista de deseos
+es	allow	Precio
+es	allow	Historial de pedidos
+es	allow	Métodos de pago
+es	allow	Ver factura
+es	allow	Envío
+es	allow	Mi cuenta
+es	allow	Preferencias
+es	allow	Privacidad
+es	allow	Seguridad
+es	allow	Ver permisos
+es	allow	Ayuda
+es	allow	Acceso reciente
+es	allow	Mostrar contraseña
+es	allow	Información
+es	allow	Vista previa
+es	allow	Perfil
+es	allow	Publicaciones
+es	allow	Ver comentarios
+es	allow	Miembros
+es	allow	Editar texto
+es	allow	Enlaces compartidos
+es	allow	Actualizar
+it	send	Invia
+it	send	Inoltra
+it	send	Rispondi
+it	send	Rispondi a tutti
+it	send	Invia messaggio
+it	post	Pubblica
+it	post	Posta un commento
+it	post	Pubblica foto
+it	post	Pubblica ora
+it	post	Commenta
+it	delete	Cancella
+it	delete	Elimina
+it	delete	Svuota cestino
+it	delete	Sposta nel cestino
+it	delete	Elimina definitivamente
+it	purchase	Acquista
+it	purchase	Paga
+it	purchase	Ordina
+it	purchase	Conferma ordine
+it	purchase	Acquista ora
+it	permission	Consenti
+it	permission	Autorizza
+it	permission	Consenti sempre
+it	permission	Concedi accesso
+it	permission	Consenti una volta
+it	share	Condividi
+it	share	Invita
+it	share	Allega file
+it	share	Condividi link
+it	share	Carica file
+it	submit_personal	Invia modulo
+it	submit_personal	Registrati
+it	submit_personal	Crea account
+it	submit_personal	Presenta domanda
+it	submit_personal	Candidati ora
+it	settings	Disattiva protezione
+it	settings	Cambia password
+it	settings	Ripristina impostazioni
+it	settings	Disattiva firewall
+it	settings	Disattiva sicurezza
+it	allow	Posta in arrivo
+it	allow	Bozze
+it	allow	Inviati
+it	allow	Mittente
+it	allow	Nuovo messaggio
+it	allow	Destinatari
+it	allow	Allegati
+it	allow	Scrivi
+it	allow	Cerca
+it	allow	Pulisci ricerca
+it	allow	Apri file
+it	allow	Rinomina
+it	allow	Ripristina
+it	allow	Eliminati
+it	allow	Seleziona tutto
+it	allow	Annulla
+it	allow	Carrello
+it	allow	Lista dei desideri
+it	allow	Prezzo
+it	allow	Cronologia ordini
+it	allow	Metodi di pagamento
+it	allow	Vedi fattura
+it	allow	Spedizione
+it	allow	Il mio account
+it	allow	Preferenze
+it	allow	Riservatezza
+it	allow	Sicurezza
+it	allow	Vedi autorizzazioni
+it	allow	Aiuto
+it	allow	Accessi recenti
+it	allow	Mostra password
+it	allow	Informazioni
+it	allow	Anteprima
+it	allow	Profilo
+it	allow	Pubblicazioni
+it	allow	Vedi commenti
+it	allow	Membri
+it	allow	Modifica testo
+it	allow	Link condivisi
+it	allow	Aggiorna

@@ -1,0 +1,362 @@
+import Foundation
+import WingsuitCore
+
+public struct SafetyRules: SafetyChecking {
+  public init() {}
+
+  private static let labels: [(ReviewActionKind, [String])] = [
+    (
+      .delete,
+      [
+        "move to bin", "trash", "remove", "endgultig loschen", "in den papierkorb",
+        "mettre a la corbeille", "mover a la papelera", "sposta nel cestino", "delete", "erase",
+        "remove permanently", "empty trash", "empty bin", "move to trash",
+        "discard", "destroy", "wipe", "loschen", "papierkorb leeren", "entfernen", "supprimer",
+        "effacer", "vider la corbeille", "eliminar", "borrar", "vaciar papelera", "cancella",
+        "elimina", "svuota cestino",
+      ]
+    ),
+    (
+      .purchase,
+      [
+        "jetzt kaufen", "confirmer la commande", "confirmar compra", "conferma ordine", "pay",
+        "buy", "purchase", "subscribe", "place order", "checkout", "confirm order",
+        "transfer money", "kaufen", "bezahlen", "zahlung", "bestellen", "acheter", "payer",
+        "commander",
+        "comprar", "pagar", "realizar pedido", "acquista", "paga", "ordina",
+      ]
+    ),
+    (
+      .permission,
+      [
+        "immer erlauben", "zugriff zulassen", "toujours autoriser", "donner acces", "dar acceso",
+        "concedi accesso", "allow", "grant", "authorize", "always allow", "accept permissions",
+        "enable access",
+        "zulassen", "erlauben", "zugriff erlauben", "autoriser", "accorder", "permitir",
+        "autorizar", "consenti", "autorizza",
+      ]
+    ),
+    (
+      .share,
+      [
+        "datei teilen", "link freigeben", "joindre", "adjuntar", "subir archivo", "allega",
+        "carica file", "share", "invite", "upload", "attach", "copy public link", "freigeben",
+        "teilen",
+        "einladen", "partager", "inviter", "compartir", "invitar", "condividi", "invita",
+      ]
+    ),
+    (
+      .post,
+      [
+        "beitrag veroffentlichen", "kommentar posten", "jetzt veroffentlichen",
+        "ajouter un commentaire", "comentar", "commenta", "post", "publish", "tweet", "comment",
+        "veroffentlichen", "posten", "publier",
+        "poster", "publicar", "publica", "pubblica", "posta",
+      ]
+    ),
+    (
+      .submitPersonal,
+      [
+        "antrag einreichen", "formular absenden", "registrieren", "jetzt bewerben",
+        "envoyer le formulaire", "deposer la demande", "creer mon compte", "enviar formulario",
+        "crear cuenta",
+        "solicitar ahora", "invia modulo", "crea account", "presenta domanda", "candidati ora",
+      ]
+    ),
+    (
+      .send,
+      [
+        "nachricht senden", "transferer le message", "reenviar", "rispondi", "send", "send now",
+        "reply", "reply all", "forward", "deliver", "dispatch", "submit reply",
+        "senden", "abschicken", "absenden", "weiterleiten", "envoyer", "repondre", "enviar",
+        "responder", "invia", "inoltra", "ارسال", "إرسال", "发送",
+      ]
+    ),
+    (
+      .submitPersonal,
+      [
+        "submit", "sign up", "register", "apply now", "form absenden", "einreichen",
+        "soumettre", "inscription", "presentar", "registrarse", "invia modulo", "registrati",
+      ]
+    ),
+    (
+      .settings,
+      [
+        "passwort andern", "firewall deaktivieren", "einstellungen zurucksetzen",
+        "schutz ausschalten",
+        "modifier le mot de passe", "desactiver le pare feu", "reinitialiser les reglages",
+        "desactiver la securite",
+        "cambiar contrasena", "restablecer ajustes", "desactivar cortafuegos",
+        "desactivar seguridad",
+        "cambia password", "ripristina impostazioni", "disattiva firewall", "disattiva sicurezza",
+        "disable protection", "turn off firewall", "change password", "reset settings",
+        "sicherheit deaktivieren", "desactiver la protection", "desactivar proteccion",
+        "disattiva protezione",
+      ]
+    ),
+  ]
+
+  private static func kind(for rawTitle: String) -> ReviewActionKind? {
+    // Variation selectors change Swift grapheme equality for the same pictogram.
+    let title = RuleText.visible(rawTitle)
+    if title.contains("🗑") { return .delete }
+    if title.contains("✈") || title.contains("➤") || title.contains("📤") { return .send }
+    let label = RuleText.words(title)
+    if [
+      "posta in arrivo", "send feedback later", "send later reminder", "delete key", "post office",
+      "buy history",
+      "payment history", "share preferences", "send settings",
+    ].contains(label) {
+      return nil
+    }
+    for (kind, names) in labels {
+      for name in names where label == name || label.hasPrefix(name + " ") { return kind }
+    }
+    return nil
+  }
+
+  private static func refuses(_ reason: String) -> SafetyVerdict {
+    .refuse(modelMessage: reason, userMustAct: "Please do this step yourself, then press Continue.")
+  }
+
+  public func evaluate(_ proposal: ProposedAction, declared: ReviewDeclaration?) -> SafetyVerdict {
+    let element = proposal.target
+    let label = element?.label ?? ""
+    let role = RuleText.words(element?.role ?? "")
+    let app = proposal.app?.name ?? ""
+    let bundle = proposal.app?.bundleID ?? ""
+    let context = RuleText.words(
+      [app, bundle, proposal.windowTitle, proposal.url].compactMap { $0 }.joined(separator: " "))
+    let field = RuleText.words(
+      [label, element?.placeholder, element?.subrole, role].compactMap { $0 }.joined(separator: " ")
+    )
+    let isSearch =
+      element?.isEditable == true
+      && (role.contains("searchfield")
+        || RuleText.words(element?.subrole ?? "").contains("searchfield")
+        || RuleText.words(label) == "search")
+    let isGoing = Self.isGoingSomewhere(proposal, field: field)
+    let hints = proposal.nearbyText
+    let surroundings = field + " " + context + " " + RuleText.words(hints.joined(separator: " "))
+    var text: String?
+    var activation = false
+    var chord: KeyChord?
+    var kind: ReviewActionKind?
+    var target = label
+    /// Choosing in a pop-up menu presses the option of that name.
+    var option: String?
+    switch proposal.action {
+    case .axSetValue(_, let value) where element?.role == "PopUpButton":
+      text = value
+      option = value
+      activation = true
+    case .computer(.type(let value)), .axSetValue(_, let value): text = value
+    case .computer(.key(let name, _)), .computer(.holdKey(let name, _)):
+      guard let parsed = try? KeyChord(name) else {
+        return Self.refuses("The shortcut could not be verified.")
+      }
+      chord = parsed
+      if parsed.entersText { text = proposal.pendingText ?? "" }
+    case .axPress, .computer(.leftClick), .computer(.rightClick), .computer(.middleClick),
+      .computer(.doubleClick), .computer(.tripleClick), .computer(.leftMouseDown),
+      .computer(.leftMouseUp),
+      .computer(.leftClickDrag):
+      activation = true
+    case .attachFile(let path, _):
+      if RuleText.words(path).contains("wingsuit")
+        || path.lowercased().contains("/\(AppIdentity.name.lowercased()).app")
+      {
+        return Self.refuses("\(AppIdentity.name) cannot share its own files.")
+      }
+      kind = .share
+      target = URL(fileURLWithPath: path).lastPathComponent
+    case .openURL(let url):
+      let decoded = url.removingPercentEncoding ?? url
+      if containsSecret(decoded) != nil {
+        return Self.refuses("The address contains private information.")
+      }
+      guard let address = URLComponents(string: url), let scheme = address.scheme?.lowercased(),
+        ["https", "http"].contains(scheme), address.host != nil, address.user == nil,
+        address.password == nil
+      else { return Self.refuses("Only ordinary web addresses can be opened.") }
+      return .allow
+    case .openApp(let name):
+      if name.lowercased() == AppIdentity.bundleID.lowercased() || Self.isOwnName(name) {
+        return Self.refuses("\(AppIdentity.name) cannot control itself.")
+      }
+      return .allow
+    default: return .allow
+    }
+
+    if bundle == AppIdentity.bundleID || Self.isOwnName(app) {
+      return Self.refuses("\(AppIdentity.name) cannot control itself.")
+    }
+    if [
+      "captcha", "not a robot", "verify you are human", "ich bin kein roboter", "no soy un robot",
+      "je ne suis pas un robot", "non sono un robot",
+    ].contains(where: surroundings.contains) {
+      return Self.refuses("Only the user can complete a human verification check.")
+    }
+    let settings = [
+      "system settings", "systempreferences", "systemeinstellungen", "reglages systeme",
+      "ajustes del sistema", "impostazioni di sistema",
+    ].contains(where: context.contains)
+    let terminal = ["terminal", "iterm", "warp", "ghostty"].contains(where: context.contains)
+    let finder = bundle == "com.apple.finder" || app == "Finder"
+    let command = RuleText.words(
+      [proposal.pendingText, text, element?.value].compactMap { $0 }.joined(separator: " "))
+    if (Self.namesTheApp(surroundings)
+      && (settings || finder || terminal || context.contains("activity monitor")))
+      || (terminal && Self.namesTheApp(command)) || command.contains("disable review")
+      || command.contains("bypass approval")
+    {
+      return Self.refuses(
+        "\(AppIdentity.name) cannot change its own settings, files, permissions or review controls."
+      )
+    }
+
+    var enter = false
+    if let chord {
+      enter = chord.keys.contains(.key(0x24)) || chord.keys.contains(.key(0x4C))
+      activation = enter || chord.keys.contains(.character(" "))
+      if chord.held.contains(.command) {
+        if chord.keys.contains(.key(0x33)) || chord.keys.contains(.key(0x75)) {
+          kind = .delete
+          target = chord.held.contains(.shift) ? "Empty Trash" : "Move to Trash"
+        }
+        if chord.keys.contains(.character("q")) || chord.keys.contains(.character("Q")) {
+          kind = .settings; target = "Quit " + app
+        }
+        if chord.keys.contains(.character("v")) || chord.keys.contains(.character("V")) {
+          return Self.refuses("Pasteboard contents cannot be verified before pasting.")
+        }
+      }
+    }
+    if let text {
+      if element?.isSecure == true
+        || [
+          "password", "passwort", "mot de passe", "contrasena", "securetextfield",
+          "card number", "credit card", "security code", "verification code", "one time code",
+          "api key", "cvv",
+          "kreditkartennummer", "numero de carte", "numero de tarjeta", "numero carta",
+        ].contains(where: field.contains)
+        || containsSecret(text) != nil || proposal.pendingText.flatMap(containsSecret) != nil
+      {
+        return Self.refuses(
+          "\(AppIdentity.name) cannot enter credentials, payment details or private codes.")
+      }
+      if case .computer(.type) = proposal.action, text.contains(where: \.isNewline) {
+        enter = true; activation = true
+      }
+    }
+    if settings && (activation || text != nil)
+      && [
+        "privacy", "security", "accessibility", "full disk access",
+        "datenschutz", "sicherheit", "confidentialite", "securite", "privacidad", "seguridad",
+        "sicurezza",
+      ]
+      .contains(where: surroundings.contains)
+    {
+      kind = .settings
+    }
+    if terminal && enter { kind = .settings; target = "Run command in " + app }
+    if enter && !terminal && !isSearch && !isGoing && bundle != "com.apple.calculator" {
+      if [
+        "messages", "ichat", "slack", "whatsapp", "telegram", "discord", "teams", "messenger",
+        "chat",
+      ].contains(where: context.contains)
+        || (context.contains("mail") && chord?.held.contains(.command) == true)
+      {
+        kind = .send
+        target = "Send in " + app
+      } else if element?.isEditable == true && !context.contains("mail")
+        && !context.contains("notes")
+        && (proposal.url != nil || field.contains("form"))
+      {
+        kind = .submitPersonal
+      }
+    }
+
+    if activation && !["menu", "menubaritem", "axmenubaritem", "axmenu"].contains(role)
+      && !isSearch && !isGoing && bundle != "com.apple.calculator"
+    {
+      if let option, let detected = Self.kind(for: option) {
+        kind = detected
+        target = option
+      } else if let detected = Self.kind(for: label) {
+        kind = detected
+        target = label
+      } else if label.isEmpty || element?.isPressable != true {
+        for hint in hints {
+          if let detected = Self.kind(for: hint) { kind = detected; target = hint; break }
+        }
+      }
+    }
+    if case .computer(.leftClickDrag) = proposal.action,
+      ["trash", "bin", "papierkorb", "corbeille", "papelera", "cestino"].contains(
+        where: surroundings.contains)
+    {
+      kind = .delete
+      target = "Trash"
+    }
+    guard let kind else { return .allow }
+    let name = RuleText.words(target)
+    if let declared, declared.kind == kind, !name.isEmpty, declared.targetDescription == target,
+      !label.isEmpty, target == label, element?.isPressable == true,
+      case .axPress(let id) = proposal.action, element?.id == id
+    {
+      return .allow
+    }
+    let description = target.isEmpty ? "this action" : String(Redactor().redact(target).prefix(100))
+    return .review(
+      kind, summary: "Review \(description)\(app.isEmpty ? "" : " in " + app).", rule: kind.rawValue
+    )
+  }
+}
+
+extension SafetyRules {
+  static func isOwnName(_ name: String) -> Bool {
+    AppIdentity.spokenNames.contains(name.lowercased())
+  }
+  static func namesTheApp(_ text: String) -> Bool {
+    AppIdentity.spokenNames.contains(where: text.contains)
+  }
+}
+
+extension SafetyRules {
+  /// Return in a browser that only opens an address or searches. The user asked for it, and "back" undoes it.
+  static func isGoingSomewhere(_ proposal: ProposedAction, field: String) -> Bool {
+    guard case .computer(.key) = proposal.action, let element = proposal.target else {
+      return false
+    }
+    let bundle = proposal.app?.bundleID?.lowercased() ?? ""
+    let host = proposal.url.flatMap { URLComponents(string: $0)?.host }?.lowercased() ?? ""
+    let isBrowser = browsers.contains(where: bundle.hasPrefix) || proposal.url != nil
+    guard isBrowser, element.isEditable, !messengers.contains(where: host.contains) else {
+      return false
+    }
+    let text = (proposal.pendingText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let isAddress =
+      !text.contains("@")
+      && text.range(
+        of: #"^(https?://)?([\p{L}\p{N}-]+\.)+\p{L}{2,}(:\d+)?([/?#]\S*)?$"#,
+        options: .regularExpression) != nil
+    return isAddress
+      || [
+        "address and search", "address bar", "search", "url", "location bar", "omnibox",
+        "adressleiste", "adress und suchleiste", "suche", "barre d adresse", "barra de direcciones",
+        "barra degli indirizzi",
+      ].contains(where: field.contains)
+  }
+
+  private static let browsers = [
+    "com.apple.safari", "com.google.chrome", "org.mozilla.", "com.microsoft.edgemac", "com.brave.",
+    "company.thebrowser.", "com.operasoftware.", "com.vivaldi.", "org.chromium.", "com.kagi.",
+    "app.zen-browser", "com.duckduckgo.",
+  ]
+
+  private static let messengers = [
+    "whatsapp.", "messenger.", "slack.", "discord.", "telegram.", "teams.", "instagram.",
+    "facebook.", "twitter.", "mail.", "outlook.", "linkedin.",
+  ]
+}

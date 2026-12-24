@@ -1,0 +1,367 @@
+import os
+import Foundation
+import Synchronization
+import WingsuitCore
+
+/// Owns the logical listening session. A muted session keeps its place in the UI,
+/// but owns neither a live microphone nor an in-flight recognition stream.
+public actor VoiceController: VoiceControlling {
+  private struct Status: Sendable {
+    var listening = false
+    var muted = false
+  }
+  private let settings: any SettingsStoring
+  private let source: any AudioSource
+  private let preferred: (any SpeechEngine)?
+  private let system: any SpeechEngine
+  private let speaker: any SpeechSynthesizing
+  private let notice: @Sendable (String) -> Void
+  private let feed = Broadcaster<VoiceEvent>()
+  private nonisolated let status = Mutex(Status())
+  private var engine: (any SpeechEngine)?
+  private var selection: SpeechEngineKind?
+  private var warming: Task<any SpeechEngine, any Error>?
+  private var generation = 0
+  private var requested = false
+  private var opening: Task<AsyncStream<AudioChunk>, any Error>?
+  private var closing: Task<Void, Never>?
+  private var capture: Task<Void, Never>?
+  private var recognition: Task<Void, Never>?
+  private var streamID: Int?
+  private var utterance = 0
+  private var reply = 0
+  private var speaking = false
+  private var filter = ReplyFilter()
+  private var onset = Interruption()
+  private var finalSeen = false
+  private var recovering = false
+  private var context = SpokenContext()
+  private let isCommon: @MainActor @Sendable (String) -> Bool
+  private let own: OwnVoice?
+
+  public init(
+    settings: any SettingsStoring, source: (any AudioSource)? = nil,
+    parakeet: (any SpeechEngine)? = ParakeetEngine(),
+    system: any SpeechEngine = SystemSpeechEngine(),
+    synthesizer: any SpeechSynthesizing = Synthesizer(),
+    own: OwnVoice? = nil,
+    isCommon: @escaping @MainActor @Sendable (String) -> Bool = { _ in false },
+    notice: @escaping @Sendable (String) -> Void = { _ in
+      Log.voice.notice("Using installed system speech.")
+    }
+  ) {
+    self.settings = settings
+    // Only somebody who has answers read out needs them taken out of the recording again.
+    self.source =
+      source ?? MicrophoneSource(cancelsEcho: { [settings] in settings.current.spokenReplies })
+    self.preferred = parakeet
+    self.system = system
+    speaker = synthesizer
+    self.isCommon = isCommon
+    self.own = own
+    self.notice = notice
+  }
+
+  public nonisolated var isListening: Bool { status.withLock { $0.listening } }
+  public nonisolated var isMuted: Bool { status.withLock { $0.muted } }
+  public nonisolated func events() -> AsyncStream<VoiceEvent> { feed.subscribe() }
+
+  public func expect(_ context: SpokenContext) async { self.context = context }
+
+  public func finishSentence() async { (engine as? ParakeetEngine)?.finishSentence() }
+
+  public func prepare() async throws {
+    if settings.current.voiceProfile != nil { Task { [own] in try? await own?.prepare() } }
+    let choice = settings.current.speechEngine
+    if let warming {
+      engine = try await warming.value
+      return
+    }
+    if selection == choice, let engine {
+      if engine.info.kind == choice || isListening { return }
+      guard let preferred, await preferred.isInstalled else { return }
+    }
+    let job = Task { [preferred, system, notice] () throws -> any SpeechEngine in
+      if choice == .parakeet, let preferred {
+        do {
+          if let local = preferred as? ParakeetEngine {
+            try await local.prepareInstalled()
+          } else {
+            guard await preferred.isInstalled else { throw VoiceError.modelNotInstalled }
+            try await preferred.prepare { _ in }
+          }
+          return preferred
+        } catch {
+          await preferred.unload()
+          try Task.checkCancellation()
+        }
+      }
+      try await system.prepare { _ in }
+      if choice == .parakeet {
+        notice("Parakeet is unavailable. Using system speech.")
+      }
+      return system
+    }
+    warming = job
+    defer { warming = nil }
+    engine = try await job.value
+    selection = choice
+  }
+
+  public func startListening() async throws {
+    if isListening || requested { return }
+    requested = true
+    generation += 1
+    let ticket = generation
+    do {
+      try await prepare()
+      try Task.checkCancellation()
+      guard ticket == generation else { return }
+      if isMuted { return listening(true) }
+      try await begin(ticket)
+    } catch {
+      guard ticket == generation else { return }
+      if error is CancellationError {
+        await stopListening()
+        throw error
+      }
+      let failure = error as? VoiceError ?? .engineFailed("Could not start voice input.")
+      await fail(failure)
+      throw failure
+    }
+  }
+
+  private func begin(_ ticket: Int) async throws {
+    await closing?.value
+    guard generation == ticket else { return }
+    guard let engine else { throw VoiceError.modelNotInstalled }
+    if let engine = engine as? ParakeetEngine {
+      let settings = settings.current
+      engine.hearsOnlyNearVoice = settings.hearsOnlyNearVoice
+      engine.ownVoice =
+        settings.hearsOnlyOwnVoice
+        ? own.flatMap { own in
+          settings.voiceProfile.map { (own, $0) }
+        } : nil
+    }
+    let start = Task { [source] in try await source.start() }
+    opening = start
+    let audio = try await start.value
+    guard generation == ticket else { return }
+    opening = nil
+    try Task.checkCancellation()
+    let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingOldest(256))
+    listening(true)
+    streamID = nil
+    finalSeen = false
+    onset = Interruption()
+    recognition = Task { [weak self] in
+      do {
+        for try await event in engine.transcribe(stream) {
+          guard !Task.isCancelled else { return }
+          await self?.receive(event, ticket)
+        }
+        await self?.ended(ticket, error: nil)
+      } catch {
+        await self?.ended(
+          ticket, error: error as? VoiceError ?? .engineFailed("Recognition stopped."))
+      }
+    }
+    capture = Task { [weak self] in
+      defer { sink.finish() }
+      var meter = SoundMeter()
+      for await frame in audio {
+        guard !Task.isCancelled else { return }
+        for slice in frame.frames(of: 320) {
+          await self?.inspect(slice, sound: meter.measure(slice), ticket)
+        }
+        guard !Task.isCancelled else { return }
+        if case .dropped = sink.yield(frame) {
+          await self?.ended(ticket, error: .engineFailed("Voice input fell behind. Try again."))
+          return
+        }
+      }
+    }
+  }
+
+  private func inspect(_ frame: AudioChunk, sound: SoundMeter.Reading?, _ ticket: Int) async {
+    guard generation == ticket else { return }
+    if let sound {
+      feed.send(.level(sound.level))
+      if let pitch = sound.pitch { feed.send(.pitch(pitch)) }
+    }
+    if onset.detect(frame, speaking: speaking) { await interrupt(ticket) }
+  }
+
+  private func interrupt(_ ticket: Int) async {
+    guard speaking else { return }
+    await stopSpeaking()
+    if ticket == generation { feed.send(.bargeIn) }
+  }
+
+  private func receive(_ event: SpeechEvent, _ ticket: Int) async {
+    guard generation == ticket, !isMuted else { return }
+    switch event {
+    case .speechStarted(let time):
+      filter.speechStarted(at: time)
+      await interrupt(ticket)
+      guard generation == ticket else { return }
+      feed.send(.speechStarted(at: time))
+    case .speechEnded(let time):
+      feed.send(.speechEnded(at: time))
+    case .transcript(var update):
+      if streamID != update.utterance {
+        streamID = update.utterance
+        utterance += 1
+        finalSeen = false
+      }
+      guard !finalSeen else { return }
+      finalSeen = update.isFinal
+      guard filter.allows(update) else { return }
+      update.utterance = utterance
+      let vocabulary = Vocabulary.ofUser(settings.current)
+      update.stableText = vocabulary.corrected(update.stableText)
+      update.volatileText = vocabulary.corrected(update.volatileText)
+      update = await understood(update)
+      guard generation == ticket else { return }
+      if update.isFinal, let end = update.speechEndedAt, update.at >= end {
+        // The wait is on purpose. What counts is how late the text is after it.
+        let due = min(end + Endpoint.patience(after: update.text), update.at)
+        LatencyRecorder.shared.record(.speechEndToFinal, from: due, to: update.at)
+      }
+      feed.send(.transcript(update))
+    }
+  }
+
+  /// Reads the words with the screen in mind. "It prove" with a card open is "Approve", in the box as well.
+  private func understood(_ update: TranscriptUpdate) async -> TranscriptUpdate {
+    let (context, isCommon) = (context, isCommon)
+    guard context != SpokenContext() else { return update }
+    return await MainActor.run {
+      var update = update
+      if context.isDeciding, let answer = SpokenContext.answer(in: update.text) {
+        update.stableText = answer
+        update.volatileText = ""
+      } else {
+        update.stableText = context.read(update.stableText, isCommon: isCommon)
+        update.volatileText = context.read(update.volatileText, isCommon: isCommon)
+      }
+      return update
+    }
+  }
+
+  private func ended(_ ticket: Int, error: VoiceError?) async {
+    guard ticket == generation else { return }
+    if let error {
+      guard engine?.info.kind == .parakeet, !recovering else { return await fail(error) }
+      recovering = true
+      Task { await self.recover(ticket) }
+      return
+    }
+    if source is MicrophoneSource { return await fail(.noInputDevice) }
+    await stopListening()
+  }
+
+  private func recover(_ ticket: Int) async {
+    defer { recovering = false }
+    guard generation == ticket else { return }
+    await closeInput()
+    guard ticket + 1 == generation else { return }
+    await preferred?.unload()
+    do {
+      try await system.prepare { _ in }
+      guard ticket + 1 == generation else { return }
+      engine = system
+      notice("Recognition stopped. Using system speech. Please repeat your request.")
+      try await begin(ticket + 1)
+    } catch {
+      if ticket + 1 == generation { await fail(error as? VoiceError ?? .modelNotInstalled) }
+    }
+  }
+
+  private func fail(_ error: VoiceError) async {
+    feed.send(.failed(error))
+    await stopListening()
+  }
+
+  private func listening(_ value: Bool) {
+    guard value != isListening else { return }
+    status.withLock { $0.listening = value }
+    feed.send(.listening(value))
+  }
+
+  private func closeInput() async {
+    generation += 1
+    recognition?.cancel()
+    capture?.cancel()
+    recognition = nil
+    capture = nil
+    opening?.cancel()
+    let drain = Task { [source, opening, closing] in
+      await closing?.value
+      _ = await opening?.result
+      await source.stop()
+    }
+    opening = nil
+    closing = drain
+    await drain.value
+  }
+
+  public func stopListening() async {
+    requested = false
+    listening(false)
+    await closeInput()
+  }
+
+  public func setMuted(_ muted: Bool) async {
+    guard isMuted != muted else { return }
+    status.withLock { $0.muted = muted }
+    feed.send(.muted(muted))
+    if muted {
+      if requested { listening(true) }
+      await closeInput()
+    } else if requested {
+      generation += 1
+      let ticket = generation
+      do {
+        try await prepare()
+        try await begin(ticket)
+      } catch {
+        if ticket == generation { await fail(error as? VoiceError ?? .noInputDevice) }
+      }
+    }
+  }
+
+  public func speak(_ text: String) async {
+    guard settings.current.spokenReplies, !text.isEmpty else { return }
+    reply += 1
+    let id = reply
+    if !speaking { feed.send(.speaking(true)) }
+    speaking = true
+    filter.begin(text)
+    await speaker.speak(text)
+    if id == reply {
+      speaking = false
+      filter.end(at: .now())
+      feed.send(.speaking(false))
+    }
+  }
+
+  public func stopSpeaking() async {
+    reply += 1
+    guard speaking else { return }
+    speaking = false
+    filter.end(at: .now())
+    feed.send(.speaking(false))
+    await speaker.stop()
+  }
+
+  deinit {
+    capture?.cancel()
+    recognition?.cancel()
+    warming?.cancel()
+    if requested { Task { [source] in await source.stop() } }
+    if speaking { Task { [speaker] in await speaker.stop() } }
+    feed.finish()
+  }
+}

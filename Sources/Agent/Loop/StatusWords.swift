@@ -1,0 +1,192 @@
+import Foundation
+import WingsuitCore
+
+/// What Wingsuit is doing, in a few plain words for the status line.
+///
+/// Labels come from whatever is on screen, so they're shortened and cleaned first. Typed text never
+/// appears here at all, so it can't leak a secret into the log.
+enum StatusWords {
+  static func doing(_ action: AgentAction, label: String? = nil) -> String {
+    let name = label.flatMap(clean)
+    func on(_ verb: String, _ link: String = "") -> String {
+      name.map { link.isEmpty ? "\(verb) \($0)" : "\(verb) \(link) \($0)" } ?? verb
+    }
+    switch action {
+    case .computer(let action):
+      switch action {
+      case .screenshot: return "Looking at the screen"
+      case .zoom: return "Looking closer"
+      case .leftClick: return on("Clicking")
+      case .rightClick: return on("Right-clicking")
+      case .middleClick: return on("Middle-clicking")
+      case .doubleClick: return on("Double-clicking")
+      case .tripleClick: return "Selecting text"
+      case .leftClickDrag, .leftMouseDown, .leftMouseUp: return "Dragging"
+      case .mouseMove: return name.map { "Pointing at \($0)" } ?? "Moving the pointer"
+      case .cursorPosition: return "Checking the pointer"
+      case .scroll(let direction, _, _, _): return "Scrolling \(direction.rawValue)"
+      case .type: return name.map { "Typing in \($0)" } ?? "Typing"
+      case .key(let chord, _): return "Pressing \(symbols(for: chord))"
+      case .holdKey(let chord, _): return "Holding \(symbols(for: chord))"
+      case .wait: return "Waiting for the screen"
+      }
+    case .annotate: return "Drawing"
+    case .editDrawing: return "Changing the drawing"
+    case .showModel: return "Building it in 3D"
+    case .draw: return "Drawing"
+    case .quitSelf: return "Quitting"
+    case .changeVolume(.to(let percent)): return "Setting the volume to \(percent) %"
+    case .changeVolume(.by(let points)): return points > 0 ? "Turning it up" : "Turning it down"
+    case .changeVolume(.muted(let isMuted)): return isMuted ? "Muting" : "Unmuting"
+    case .clearAnnotations: return "Clearing the drawings"
+    case .requestReview: return "Waiting for your OK"
+    case .say: return "Answering"
+    case .askUser: return "Asking you"
+    case .openApp(let app): return "Opening \(clean(app) ?? "an app")"
+    case .openURL(let address): return "Opening \(host(of: address) ?? "a page")"
+    case .axPress: return on("Pressing")
+    case .axSetValue: return name.map { "Filling in \($0)" } ?? "Filling in a field"
+    case .switchDisplay: return "Looking at another display"
+    case .taskDone: return "Finishing"
+    case .findFiles: return "Searching your files"
+    case .revealInFinder(let path): return "Showing \(file(path)) in Finder"
+    case .attachFile(let path, _): return on("Attaching \(file(path))", "to")
+    case .askModel: return "Thinking it through"
+    }
+  }
+
+  /// While a call's input is still arriving, only its name is known.
+  static func upcoming(_ toolName: String) -> String? {
+    switch toolName {
+    case "left_click", "double_click", "right_click", "middle_click", "ax_press": "Clicking"
+    case "type", "ax_set_value": "Typing"
+    case "scroll": "Scrolling"
+    case "open_app", "open_url": "Opening"
+    case "annotate": "Drawing"
+    case "edit_drawing": "Changing the drawing"
+    case "show_3d": "Building it in 3D"
+    case "find_files": "Searching your files"
+    default: nil
+    }
+  }
+
+  static func doing(_ command: InstantCommand) -> String {
+    switch command {
+    case .openApp(let app): "Opening \(clean(app.name) ?? "an app")"
+    case .quitApp(let app): "Quitting \(clean(app.name) ?? "an app")"
+    case .closeTab: "Closing the tab"
+    case .closeWindow: "Closing the window"
+    case .newTab: "Opening a tab"
+    case .newWindow: "Opening a window"
+    case .reload: "Reloading"
+    case .goBack: "Going back"
+    case .goForward: "Going forward"
+    case .scroll(let direction, _): "Scrolling \(direction.rawValue)"
+    case .scrollToTop: "Scrolling to the top"
+    case .scrollToBottom: "Scrolling to the bottom"
+    case .find: "Finding text"
+    case .zoomIn: "Zooming in"
+    case .zoomOut: "Zooming out"
+    case .actualSize: "Showing the actual size"
+    case .toggleFullScreen: "Switching full screen"
+    case .minimizeWindow: "Minimizing the window"
+    case .volumeUp: "Turning it up"
+    case .volumeDown: "Turning it down"
+    case .setVolume(let percent): "Setting the volume to \(percent) %"
+    case .changeVolume(let points): points > 0 ? "Turning it up" : "Turning it down"
+    case .mute: "Muting"
+    case .unmute: "Unmuting"
+    case .playPause: "Play or pause"
+    case .type: "Typing"
+    case .press(let chord): "Pressing \(symbols(for: chord))"
+    case .takeScreenshot: "Taking a screenshot"
+    case .clearDrawings: "Clearing the drawings"
+    }
+  }
+
+  static func did(_ command: InstantCommand) -> String {
+    switch command {
+    case .openApp(let app): "Opened \(clean(app.name) ?? "the app")"
+    case .quitApp(let app): "Quit \(clean(app.name) ?? "the app")"
+    case .closeTab: "Closed the tab"
+    case .closeWindow: "Closed the window"
+    case .newTab: "Opened a tab"
+    case .newWindow: "Opened a window"
+    case .takeScreenshot: "Took a screenshot"
+    case .setVolume(let percent): "Volume at \(percent) %"
+    case .changeVolume(let points): points > 0 ? "\(points) % louder" : "\(-points) % quieter"
+    case .volumeUp: "Louder"
+    case .volumeDown: "Quieter"
+    case .mute: "Muted"
+    case .unmute: "Sound is on"
+    case .clearDrawings: "Cleared the drawings"
+    default: "Done"
+    }
+  }
+
+  static func paused(_ reason: PauseReason) -> String {
+    switch reason {
+    case .userTookOver: "You're driving"
+    case .userPaused: "Paused"
+    case .budget: "Half of this week's budget is used"
+    case .waitingForAnswer: "Waiting for your answer"
+    case .missingPermission(.screenRecording): "Needs Screen Recording permission"
+    case .missingPermission(.accessibility): "Needs Accessibility permission"
+    case .missingPermission(.microphone): "Needs Microphone permission"
+    case .userMustAct(let message): message
+    case .connection(let message): message
+    }
+  }
+
+  /// `super+shift+4` as `⇧⌘4`.
+  static func symbols(for chord: String) -> String {
+    var modifiers: KeyModifiers = []
+    var keys: [String] = []
+    for part in chord.split(separator: "+", omittingEmptySubsequences: true).map(String.init) {
+      if let modifier = KeyModifiers(name: part) {
+        modifiers.insert(modifier)
+      } else {
+        keys.append(keySymbols[part.lowercased()] ?? (part.count == 1 ? part.uppercased() : part))
+      }
+    }
+    if chord.hasSuffix("++") || chord == "+" { keys.append("+") }
+    return modifiers.symbols + keys.joined(separator: " ")
+  }
+
+  /// One short line without control characters. Right-to-left text is isolated, so it can't turn
+  /// the rest of the line around.
+  static func clean(_ text: String) -> String? {
+    var visible = String.UnicodeScalarView()
+    for scalar in text.unicodeScalars {
+      if scalar.properties.isWhitespace {
+        visible.append(" ")
+      } else if !CharacterSet.controlCharacters.contains(scalar) {
+        // Marks that reorder or hide text are format characters, which count as controls here.
+        visible.append(scalar)
+      }
+    }
+    let line = String(visible).split(separator: " ").joined(separator: " ")
+    guard !line.isEmpty else { return nil }
+    let short = line.count > 40 ? line.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : line
+    let isRightToLeft = short.unicodeScalars.contains {
+      (0x0590...0x08FF).contains($0.value) || (0xFB1D...0xFEFC).contains($0.value)
+    }
+    return isRightToLeft ? "\u{2068}\(short)\u{2069}" : short
+  }
+
+  private static func host(of address: String) -> String? {
+    guard let host = URL(string: address)?.host() else { return nil }
+    return clean(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
+  }
+
+  private static func file(_ path: String) -> String {
+    clean((path as NSString).lastPathComponent) ?? "the file"
+  }
+
+  private static let keySymbols = [
+    "return": "↩", "enter": "↩", "kp_enter": "↩", "escape": "⎋", "esc": "⎋", "tab": "⇥",
+    "backspace": "⌫", "delete": "⌦", "space": "Space", "up": "↑", "down": "↓", "left": "←",
+    "right": "→", "page_up": "⇞", "prior": "⇞", "page_down": "⇟", "next": "⇟", "home": "↖",
+    "end": "↘", "plus": "+", "minus": "-", "comma": ",", "period": ".", "slash": "/",
+  ]
+}

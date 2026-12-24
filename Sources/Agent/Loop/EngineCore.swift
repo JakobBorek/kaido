@@ -1,0 +1,718 @@
+import Foundation
+import WingsuitCore
+
+/// Keeps the tasks: starts and finds them, passes on what the user says and does, and watches the
+/// budget they share.
+actor EngineCore {
+  let environment: LoopEnvironment
+  private var runners: [TaskID: TaskRunner] = [:]
+  private var order: [TaskID] = []
+  private var focused: TaskID?
+  private var transcripts: [TaskID: ChatTranscript] = [:]
+  /// Requests and results of the last few tasks, so "now send it to Anna" makes sense.
+  private var earlier: [String] = []
+
+  private var speech = SpeechSession()
+  /// The user hasn't answered the question at half the budget yet.
+  private var isBudgetOpen = false
+
+  private let accounts = SerialWork()
+  /// What the user said or typed last, for "no, I said …".
+  private var lastWords: String?
+  private var quiet: Task<Void, Never>?
+  private var budgetTicker: Task<Void, Never>?
+  private var permissionWatch: Task<Void, Never>?
+  private var screenRest: Task<Void, Never>?
+
+  private var dependencies: AgentDependencies { environment.dependencies }
+  private var clock: LoopClock { environment.clock }
+  private var tuning: LoopTuning { environment.tuning }
+
+  init(_ environment: LoopEnvironment) { self.environment = environment }
+
+  deinit {
+    quiet?.cancel()
+    budgetTicker?.cancel()
+    permissionWatch?.cancel()
+    screenRest?.cancel()
+  }
+
+  // MARK: Tasks
+
+  func submit(_ request: TaskRequest) async -> TaskID {
+    var text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return focused ?? TaskID() }
+    if !request.isOpenEnded, Wording.asksToQuit(text) {
+      dependencies.events.send(.quitRequested)
+      return focused ?? TaskID()
+    }
+    let current = runner(for: request.placement, text: text)
+    // Someone who's still talking may be about to say something else.
+    if !request.isOpenEnded {
+      text = await remember(text, during: current)
+      guard !text.isEmpty else { return focused ?? TaskID() }
+    }
+    if let runner = current {
+      await steer(runner, text)
+      if request.isOpenEnded { await runner.openInput() }
+      return runner.id
+    }
+    var commands: [InstantCommand] = []
+    var rest: String? = text
+    if request.mode != .teach, !Wording.asksToBeShown(text) {
+      while let words = rest, commands.count < 4, let parsed = dependencies.instant.parse(words) {
+        commands.append(parsed.command)
+        rest = parsed.remainder
+      }
+    }
+    return await begin(
+      TaskRunner.Brief(
+        request: text, mode: request.mode, isOpenEnded: request.isOpenEnded, commands: commands,
+        instruction: rest == nil ? nil : text, earlier: earlier,
+        recognizedAt: request.createdAt))
+  }
+
+  /// Handles "Remember that …" and its relatives without a model, and returns what's left to do: all of
+  /// it when it isn't about the memory. When in doubt it isn't, because a correction that gets lost
+  /// lets a task go on with the wrong thing. Only the user's own words get here, never the screen's.
+  private func remember(_ text: String, during runner: TaskRunner?) async -> String {
+    if let rest = learnWord(text) { return rest }
+    lastWords = text
+    guard var wish = MemoryRequest(text) else { return text }
+    var settings = dependencies.settings.current
+    var rest = ""
+    switch wish {
+    case .remember(let note):
+      // "Remember that Anna is my sister and open Mail"
+      for separator in [" and then ", ", then ", " and ", " und dann ", " und "] {
+        guard let range = note.range(of: separator, options: [.backwards, .caseInsensitive]) else {
+          continue
+        }
+        let tail = String(note[range.upperBound...])
+        if let parsed = dependencies.instant.parse(tail), parsed.remainder == nil {
+          wish = .remember(String(note[..<range.lowerBound]))
+          rest = tail
+          break
+        }
+      }
+    case .fromNowOn: rest = runner == nil ? "" : text
+    case .forget(let words):
+      if !settings.remembers(words, isStrict: runner != nil) {
+        let isMore = [",", " and ", " then ", " instead", " und ", " dann ", " stattdessen"]
+          .contains { words.lowercased().contains($0) }
+        guard runner == nil, !isMore, dependencies.instant.parse(words) == nil else { return text }
+      }
+    case .unclear, .forgetEverything, .list: break
+    }
+    let answer: String
+    if dependencies.safety.containsSecret(text) != nil {
+      answer = "I don't keep passwords, numbers of cards or codes."
+    } else {
+      answer = settings.apply(wish)
+      let memories = settings.memories
+      if memories != dependencies.settings.current.memories {
+        dependencies.settings.update { $0.memories = memories }
+      }
+      // A running task read its instructions when it began.
+      if case .remember = wish { await runner?.add(text, kind: .detail) }
+    }
+    dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
+    return rest
+  }
+
+  /// "Learn the word Kaido", "no, I said Kaido". Nil when it's about something else, otherwise what's left to
+  /// do: the last request once more, now with the right word.
+  private func learnWord(_ text: String) -> String? {
+    guard let wish = VocabularyRequest(text, before: lastWords),
+      dependencies.safety.containsSecret(text) == nil
+    else { return nil }
+    var settings = dependencies.settings.current
+    let answer = settings.applyWord(wish)
+    let vocabulary = settings.vocabulary
+    if vocabulary != dependencies.settings.current.vocabulary {
+      dependencies.settings.update { $0.vocabulary = vocabulary }
+    }
+    // So "it's spelled …" knows which word is meant.
+    if case .learn = wish { lastWords = text }
+    if case .correct(_, _, let again?) = wish {
+      lastWords = again
+      return again
+    }
+    dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
+    return ""
+  }
+
+  /// The task that takes the words, or nil for a new one.
+  private func runner(for placement: TaskRequest.Placement, text: String) -> TaskRunner? {
+    switch placement {
+    case .newTask: return nil
+    case .redirect(let id): return isActive(id) ? runners[id] : nil
+    case .automatic:
+      guard let focused, isActive(focused), !Wording.asksForParallelTask(text) else { return nil }
+      return runners[focused]
+    }
+  }
+
+  private func begin(_ brief: TaskRunner.Brief) async -> TaskID {
+    let id = TaskID()
+    var brief = brief
+    brief.isPicture = Wording.asksForPicture(brief.request)
+    if !brief.isPicture, Wording.asksForBetterPicture(brief.request) {
+      brief.isPicture = await environment.overlay.marks().contains { $0.kind == .picture }
+    }
+    let runner = TaskRunner(
+      id: id, brief: brief, environment: environment,
+      host: TaskRunner.Host(
+        ended: { [weak self] id, ending in Task { await self?.taskEnded(id, ending) } },
+        charge: { [weak self] event in Task { await self?.charge(event) } },
+        maySpend: { [weak self] in await self?.maySpend() ?? true },
+        needsPermission: { [weak self] in Task { await self?.watchPermissions() } },
+        paused: { [weak self] in Task { await self?.restScreenSoon() } }))
+    runners[id] = runner
+    order.append(id)
+    setFocus(id)
+    startWatching()
+    await runner.start()
+    if isBudgetOpen, dependencies.settings.current.isPaid {
+      await runner.pause(.budget)
+    }
+    return id
+  }
+
+  /// Passes typed or finished speech on to a task that's under way.
+  private func steer(_ runner: TaskRunner, _ text: String) async {
+    if case .paused(.waitingForAnswer) = await runner.state { return await runner.answer(text) }
+    if Wording.isStop(text) { return await runner.stop(.stopButton) }
+    // An open card stays until it's decided or the user takes the plan back.
+    let isWaiting = if case .needsReview = await runner.state { true } else { false }
+    await runner.add(
+      text, kind: .addition,
+      isCorrection: isWaiting ? Wording.isCorrection(text) : !Wording.isForLater(text))
+    // Whoever says what to do next wants it to go on.
+    await runner.resume(isExplicit: false)
+  }
+
+  func extend(_ id: TaskID, with text: String, isDetailOnly: Bool) async {
+    await runners[id]?.add(
+      text, kind: isDetailOnly ? .detail : .addition,
+      isCorrection: !isDetailOnly && Wording.isCorrection(text))
+  }
+
+  func closeInput(of id: TaskID) async { await runners[id]?.closeInput() }
+
+  func pause(_ id: TaskID, reason: PauseReason) async { await runners[id]?.pause(reason) }
+
+  func resume(_ id: TaskID?) async {
+    guard !dependencies.session.suspended else { return }
+    if let id {
+      if isBudgetOpen, case .paused(.budget)? = await runners[id]?.state { isBudgetOpen = false }
+      setFocus(id)
+      await runners[id]?.resume(isExplicit: true)
+    } else {
+      for id in order { await runners[id]?.resume(isExplicit: false) }
+    }
+  }
+
+  func stop(_ id: TaskID?, _ cause: StopCause) async {
+    let stopping = (id.map { [$0] } ?? order).compactMap { runners[$0] }
+    await withTaskGroup { group in
+      for runner in stopping { group.addTask { await runner.stop(cause) } }
+    }
+  }
+
+  func answer(_ id: TaskID, with text: String) async {
+    await runners[id]?.answer(text)
+  }
+
+  func focus(_ id: TaskID) {
+    guard isActive(id) else { return }
+    setFocus(id)
+  }
+
+  func transcript(of id: TaskID) async -> ChatTranscript? {
+    if let runner = runners[id] { return await runner.transcript() }
+    return transcripts[id]
+  }
+
+  private func isActive(_ id: TaskID) -> Bool {
+    guard runners[id] != nil else { return false }
+    return environment.board[id].map { !$0.state.isTerminal } ?? false
+  }
+
+  private func isWorking(_ id: TaskID) -> Bool {
+    guard runners[id] != nil, let state = environment.board[id]?.state else { return false }
+    if case .paused = state { return false }
+    return !state.isTerminal
+  }
+
+  private func setFocus(_ id: TaskID?) {
+    guard focused != id else { return }
+    focused = id
+    (environment.inputLock as? any FocusAwareLocking)?.setFocus(id)
+    dependencies.events.send(.focusChanged(id))
+  }
+
+  /// What was said on both sides, whatever came of it. Whoever says "quit it" or "yes" means what was just
+  /// talked about, also when it failed or was cut short.
+  static func exchange(
+    _ transcript: ChatTranscript?, request: String, _ ending: TaskEnding
+  ) -> String? {
+    var said = (transcript?.messages ?? []).filter { !$0.text.isEmpty }.suffix(6).map { message in
+      (message.role == .user ? "the user said " : "you said ")
+        + ContextWriter.quoted(message.text, limit: 400)
+    }
+    if said.isEmpty { said = ["the user said \(ContextWriter.quoted(request, limit: 400))"] }
+    let last = transcript?.messages.last { $0.role == .assistant }?.text
+    switch ending {
+    case .finished(let summary):
+      // The words weren't meant for the app.
+      guard !summary.isEmpty else { return nil }
+      if summary != last { said.append("you said \(ContextWriter.quoted(summary, limit: 400))") }
+    case .failed(let message):
+      said.append("that failed: \(ContextWriter.quoted(message, limit: 300))")
+    case .stopped: said.append("the user stopped you before it was done")
+    }
+    return said.joined(separator: ", ")
+  }
+
+  private func taskEnded(_ id: TaskID, _ ending: TaskEnding) async {
+    guard let runner = runners[id] else { return }
+    transcripts[id] = await runner.transcript()
+    if let exchange = Self.exchange(transcripts[id], request: runner.request, ending) {
+      earlier.append(exchange)
+      earlier = earlier.suffix(8)
+    }
+    if focused == id { setFocus(order.last { isActive($0) }) }
+    if !order.contains(where: isActive) { stopWatching() }
+    restScreenSoon()
+    let clock = clock
+    let delay = tuning.keepFinished
+    Task { [weak self] in
+      try? await clock.sleep(delay)
+      await self?.forget(id)
+    }
+  }
+
+  /// Nobody watches the screen while there's nothing to do. Each call starts the wait again.
+  private func restScreenSoon() {
+    screenRest?.cancel()
+    let delay = tuning.screenRest
+    screenRest = Task { [weak self] in
+      do { try await Task.sleep(for: delay) } catch { return }
+      await self?.restScreen(after: delay)
+    }
+  }
+
+  private func restScreen(after delay: Duration) async {
+    // The end of the task asks again. A paused one looks again when it goes on.
+    guard !order.contains(where: isWorking) else { return }
+    if await !environment.screen.rest(unusedFor: delay) { restScreenSoon() }
+  }
+
+  private func forget(_ id: TaskID) {
+    guard runners.removeValue(forKey: id) != nil else { return }
+    order.removeAll { $0 == id }
+    environment.board.remove(id)
+    dependencies.events.send(.taskRemoved(id))
+    // Text only, but it shouldn't pile up either.
+    if transcripts.count > 50 {
+      for old in transcripts.keys.prefix(transcripts.count - 50) where runners[old] == nil {
+        transcripts[old] = nil
+      }
+    }
+  }
+
+  // MARK: The user at the mouse and keyboard
+
+  /// Waits until the user has let go, then tells the tasks.
+  func userTookOver() {
+    guard quiet == nil else { return }
+    let takeover = dependencies.takeover
+    let needed = tuning.quietAfterTakeover
+    quiet = Task { [weak self, clock] in
+      while takeover.idleTime < needed {
+        do { try await clock.sleep(needed - takeover.idleTime) } catch { return }
+      }
+      await self?.userWentQuiet()
+    }
+  }
+
+  private func userWentQuiet() async {
+    quiet = nil
+    guard dependencies.takeover.idleTime >= tuning.quietAfterTakeover else {
+      return userTookOver()
+    }
+    dependencies.events.send(.userWentIdle)
+    for id in order { await runners[id]?.userWentQuiet() }
+    // A second touch during a snapshot finds the gate already closed, so the relay
+    // won't start another timer. Keep watching until the new quiet period ends.
+    if dependencies.takeover.idleTime < tuning.quietAfterTakeover { userTookOver() }
+  }
+
+  private func startWatching() {
+    if budgetTicker == nil {
+      let interval = tuning.budgetInterval
+      budgetTicker = Task { [weak self, clock] in
+        while true {
+          do { try await clock.sleep(interval) } catch { return }
+          await self?.checkBudget()
+        }
+      }
+    }
+  }
+
+  private func stopWatching() {
+    budgetTicker?.cancel()
+    budgetTicker = nil
+    permissionWatch?.cancel()
+    permissionWatch = nil
+  }
+
+  /// Permissions are only polled while a task waits for one.
+  private func watchPermissions() {
+    guard permissionWatch == nil else { return }
+    let changes = dependencies.permissions.changes()
+    permissionWatch = Task { [weak self] in
+      for await (kind, status) in changes where status == .granted {
+        await self?.permissionGranted(kind)
+      }
+    }
+  }
+
+  private func permissionGranted(_ kind: PermissionKind) async {
+    for id in order { await runners[id]?.permissionGranted(kind) }
+  }
+
+  // MARK: Budget
+
+  private func charge(_ event: UsageEvent) {
+    accounts.add { [weak self, usage = dependencies.usage] in
+      await usage.record(event)
+      await self?.checkBudget()
+    }
+  }
+
+  private func checkBudget() async {
+    dependencies.events.send(.usage(await dependencies.usage.snapshot()))
+    if let notice = await dependencies.usage.checkBudget() { await handle(notice) }
+  }
+
+  /// Checked before a task's first paid request.
+  private func maySpend() async -> Bool {
+    let snapshot = await dependencies.usage.snapshot()
+    guard !snapshot.isUsedUp else {
+      let words =
+        snapshot.fractionUsed >= 1
+        ? "This week's budget is used up. You can raise it in Settings."
+        : "Today's limit is used up. You can raise it in Settings."
+      dependencies.events.send(.problem(nil, words))
+      return false
+    }
+    // The asking task can't wait for itself, so the consequences follow separately.
+    if let notice = await dependencies.usage.checkBudget() {
+      Task { await self.handle(notice) }
+    }
+    return true
+  }
+
+  private func handle(_ notice: BudgetNotice) async {
+    dependencies.events.send(.budgetNotice(notice))
+    switch notice.kind {
+    case .banner: break
+    case .pauseAndAsk:
+      isBudgetOpen = true
+      await dependencies.voice.stopListening()
+      for runner in paidRunners() { await runner.pause(.budget) }
+    case .exhausted:
+      isBudgetOpen = false
+      await dependencies.voice.stopListening()
+      for runner in paidRunners() { await runner.stop(.budgetExhausted) }
+    }
+  }
+
+  private func paidRunners() -> [TaskRunner] {
+    order.compactMap { runners[$0] }.filter { $0.isPaid && isActive($0.id) }
+  }
+
+  func resolveBudgetPause(continuing: Bool) async {
+    isBudgetOpen = false
+    for runner in paidRunners() {
+      if continuing {
+        await runner.budgetResolved()
+      } else if case .paused(.budget) = await runner.state {
+        await runner.stop(.stopButton)
+      }
+    }
+  }
+
+  // MARK: Speech
+
+  func hear(_ event: VoiceEvent) async {
+    if case .transcript(let update) = event {
+      switch dependencies.session.route(update) {
+      case .discard: return
+      case .coordinator:
+        dependencies.events.send(.voice(event))
+        return
+      case .engine: break
+      }
+    }
+    dependencies.events.send(.voice(event))
+    switch event {
+    case .transcript(let update):
+      restScreenSoon()
+      await hear(update)
+    case .listening(true), .muted(false):
+      Task { [environment] in await environment.connect() }
+    case .speechStarted:
+      // Whoever starts talking wants something done in a moment. Only listening isn't a reason to look at
+      // the screen: the microphone is on for a minute each time the bar opens.
+      Task { [environment] in await environment.warmUp() }
+      restScreenSoon()
+    case .listening(false), .muted(true), .failed: await endSpeech()
+    default: break
+    }
+  }
+
+  private func hear(_ update: TranscriptUpdate) async {
+    if update.utterance != speech.utterance {
+      await endSpeech()
+      speech = SpeechSession(utterance: update.utterance)
+    }
+    guard !speech.isClosed, !update.text.isEmpty else { return }
+    if update.isFinal, speech.started == nil, Wording.asksToQuit(update.text) {
+      speech.isClosed = true
+      dependencies.events.send(.quitRequested)
+      return
+    }
+    let running = focused.flatMap { isActive($0) ? runners[$0] : nil }
+
+    if let running, speech.started == nil {
+      // "Stop!" can't wait for the end of a sentence. If it turns out to be the start of one, the
+      // task simply goes on.
+      if Wording.isStop(update.text) {
+        if update.isFinal {
+          speech.isClosed = true
+          return await running.stop(.stopButton)
+        }
+        if await running.state.isRunning {
+          speech.isHolding = true
+          await running.pause(.userPaused)
+        }
+        return
+      }
+      if speech.isHolding {
+        speech.isHolding = false
+        await running.resume(isExplicit: false)
+      }
+      if case .paused(.waitingForAnswer) = await running.state {
+        guard update.isFinal else { return }
+        speech.isClosed = true
+        return await running.answer(update.text)
+      }
+    }
+
+    // Words about words count as a whole sentence, or "learn the word …" would already start a task.
+    if speech.started == nil, VocabularyRequest.mayBegin(update.text) {
+      guard update.isFinal else { return }
+      if let rest = learnWord(update.text) {
+        if let running, !rest.isEmpty {
+          await steer(running, rest)
+        } else if !rest.isEmpty {
+          _ = await submit(
+            TaskRequest(text: rest, origin: .voice, placement: .newTask, createdAt: update.at))
+        }
+        return await endSpeech()
+      }
+    }
+    defer { if update.isFinal { lastWords = update.text } }
+
+    if update.isLikelyOver, !update.isFinal, speech.started == nil, running == nil,
+      Self.isForTheModel(update.text, dependencies.instant)
+    {
+      // Most pauses after a whole sentence are its end. Thinking begins now instead of half a second later.
+      speech.started = .model(update.text)
+      speech.consume(update.text)
+      speech.task = await begin(
+        TaskRunner.Brief(
+          request: update.text, isOpenEnded: true, thinksAhead: true, instruction: update.text,
+          earlier: earlier, recognizedAt: update.at))
+      return
+    }
+
+    let context = SpeculationContext(
+      started: speech.started, consumedText: speech.consumed, hasRunningTask: running != nil,
+      frontmostApp: dependencies.accessibility.cachedSnapshot?.app)
+    let decision = environment.latency.measure(.speculationDecision) {
+      dependencies.speculation.consider(update, context: context)
+    }
+    if decision != .wait { dependencies.events.send(.speculation(decision)) }
+    await act(on: decision, update, running)
+  }
+
+  /// Not for the memory, the vocabulary, a single button or anything else that needs no model.
+  private static func isForTheModel(_ text: String, _ instant: any InstantHandling) -> Bool {
+    MemoryRequest(text) == nil && instant.parse(text) == nil && Wording.button(in: text) == nil
+      && !Wording.isStop(text) && !Wording.asksToQuit(text)
+      // A picture costs more than most requests. It's only begun once.
+      && !Wording.asksForPicture(text)
+  }
+
+  private func act(
+    on decision: SpeculationDecision, _ update: TranscriptUpdate, _ running: TaskRunner?
+  ) async {
+    let target = speech.task.flatMap { isActive($0) ? runners[$0] : nil } ?? running
+    switch decision {
+    case .wait: break
+    case .start(.instant(let command)):
+      // Never from unfinished speech, whatever the speculator thinks.
+      guard !command.requiresFinalSpeech || update.isFinal else { return }
+      guard speech.commands.insert(command).inserted else { return }
+      let words = speech.words(of: update.text, parsedBy: dependencies.instant)
+      speech.started = speech.started ?? .instant(command)
+      speech.consume(words)
+      if let target, target.id != speech.task {
+        // The task has the mouse, so it does this as well.
+        if command.usesInput { return await hand(words, to: target, .addition) }
+      } else if let target {
+        return await target.add(command)
+      }
+      speech.task = await begin(
+        TaskRunner.Brief(
+          request: words, isOpenEnded: !update.isFinal, commands: [command], earlier: earlier,
+          recognizedAt: update.at))
+    case .start(.model(let text)):
+      let new = speech.unconsumed(in: text)
+      guard !new.isEmpty else { return }
+      speech.started = speech.started ?? .model(text)
+      speech.consume(new)
+      if let target, target.id == speech.task || !Wording.asksForParallelTask(new) {
+        return await hand(new, to: target, .addition)
+      }
+      speech.task = await begin(
+        TaskRunner.Brief(
+          request: new, isOpenEnded: !update.isFinal, instruction: new, earlier: earlier,
+          recognizedAt: update.at))
+    case .append(let text): await passOn(text, .addition, to: target, update)
+    case .detail(let text): await passOn(text, .detail, to: target, update)
+    case .correct(let text):
+      let new = speech.unconsumed(in: text)
+      speech.consume(new)
+      guard let target else { return await startOver(with: new, update) }
+      speech.task = target.id
+      await target.openInput()
+      await target.add(new, kind: .addition, isCorrection: true)
+      await target.resume(isExplicit: false)
+    case .finish(let remainder):
+      if let remainder {
+        var new = speech.unconsumed(in: remainder)
+        if !new.isEmpty {
+          speech.consume(new)
+          if let target {
+            // "Remember that…" counts in the middle of a task, too. A new task looks for it itself.
+            new = await remember(new, during: target)
+            if !new.isEmpty { await steer(target, new) }
+          } else {
+            speech.task = await submit(
+              TaskRequest(
+                text: new, origin: .voice, placement: .newTask, createdAt: update.at))
+          }
+        }
+      }
+      await endSpeech()
+    }
+    if update.isFinal, !speech.isClosed { await endSpeech() }
+  }
+
+  private func passOn(
+    _ text: String, _ kind: UserMessage.Kind, to target: TaskRunner?, _ update: TranscriptUpdate
+  ) async {
+    let new = speech.unconsumed(in: text)
+    guard !new.isEmpty else { return }
+    speech.consume(new)
+    if let target {
+      await hand(new, to: target, kind)
+    } else {
+      await startOver(with: new, update)
+    }
+  }
+
+  /// More speech, but the task it was for is over already.
+  private func startOver(with text: String, _ update: TranscriptUpdate) async {
+    guard !text.isEmpty else { return }
+    speech.started = speech.started ?? .model(text)
+    speech.task = await begin(
+      TaskRunner.Brief(
+        request: text, isOpenEnded: !update.isFinal, instruction: text, earlier: earlier,
+        recognizedAt: update.at))
+  }
+
+  private func hand(_ text: String, to target: TaskRunner, _ kind: UserMessage.Kind) async {
+    // Somebody speaks while it works: that changes its course now, not after the current steps.
+    let isNew = speech.task != target.id && kind != .detail && !Wording.isForLater(text)
+    let isWaiting = if case .needsReview = await target.state { true } else { false }
+    speech.task = target.id
+    await target.openInput()
+    await target.add(text, kind: kind, isCorrection: isNew && !isWaiting)
+    await target.resume(isExplicit: false)
+  }
+
+  /// The utterance is over: nothing more will come for its task.
+  private func endSpeech() async {
+    if speech.isHolding, !dependencies.session.suspended, let focused {
+      await runners[focused]?.resume(isExplicit: false)
+    }
+    let task = speech.task
+    let wasOpen = !speech.isClosed && speech.utterance != nil
+    speech.isClosed = true
+    speech.isHolding = false
+    if wasOpen { dependencies.speculation.reset() }
+    if let task { await runners[task]?.closeInput() }
+  }
+}
+
+/// What has become of the current utterance, so that every word is used once.
+struct SpeechSession: Sendable {
+  var utterance: Int?
+  var started: FirstStep?
+  var consumed = ""
+  var commands: Set<InstantCommand> = []
+  /// The task the words go to.
+  var task: TaskID?
+  /// Paused on the word "stop", until it's clear whether that was all.
+  var isHolding = false
+  var isClosed = false
+
+  mutating func consume(_ words: String) {
+    consumed = consumed.isEmpty ? words : consumed + " " + words
+  }
+
+  /// Leaves out what was handed over before, in case the same words come again.
+  func unconsumed(in text: String) -> String {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !consumed.isEmpty else { return text }
+    let used = Wording.normalized(consumed)
+    let all = Wording.normalized(text)
+    // The start of the utterance once more. A single word could be a new one.
+    if used.hasPrefix(all + " "), all.contains(" ") { return "" }
+    let count = used.split(separator: " ").count
+    // The last reading may write a word differently: "open kito", then "open Kaido and …".
+    let start = all.split(separator: " ").prefix(count).joined(separator: " ")
+    guard start == used || count > 1 && Vocabulary.soundsLike(start, used) else { return text }
+    // Counted on the original, which still has its punctuation.
+    var words = text.split(whereSeparator: \.isWhitespace)
+    var dropped = 0
+    while dropped < count, let first = words.first {
+      dropped += Wording.normalized(String(first)).split(separator: " ").count
+      words.removeFirst()
+    }
+    return words.joined(separator: " ")
+  }
+
+  /// The part of an utterance an instant command took up. The rest is still to come.
+  func words(of text: String, parsedBy instant: any InstantHandling) -> String {
+    let fresh = unconsumed(in: text)
+    guard let rest = instant.parse(fresh)?.remainder, fresh.hasSuffix(rest) else { return fresh }
+    return String(fresh.dropLast(rest.count)).trimmingCharacters(in: .whitespaces)
+  }
+}

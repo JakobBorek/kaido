@@ -1,0 +1,33 @@
+.DS_Store
+.build/
+build/
+*.p12
+*.pem
+*.log
+*.keychain-db
+# Models and runtimes are downloaded or built, never committed.
+*.gguf
+*.safetensors
+*.mlpackage
+*.mlmodelc
+models/
+!Sources/**/Models/
+.venv/
+research/**/.venv/
+research/**/build/
+research/**/vendor/
+__pycache__/
+# Agent and editor working files.
+.claude/*
+!.claude/agents/
+.claude-flow/
+.swarm/
+*.rvf
+*.rvf.lock
+ruvector.db
+.swiftpm/
+film/node_modules/
+film/out/
+site/.vercel/
+site/node_modules/
+film/public/sfx/film.wav

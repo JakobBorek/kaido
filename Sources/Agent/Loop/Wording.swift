@@ -1,0 +1,435 @@
+import Foundation
+import WingsuitCore
+
+/// Reads what the user means from how they say it. Everything here is cheap and local, and leans to
+/// the harmless side when in doubt.
+enum Wording {
+  // MARK: Showing instead of doing
+
+  /// Whether the user wants to be shown how, rather than have it done (§2.20).
+  static func asksToBeShown(_ text: String) -> Bool {
+    let words = normalized(text)
+    if asksToAct(text) { return false }
+    let start = droppingCourtesy(words)
+    if teachingOpenings.contains(where: { start.hasPrefix($0 + " ") }) { return true }
+    return teachingPhrases.contains { contains(words, $0) }
+  }
+
+  /// "Just do it for me": ends teaching that was only guessed from the wording.
+  static func asksToAct(_ text: String) -> Bool {
+    let words = normalized(text)
+    return actingPhrases.contains { contains(words, $0) }
+  }
+
+  // MARK: Steering a running task
+
+  /// The user takes back what was planned, so the rest of a batch mustn't run.
+  static func isCorrection(_ text: String) -> Bool {
+    let words = normalized(text)
+    if correctionOpenings.contains(where: { words == $0 || words.hasPrefix($0 + " ") }) {
+      return true
+    }
+    return correctionPhrases.contains { contains(words, $0) }
+  }
+
+  /// More for later, which leaves what's being done alone: "and then close it". Anything else the user says
+  /// while a task runs is about what it's doing now, so it changes course at once.
+  static func isForLater(_ text: String) -> Bool {
+    let words = normalized(text)
+    return laterOpenings.contains { words.hasPrefix($0 + " ") }
+  }
+
+  // MARK: Buttons
+
+  /// "Click send", "press the Save button", "send it": the names the button may have. Nil when the words ask
+  /// for anything more than one press, which is for the model.
+  static func button(in text: String) -> [String]? {
+    // People say it again when nothing seems to happen: "click send, click send, send the message".
+    let all = text.split { ",.!;\n".contains($0) }
+      .map { droppingCourtesy(normalized(String($0))) }
+    let parts = all.filter { !$0.isEmpty && !courtesies.contains($0) }
+    let found = parts.map(oneButton)
+    guard let first = found.first, let names = first, parts.count <= 6,
+      found.allSatisfy({ $0 == names })
+    else { return nil }
+    return names
+  }
+
+  private static func oneButton(_ words: String) -> [String]? {
+    if sendPhrases.contains(words) { return sendNames }
+    let verbs = [
+      "click on", "click", "press", "tap on", "tap", "hit", "push", "klick auf", "klicke auf",
+      "klick", "klicke", "drück auf", "drücke auf", "drück", "drücke", "tippe auf", "tipp auf",
+    ]
+    guard let verb = verbs.first(where: { words.hasPrefix($0 + " ") }) else { return nil }
+    var name = Substring(words.dropFirst(verb.count + 1))
+    for article in ["the ", "den ", "die ", "das ", "a "] where name.hasPrefix(article) {
+      name = name.dropFirst(article.count)
+    }
+    for kind in [" button", " knopf", " taste", " link", " tab"] where name.hasSuffix(kind) {
+      name = name.dropLast(kind.count)
+    }
+    let parts = name.split(separator: " ")
+    guard (1...4).contains(parts.count), !parts.contains(where: { vagueNames.contains(String($0)) })
+    else { return nil }
+    return ["send", "senden", "absenden"].contains(String(name)) ? sendNames : [String(name)]
+  }
+
+  /// How people say a label: "Send (⌘Enter)" is "send", and "Inbox 12" is "inbox".
+  static func spokenLabel(_ label: String) -> String {
+    var words = normalized(label.replacing(/[(\[].*?[)\]]/, with: " ")).split(separator: " ")
+    while words.count > 1, words.last?.allSatisfy(\.isNumber) == true { words.removeLast() }
+    return words.joined(separator: " ")
+  }
+
+  private static let sendPhrases: Set<String> = [
+    "send", "send it", "send that", "send this", "send it now", "send now", "send the message",
+    "send this message", "send the mail", "send the email", "just send it", "senden", "absenden",
+    "abschicken", "sende es", "sende es ab", "schick es ab", "schick es", "schick ab",
+    "schick das ab",
+    "schick die nachricht ab", "sende die nachricht", "nachricht senden",
+  ]
+  private static let sendNames = [
+    "send", "send message", "send now", "send email", "send mail", "senden", "absenden",
+    "nachricht senden", "jetzt senden",
+  ]
+  /// Only the screen or what was said before tells which one is meant.
+  private static let vagueNames: Set<String> = [
+    "it", "that", "this", "there", "here", "one", "first", "second", "third", "last", "next to",
+    "and",
+    "then", "to", "with", "until", "again", "twice", "all", "every", "es", "da", "dort", "hier",
+    "und",
+    "erste", "ersten", "zweite", "zweiten", "letzte", "letzten", "alle", "or", "of", "in", "on",
+  ]
+
+  // MARK: Questions
+
+  /// "Don't ask me anything": the task decides for itself. Nil when the words say nothing about it.
+  static func wantsQuestions(_ text: String) -> Bool? {
+    let words = normalized(text)
+    if silentPhrases.contains(where: { contains(words, $0) }) { return false }
+    // "Don't ask Anna" is about Anna.
+    for start in ["don't ask", "dont ask", "do not ask", "never ask", "stop asking"] {
+      guard let range = (" " + words + " ").range(of: " " + start + " ") else { continue }
+      let next = (" " + words + " ")[range.upperBound...].split(separator: " ").first ?? ""
+      if [
+        "", "me", "any", "anything", "questions", "again", "back", "for", "if", "whether", "just",
+        "and", "about",
+      ]
+      .contains(next) {
+        return false
+      }
+    }
+    return askingPhrases.contains { contains(words, $0) } ? true : nil
+  }
+
+  /// "I'll open the settings first": more is to come, so it isn't the answer yet.
+  static func announces(_ text: String) -> Bool {
+    let words = normalized(text)
+    return [
+      "i'll", "i will", "let me", "now", "next", "first", "one moment", "working on", "opening",
+      "ich werde", "ich öffne", "ich schaue", "lass mich", "moment", "zuerst", "jetzt",
+    ].contains { words.hasPrefix($0 + " ") }
+  }
+
+  /// Nothing but an order to stop. "Stop the music" is a request, not this.
+  static func isStop(_ text: String) -> Bool {
+    let words = droppingCourtesy(normalized(text))
+    return stopPhrases.contains(words)
+  }
+
+  /// "Quit", "Kaido, close yourself", "stop operating my Mac": the app is meant, not one of the user's others.
+  static func asksToQuit(_ text: String) -> Bool {
+    var words = droppingCourtesy(normalized(text))
+    for start in ["yes ", "no ", "i want you to ", "i'd like you to ", "you should ", "just "]
+    where words.hasPrefix(start) {
+      words = droppingCourtesy(String(words.dropFirst(start.count)))
+    }
+    if quitPhrases.contains(words) { return true }
+    guard let verb = quitVerbs.first(where: { words.hasPrefix($0 + " ") }) else { return false }
+    var name = Substring(words.dropFirst(verb.count + 1))
+    for filler in ["the ", "app ", "die ", "application "] where name.hasPrefix(filler) {
+      name = name.dropFirst(filler.count)
+    }
+    for filler in [" app", " application", " completely", " again"] where name.hasSuffix(filler) {
+      name = name.dropLast(filler.count)
+    }
+    return ownNames.contains(String(name))
+  }
+
+  private static let quitVerbs = [
+    "quit", "close", "exit", "shut down", "turn off", "switch off", "kill", "terminate", "end",
+    "beende",
+    "schließ", "schließe",
+  ]
+  private static let ownNames: Set<String> =
+    AppIdentity.spokenNames.union(AppIdentity.heardAs).union(["cairo", "kyoto"])
+  private static let quitPhrases: Set<String> = [
+    "quit yourself", "close yourself", "shut yourself down", "shut down yourself",
+    "turn yourself off",
+    "switch yourself off", "exit yourself", "end yourself", "terminate yourself",
+    "stop operating my mac", "stop controlling my mac", "stop operating my computer",
+    "stop controlling my computer", "beende dich", "beende dich selbst", "schließ dich",
+    "schließe dich", "schalte dich aus", "schalt dich aus", "mach dich aus",
+  ]
+
+  /// The new request should run beside the current task instead of redirecting it (§2.21b).
+  static func asksForParallelTask(_ text: String) -> Bool {
+    let words = normalized(text)
+    return parallelPhrases.contains { contains(words, $0) }
+  }
+
+  /// Yes, no, or neither.
+  static func agreement(_ text: String) -> Bool? {
+    let words = droppingCourtesy(normalized(text))
+    // "No" wins: a wrong yes does something, a wrong no asks again.
+    if refusals.contains(where: { words == $0 || words.hasPrefix($0 + " ") }) { return false }
+    if agreements.contains(where: { words == $0 || words.hasPrefix($0 + " ") }) { return true }
+    return nil
+  }
+
+  /// Something to look at. A picture made without a thought looks like it.
+  static func asksForPicture(_ text: String) -> Bool {
+    let words = normalized(text)
+    // Pointing something out has to be quick.
+    let points = ["around", "arrow", "underline", "highlight", "circle the", "line under", "pfeil"]
+    guard !points.contains(where: { contains(words, $0) }) else { return false }
+    return [
+      "draw", "redraw", "paint", "sketch", "illustrate", "a drawing", "a picture of",
+      "an illustration",
+      "decorate", "calligraphy", "zeichne", "zeichnen", "male mir", "male ein", "male eine",
+      "mal mir",
+      "mal ein", "skizziere", "illustriere",
+    ].contains { contains(words, $0) }
+  }
+
+  /// "Make it wilder" about a picture that's on the screen. Moving or resizing it takes no artist.
+  static func asksForBetterPicture(_ text: String) -> Bool {
+    let words = normalized(text)
+    return [
+      "wilder", "crazier", "detail", "details", "detailed", "realistic", "beautiful", "prettier",
+      "nicer",
+      "better", "improve", "creative", "colourful", "colorful", "style", "add", "redo", "again",
+      "different",
+      "simpler", "darker", "brighter", "with a", "without the", "background", "detaillierter",
+      "schöner",
+      "besser", "bunter", "realistischer", "nochmal", "anders", "füge", "mehr",
+    ].contains { contains(words, $0) }
+  }
+
+  // MARK: Titles and effort
+
+  /// About three words for the task's chip.
+  static func title(of request: String) -> String {
+    let all = request.split(whereSeparator: \.isWhitespace).map(String.init)
+    let bare = all.map { $0.trimmingCharacters(in: .punctuationCharacters) }
+    var picked: [String] = []
+    for (word, clean) in zip(all, bare) {
+      if picked.isEmpty, titleFillers.contains(clean.lowercased()) { continue }
+      if !clean.isEmpty { picked.append(picked.count == 2 ? clean : word) }
+      if picked.count == 3 { break }
+    }
+    if picked.isEmpty { picked = Array(all.prefix(3)) }
+    let title = picked.joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+    guard let first = title.first else { return "Task" }
+    return String((first.uppercased() + title.dropFirst()).prefix(32))
+  }
+
+  /// How many messages the user's words tell the app to send. "Don't send it yet", "write a draft", "tell me
+  /// the time" and "read the last message" are none.
+  static func messagesOrdered(in request: String) -> Int {
+    let words = droppingCourtesy(normalized(request))
+    let refusals = [
+      "don't send", "do not send", "dont send", "without sending", "not send", "don't post",
+      "do not post", "draft", "nicht senden", "nicht schicken", "nicht abschicken", "entwurf",
+    ]
+    guard !refusals.contains(where: { contains(words, $0) }) else { return 0 }
+    let all = words.split(separator: " ").map(String.init)
+    let isOrder = all.indices.contains { index in
+      let next = all.indices.contains(index + 1) ? all[index + 1] : ""
+      switch all[index] {
+      case "send", "forward", "schick", "schicke", "sende", "schreib", "schreibe", "antworte",
+        "poste", "leite":
+        return !["me", "us", "mir", "uns"].contains(next)
+      case "tell": return !["me", "us", ""].contains(next)
+      case "write": return next == "to" || next == "back"
+      case "text", "message", "reply", "answer", "respond", "post", "email", "mail", "dm",
+        "whatsapp":
+        // Also nouns. They're orders where a verb goes: "and text Anna", not "read the text".
+        let isVerb =
+          index == 0
+          || ["and", "then", "to", "you", "please", "just", "also", "now"].contains(all[index - 1])
+        return isVerb && !["me", "us", "my"].contains(next)
+      default: return false
+      }
+    }
+    guard isOrder else { return 0 }
+    let several = ["and", "all", "everyone", "each", "both", "und", "alle", "beiden", "jedem"]
+    return several.contains(where: { contains(words, $0) }) ? 5 : 1
+  }
+
+  /// Plans for several apps or many items deserve more thought on the first turn (§4).
+  static func isComplex(_ request: String) -> Bool {
+    let words = normalized(request)
+    let clauses = clauseBreaks.reduce(0) { $0 + occurrences(of: $1, in: words) }
+    let bulk = bulkWords.contains { contains(words, $0) }
+    var score = clauses + (bulk ? 2 : 0)
+    if request.count > 160 { score += 1 }
+    if request.count > 320 { score += 1 }
+    return score >= 3
+  }
+
+  // MARK: Matching
+
+  /// Lowercase words separated by single spaces, without punctuation. Accents stay.
+  static func normalized(_ text: String) -> String {
+    let kept = text.lowercased().unicodeScalars.map { scalar -> Character in
+      if scalar == "'" || scalar == "’" { return "'" }
+      return CharacterSet.alphanumerics.contains(scalar)
+        || CharacterSet.nonBaseCharacters.contains(scalar) ? Character(scalar) : " "
+    }
+    return String(kept).split(separator: " ").joined(separator: " ")
+  }
+
+  private static func contains(_ words: String, _ phrase: String) -> Bool {
+    (" " + words + " ").contains(" " + phrase + " ")
+  }
+
+  private static func occurrences(of phrase: String, in words: String) -> Int {
+    (" " + words + " ").components(separatedBy: " " + phrase + " ").count - 1
+  }
+
+  private static func droppingCourtesy(_ words: String) -> String {
+    var rest = Substring(words)
+    var isShorter = true
+    while isShorter {
+      isShorter = false
+      for word in courtesies where rest == word || rest.hasPrefix(word + " ") {
+        // "ok" alone is an answer, not a courtesy.
+        guard rest != word else { return String(rest) }
+        rest = rest.dropFirst(word.count + 1)
+        isShorter = true
+      }
+    }
+    for word in ["please", "now", "bitte", "por favor", "s'il te plaît"]
+    where rest.hasSuffix(" " + word) {
+      rest = rest.dropLast(word.count + 1)
+    }
+    return String(rest)
+  }
+
+  private static let courtesies =
+    [
+      "hey", "hi", "hello", "ok", "okay", "so", "um", "uh", "well", "please",
+      "can you",
+      "could you", "would you", "will you", "can you tell me", "could you tell me", "tell me",
+      "i want to know", "i'd like to know", "i need to know", "bitte", "kannst du mir", "sag mir",
+      "por favor", "podes", "pode", "puedes",
+    ] + AppIdentity.spokenNames.sorted()
+
+  private static let teachingOpenings = [
+    "how do i", "how do you", "how do we", "how can i", "how could i", "how would i",
+    "how should i", "how to", "how does one", "where do i", "where can i find",
+    "where can i change",
+    "where can i turn", "where can i see", "where would i", "where is the", "where's the",
+    "where are the", "what does this button", "what does that button", "what do i click",
+    "what do i press", "which button", "which menu", "wie mache ich", "wie kann ich",
+    "wie geht", "wie stelle ich", "wo finde ich", "wo ist der", "wo ist die", "wo ist das",
+    "como é que eu", "como é que se", "como faço", "como posso", "como se faz", "onde fica",
+    "onde está o", "onde está a", "onde encontro", "cómo hago", "cómo puedo", "cómo se",
+    "dónde está el", "dónde está la", "comment faire", "comment je peux", "comment puis je",
+    "où est le", "où est la", "où se trouve",
+  ]
+
+  private static let teachingPhrases = [
+    "show me how", "show me where", "teach me", "walk me through", "guide me through",
+    "explain how to", "explain to me how", "point me to", "point to the", "point at the",
+    "circle the", "help me find the button", "help me find the setting", "don't click",
+    "don't do it for me", "without clicking", "zeig mir wie", "zeig mir wo", "erklär mir wie",
+    "mostra me como", "mostra me onde", "ensina me", "me mostra como", "me ensina",
+    "muéstrame cómo", "enséñame", "montre moi comment", "montre moi où",
+  ]
+
+  private static let actingPhrases = [
+    "do it for me", "just do it", "go ahead and do it", "you do it", "do that for me",
+    "then do it", "click it for me", "mach es für mich", "mach du das", "faz por mim",
+    "faz isso por mim", "hazlo por mí", "fais le pour moi",
+  ]
+
+  private static let correctionOpenings = [
+    "no", "nope", "wait", "stop", "actually", "not that", "not this", "don't", "do not", "cancel",
+    "undo", "wrong", "i meant", "i mean", "instead", "nein", "halt", "warte", "stopp", "nicht",
+    "não", "espera", "para", "pare", "non", "attends", "arrête",
+  ]
+
+  private static let laterOpenings = [
+    "and", "also", "then", "and then", "after that", "afterwards", "when you're done",
+    "when that's done", "once you're done", "later", "plus", "und", "dann", "danach", "außerdem",
+    "wenn du fertig bist", "später",
+  ]
+
+  private static let silentPhrases = [
+    "no questions", "without asking", "without any questions", "without questions",
+    "decide yourself", "decide for yourself", "decide on your own", "keine fragen",
+    "keine rückfragen", "ohne zu fragen", "ohne nachzufragen", "ohne rückfragen", "frag nicht",
+    "frag mich nicht", "frage nicht", "frage mich nicht", "entscheide selbst",
+  ]
+
+  private static let askingPhrases = [
+    "ask me if", "ask me when", "ask me before", "ask me first", "ask first", "you can ask",
+    "you may ask", "you should ask", "frag mich wenn", "frag mich vorher", "du darfst fragen",
+  ]
+
+  private static let correctionPhrases = [
+    "instead of that", "not that one", "the other one instead", "forget that", "never mind that",
+    "that's wrong", "that's not what", "stattdessen", "em vez disso", "en vez de eso",
+    "au lieu de ça",
+  ]
+
+  private static let stopPhrases: Set<String> = [
+    "stop", "stop it", "stop that", "stop now", "stop stop", "stop stop stop", "wait stop",
+    "no stop", "stop everything", "stop working", "cancel", "cancel it", "cancel that",
+    "cancel everything", "never mind", "nevermind", "abort", "halt", "stopp", "hör auf",
+    "abbrechen", "aufhören", "para", "pare", "para com isso", "para já", "cancela", "cancelar",
+    "detente", "alto", "cancélalo", "arrête", "arrête toi", "annule",
+  ]
+
+  private static let parallelPhrases = [
+    "meanwhile", "in the meantime", "at the same time", "while you're at it", "while you do that",
+    "while you're doing that", "while that's running", "while that runs", "while it's running",
+    "in parallel", "in the background", "separately", "as a separate task", "in a separate task",
+    "start another task", "new task", "währenddessen", "gleichzeitig", "nebenbei",
+    "in der zwischenzeit", "enquanto isso", "entretanto", "ao mesmo tempo", "mientras tanto",
+    "al mismo tiempo", "pendant ce temps", "en même temps",
+  ]
+
+  private static let agreements = [
+    "yes", "yeah", "yep", "yup", "y", "sure", "ok", "okay", "go ahead", "go on", "continue",
+    "keep going", "do it", "please do", "of course", "fine", "try it", "try again", "ja", "klar",
+    "gerne", "weiter", "sim", "claro", "pode ser", "continua", "sí", "si", "dale", "vale", "oui",
+    "d'accord", "vas y",
+  ]
+
+  private static let refusals = [
+    "no", "nope", "nah", "n", "don't", "do not", "stop", "cancel", "never", "not now", "leave it",
+    "nein", "nicht", "lass es", "não", "nao", "deixa", "para", "non",
+  ]
+
+  private static let titleFillers = Set<String>([
+    "hey", "hi", "hello", "please", "can", "could", "would", "will", "you",
+    "the", "a",
+    "an", "i", "want", "to", "need", "me", "my", "just", "ok", "okay", "so", "um", "uh", "like",
+    "i'd", "us", "let's", "lets", "bitte", "por", "favor",
+  ])
+  .union(AppIdentity.spokenNames)
+
+  private static let clauseBreaks = [
+    "and then", "then", "and", "after that", "afterwards", "finally", "und", "dann", "e", "depois",
+    "y", "luego", "et", "puis",
+  ]
+
+  private static let bulkWords = [
+    "all", "every", "each", "everything", "alle", "jede", "todos", "todas", "cada", "tous",
+    "toutes", "compare", "spreadsheet", "summarize", "report", "chart",
+  ]
+}

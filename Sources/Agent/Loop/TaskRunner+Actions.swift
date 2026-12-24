@@ -1,0 +1,808 @@
+import Foundation
+import Synchronization
+import WingsuitCore
+
+// Running one call: rules, review, secrets, cursor, action, verdict (§5a.3).
+
+/// Why an action didn't go ahead.
+enum ActionStop: Error {
+  /// Goes back to the model, which can do something about it.
+  case failed(String)
+  /// A rule forbids it.
+  case refused(String)
+  /// The user said no.
+  case declined(String)
+  /// Only the user may do this part. `task` tells them what, `message` tells the model why.
+  case userMustAct(task: String, message: String)
+  case missingPermission(PermissionKind)
+}
+
+extension TaskRunner {
+  struct CallOutcome: Sendable {
+    var result: ActionResult
+    var end: BatchEnd?
+    var record = ActionRecord.Outcome.succeeded
+
+    static let ok = CallOutcome(result: .ok)
+
+    static func failed(_ message: String) -> CallOutcome {
+      CallOutcome(result: .failure(message), record: .failed)
+    }
+  }
+
+  // MARK: Running a call
+
+  func start(_ call: ToolCall) {
+    isTouching = false
+    if usesInput(call) { lastSaid = nil }
+    let work = Task { await run(call) }
+    callTask = work
+    // Background work goes on while the user has the mouse. Everything else ends at once.
+    if usesInput(call) { gate.setAction { work.cancel() } }
+  }
+
+  func usesInput(_ call: ToolCall) -> Bool {
+    guard case .success(let action) = call.action else { return false }
+    if case .computer(let action) = action {
+      switch action {
+      case .screenshot, .zoom, .cursorPosition: return false
+      default: return true
+      }
+    }
+    return ToolCatalog.definition(named: action.toolName)?.access == .input
+  }
+
+  private func isBackground(_ call: ToolCall) -> Bool {
+    ToolCatalog.definition(named: call.name)?.access == .background
+  }
+
+  func interruptCall() {
+    guard let call = machine.exchange?.runningCall else {
+      callTask?.cancel()
+      return
+    }
+    // A search or a question to the model can finish while the user has the mouse.
+    guard machine.isEnded || !isBackground(call) else { return }
+    gate.close(.batch)
+    if isTouching { dependencies.actuator.interrupt() }
+    callTask?.cancel()
+  }
+
+  private func run(_ call: ToolCall) async {
+    var record = ActionRecord(
+      id: call.id, toolName: call.name, summary: call.name, app: app, startedAt: clock.now())
+    if case .success(let action) = call.action {
+      record.summary = StatusWords.doing(action, label: label(for: action))
+    }
+    status = record.summary
+    events.send(.actionStarted(id, record))
+    publish()
+
+    let outcome = await isSpoken() ? perform(call) : interrupted()
+    gate.setAction(nil)
+    // The interruption can get here before the news about its cause.
+    if gate.isClosed(by: .takeover), machine.isRunning { takeOver() }
+
+    record.finishedAt = clock.now()
+    record.outcome = outcome.record
+    if outcome.result.isError { record.detail = String(outcome.result.text.prefix(300)) }
+    record.app = app
+    history.append("\(record.summary): \(outcome.record.rawValue)")
+    if case .surprise(let change)? = outcome.end { noteSurprise(change) }
+    events.send(.actionFinished(id, record))
+    apply(machine.completed(call.id, with: outcome.result, ending: outcome.end))
+  }
+
+  /// Waits until the user has finished their sentence. False when they said something else instead.
+  private func isSpoken() async -> Bool {
+    while thinksAhead, !Task.isCancelled { await nextNews() }
+    return !Task.isCancelled
+  }
+
+  func reportSkipped(_ call: ToolCall) {
+    let now = clock.now()
+    var summary = call.name
+    if case .success(let action) = call.action { summary = StatusWords.doing(action) }
+    events.send(
+      .actionFinished(
+        id,
+        ActionRecord(
+          id: call.id, toolName: call.name, summary: summary, app: app, startedAt: now,
+          finishedAt: now, outcome: .notExecuted)))
+  }
+
+  func noteSurprise(_ change: UnexpectedChange) {
+    draft.note("unexpected: \(change.summary) The rest of the batch wasn't run.")
+    draft.changesSince = min(draft.changesSince ?? change.at, change.at)
+    events.send(.batchAborted(id, change))
+  }
+
+  private func label(for action: AgentAction) -> String? {
+    var input: InputAction?
+    if case .computer(let action) = action, let geometry = sent?.geometry {
+      input = try? action.input(in: geometry)
+    }
+    return finder.quickLabel(for: action, input: input, scene: sent?.scene)
+  }
+
+  private func perform(_ call: ToolCall) async -> CallOutcome {
+    let action: AgentAction
+    switch call.action {
+    case .success(let parsed): action = parsed
+    case .failure(let error): return .failed(error.modelMessage)
+    }
+    guard !isTeaching || Self.isAllowedWhileTeaching(action) else {
+      return .failed(
+        "Not done: this is a lesson, so clicks, keys and typing are off. Point with annotate and explain with say; the user does each step."
+      )
+    }
+    do {
+      switch action {
+      case .computer(let computer): return try await perform(computer, as: action, call)
+      case .annotate(let request): return try await draw(request)
+      case .editDrawing(let edit): return try await change(edit)
+      case .showModel(let request): return try await show(request)
+      case .draw(let request): return try await draw(request)
+      case .quitSelf:
+        events.send(.quitRequested)
+        finish("")
+        return CallOutcome(result: .ok, end: .finished)
+      case .clearAnnotations(let ids):
+        // A group's name stands for all its parts.
+        let named = ids.map { $0.map(\.rawValue) }
+        let parts = Self.marks(named, among: await environment.overlay.marks()).map(\.id)
+        environment.overlay.send { $0.remove(ids == nil ? nil : parts) }
+        if ids == nil { hasDrawn = false }
+        return .ok
+      case .requestReview(let declaration): return try await declareReview(declaration, call)
+      case .say(let text): return say(text)
+      case .askUser(let question): return askForModel(question)
+      case .switchDisplay(let index): return try await switchDisplay(to: index, call)
+      case .taskDone(let summary): return try await finishTask(summary)
+      default: return try await use(action, call)
+      }
+    } catch {
+      return outcome(for: error)
+    }
+  }
+
+  private func outcome(for error: any Error) -> CallOutcome {
+    switch error {
+    case is CancellationError, is InputGate.Closed, ActuationError.interrupted:
+      return interrupted()
+    case let error as ToolInputError: return .failed(error.modelMessage)
+    case ActionStop.failed(let message): return .failed(message)
+    case ActionStop.refused(let message):
+      return CallOutcome(result: .failure(message), record: .blocked)
+    case ActionStop.declined(let message):
+      return CallOutcome(result: .failure(message), record: .blocked)
+    case ActionStop.userMustAct(let task, let message):
+      hold(.userMustAct(task))
+      return CallOutcome(result: .failure(message), record: .blocked)
+    case ActionStop.missingPermission(let kind):
+      hold(.missingPermission(kind))
+      return .failed(
+        "\(AppIdentity.name) lacks a macOS permission for this. The user has been told.")
+    case ActuationError.notPermitted:
+      return outcome(for: ActionStop.missingPermission(.accessibility))
+    case ActuationError.secureInputActive:
+      return outcome(for: Self.passwordStop)
+    case ActuationError.unknownKey(let key): return .failed("Unknown key \"\(key)\".")
+    case ActuationError.failed(let message): return .failed(message)
+    case CaptureError.permissionDenied:
+      return outcome(for: ActionStop.missingPermission(.screenRecording))
+    case let error as ReviewError:
+      Log.agent.error("a review couldn't be used: \(String(describing: error), privacy: .public)")
+      return .failed("The approval couldn't be used, so nothing was done. Ask again.")
+    default: return .failed("That didn't work: \(error.localizedDescription)")
+    }
+  }
+
+  private func interrupted() -> CallOutcome {
+    guard isTouching else {
+      return CallOutcome(result: .notExecuted, record: .notExecuted)
+    }
+    let cause =
+      switch machine.exchange?.end {
+      case .surprise(let change): "something unexpected happened: \(change.summary)"
+      case .pause: "the user paused the task."
+      case .correction: "the user changed the plan."
+      default:
+        gate.isClosed(by: .takeover)
+          ? "the user took over the mouse and keyboard." : "the task was stopped."
+      }
+    return CallOutcome(
+      result: .failure("Interrupted: \(cause) Part of this action may have happened."),
+      record: .failed)
+  }
+
+  // MARK: The computer toolset
+
+  private func perform(
+    _ computer: ComputerAction, as action: AgentAction, _ call: ToolCall
+  ) async throws -> CallOutcome {
+    switch computer {
+    case .screenshot:
+      _ = await dependencies.watcher.waitUntilSettled(
+        since: draft.changesSince ?? sent?.readyAt ?? clock.now(), timeout: tuning.settle)
+      try Task.checkCancellation()
+      return CallOutcome(result: .image(try await newestPicture()))
+    case .zoom(let region):
+      guard let geometry = sent?.geometry, let frame = dependencies.frames.latestFrame else {
+        throw ActionStop.failed("There's no picture to zoom into. Take a screenshot first.")
+      }
+      let area = geometry.screenRect(for: region)
+      guard area.intersection(geometry.region) != nil else {
+        throw ActionStop.failed("That area is outside the picture.")
+      }
+      let encoder = dependencies.encoder
+      let image = try await Task { try encoder.encode(frame, options: .zoom(area)) }.value
+      return CallOutcome(result: .image(image))
+    case .cursorPosition:
+      guard let point = dependencies.actuator.cursorLocation, let geometry = sent?.geometry else {
+        return CallOutcome(result: .text("The cursor hasn't been used yet."))
+      }
+      let position = geometry.imagePoint(for: point)
+      return CallOutcome(
+        result: .text("X=\(Int(position.x.rounded())),Y=\(Int(position.y.rounded()))"))
+    case .wait(let duration):
+      try await wait(atMost: duration)
+      return .ok
+    default: break
+    }
+
+    let input = try input(for: computer)
+    try await takeInput(for: call)
+    // The cursor sets off while everything else is being checked.
+    async let arrival: Void = glide(to: input.location)
+    let target = await finder.find(for: action, input: input, scene: sent?.scene)
+    try Task.checkCancellation()
+    let clearance = try await clear(action, input: input, target: target, call)
+    await arrival
+    let effect = dependencies.watcher.predictEffect(of: input, target: target.element)
+    return try await touch(
+      action, .input(input), target: target, effect: effect, clearance: clearance)
+  }
+
+  private func input(for computer: ComputerAction) throws -> InputAction {
+    // Only positions need a picture. Keys and typing work without.
+    let anywhere = FrameGeometry(
+      displayID: 0, region: .zero, imageSize: PixelSize(width: 1, height: 1))
+    let hasPosition =
+      switch computer {
+      case .leftClick(let at, _), .rightClick(let at, _), .middleClick(let at, _),
+        .doubleClick(let at, _), .tripleClick(let at, _), .scroll(_, _, let at, _):
+        at != nil
+      case .leftClickDrag, .mouseMove: true
+      default: false
+      }
+    if hasPosition { _ = try seenGeometry() }
+    guard let input = try computer.input(in: sent?.geometry ?? anywhere) else {
+      throw ActionStop.failed("\(computer.name) can't be posted.")
+    }
+    return input
+  }
+
+  /// The picture that the model's positions refer to, if they still mean the same places.
+  private func seenGeometry() throws -> FrameGeometry {
+    guard let geometry = sent?.geometry else {
+      throw ActionStop.failed(
+        "You haven't seen this display yet, so positions on it are unknown. The new picture follows."
+      )
+    }
+    guard dependencies.displays.display(id: geometry.displayID)?.frame == geometry.region else {
+      throw ActionStop.failed("The display has changed since the last picture. Look again.")
+    }
+    return geometry
+  }
+
+  /// Where a file would be dropped. Nil for a paste, and for every other tool.
+  private func dropPoint(for action: AgentAction) throws -> ScreenPoint? {
+    guard case .attachFile(_, let at?) = action else { return nil }
+    return try seenGeometry().validatedScreenPoint(for: at)
+  }
+
+  /// The model asks for time, usually for something to load. It ends as soon as something has
+  /// changed and settled.
+  private func wait(atMost duration: Duration) async throws {
+    let watcher = dependencies.watcher
+    let start = clock.now()
+    let news = watcher.events()
+    let limit = tuning.settle
+    // After an action in the same reply the change is usually over before the wait begins. Waiting for
+    // another one took the full second, three times in a task of twelve.
+    if let changed = draft.changesSince, !draft.actions.isEmpty, !watcher.status.isLoading {
+      _ = await watcher.waitUntilSettled(since: changed, timeout: min(duration, limit))
+      try Task.checkCancellation()
+      if !watcher.status.isLoading { return }
+    }
+    _ = await clock.within(duration) {
+      for await event in news {
+        switch event {
+        case .changed, .loading(_, isActive: false, _): break
+        default: continue
+        }
+        _ = await watcher.waitUntilSettled(since: start, timeout: limit)
+        if !watcher.status.isLoading { return }
+      }
+    }
+    draft.changesSince = min(draft.changesSince ?? start, start)
+    try Task.checkCancellation()
+  }
+
+  // MARK: Tools
+
+  private func use(_ action: AgentAction, _ call: ToolCall) async throws -> CallOutcome {
+    guard let tool = environment.tools[action.toolName] else {
+      throw ActionStop.failed("\(action.toolName) isn't available here.")
+    }
+    guard tool.definition.access == .input else {
+      let target = ActionTarget(app: app)
+      _ = try await clear(action, input: nil, target: target, call)
+      let result = try await run(tool, action)
+      suspicions += dependencies.safety.scanForInjection([result.text], task: request)
+      return CallOutcome(result: result, record: result.isError ? .failed : .succeeded)
+    }
+    let place = try dropPoint(for: action)
+    let isBehind = await worksBehindTheFrontApp(action)
+    if !isBehind { try await takeInput(for: call) }
+    let target = await finder.find(for: action, input: nil, at: place, scene: sent?.scene)
+    try Task.checkCancellation()
+    async let arrival: Void = glide(to: isBehind ? nil : target.point)
+    let clearance = try await clear(action, input: nil, target: target, call)
+    await arrival
+    return try await touch(
+      action, .tool(tool, isBehind: isBehind), target: target,
+      effect: effect(of: action, target: target), clearance: clearance)
+  }
+
+  // MARK: One button, without the model
+
+  /// "Click send": the button is found by its name and pressed at once, through the same safety rules and
+  /// approvals as anything the model does. Whatever isn't perfectly clear goes to the model instead.
+  func pressDirectly(_ names: [String]) async {
+    let start = clock.now()
+    var record = ActionRecord(
+      id: "direct-1", toolName: "ax_press", summary: "Looking for the button", app: app,
+      startedAt: start)
+    if let work = commandTask { gate.setAction { work.cancel() } }
+    defer { gate.setAction(nil) }
+    do {
+      guard let tool = environment.tools["ax_press"] else { return }
+      async let screen: Void = environment.screen.prepare()
+      let scene = try await dependencies.accessibility.snapshot(
+        AXSnapshotOptions(timeLimit: tuning.snapshot))
+      let buttons = scene.elements.filter { element in
+        element.isPressable && element.isEnabled && !element.isSecure && !element.frame.isEmpty
+      }
+      let exact = buttons.filter { names.contains(Wording.normalized($0.label)) }
+      let matches =
+        exact.isEmpty ? buttons.filter { names.contains(Wording.spokenLabel($0.label)) } : exact
+      guard matches.count == 1, let button = matches.first else { return }
+      try await screen
+      app = scene.app
+      record.app = scene.app
+      record.summary = "Clicking \(button.label)"
+      setStatus(record.summary)
+      events.send(.actionStarted(id, record))
+      let action = AgentAction.axPress(button.id)
+      try await takeInput(for: nil)
+      let target = await finder.find(for: action, input: nil, at: nil, scene: scene)
+      try Task.checkCancellation()
+      async let arrival: Void = glide(to: target.point)
+      let clearance = try await clear(action, input: nil, target: target, nil)
+      await arrival
+      let outcome = try await touch(
+        action, .tool(tool, isBehind: false), target: target,
+        effect: effect(of: action, target: target), clearance: clearance)
+      record.finishedAt = clock.now()
+      record.outcome = outcome.result.isError ? .failed : .succeeded
+      events.send(.actionFinished(id, record))
+      if outcome.result.isError {
+        draft.note("pressed “\(button.label)” already, but nothing visible changed")
+      } else {
+        history.append("pressed \(button.label)")
+        environment.latency.record(.instantCommand, from: recognizedAt, to: clock.now())
+        finish("Clicked “\(button.label)”.")
+      }
+    } catch {
+      if record.finishedAt == nil, record.summary.hasPrefix("Clicking") {
+        record.finishedAt = clock.now()
+        record.outcome = .failed
+        events.send(.actionFinished(id, record))
+      }
+      if gate.isClosed(by: .takeover), machine.isRunning { takeOver() }
+      switch error {
+      case ActionStop.declined: finish("Cancelled")
+      case ActionStop.refused(let message): fail(message)
+      case ActionStop.userMustAct(let task, _): fail(task)
+      default: break
+      }
+    }
+  }
+
+  /// Another task has the mouse and keyboard, but this control is in an app that isn't in front.
+  /// Accessibility reaches it without getting in the way (§2.21b).
+  private func worksBehindTheFrontApp(_ action: AgentAction) async -> Bool {
+    guard !holdsInput, let holder = environment.inputLock.holder, holder != id else { return false }
+    switch action {
+    case .axPress(let id), .axSetValue(let id, _):
+      guard let scene = sent?.scene, scene[id] != nil else { return false }
+      guard let front = await dependencies.accessibility.frontmostApp() else { return false }
+      return front.pid != scene.app.pid
+    default: return false
+    }
+  }
+
+  private func effect(of action: AgentAction, target: ActionTarget) -> ExpectedEffect {
+    switch action {
+    case .axPress:
+      return dependencies.watcher.predictEffect(
+        of: .click(.left, count: 1, at: target.point, modifiers: []), target: target.element)
+    case .axSetValue: return ExpectedEffect(kind: .textEntry, target: target.rect)
+    case .openApp(let name):
+      return ExpectedEffect(
+        kind: .appSwitch, appBundleID: dependencies.apps.resolve(name)?.bundleID)
+    case .revealInFinder:
+      return ExpectedEffect(kind: .appSwitch, appBundleID: "com.apple.finder")
+    case .attachFile: return ExpectedEffect(kind: .newContent, target: target.rect)
+    default: return ExpectedEffect(kind: .anything)
+    }
+  }
+
+  private func run(_ tool: any AgentTool, _ action: AgentAction) async throws -> ActionResult {
+    let host = host
+    let context = ToolContext(
+      taskID: id, geometry: sent?.geometry, app: app, provider: provider, speed: speed,
+      reportStatus: { [weak self] line in
+        Task { await self?.setStatus(StatusWords.clean(line) ?? line) }
+      },
+      reportUsage: { [weak self] event in
+        Task {
+          guard let self else { return host.charge(event) }
+          await self.charge(event)
+        }
+      })
+    let result = await clock.within(nil) { await tool.run(action, context: context) }
+    guard let result else { throw CancellationError() }
+    return result
+  }
+
+  // MARK: Touching the Mac
+
+  enum Deed: Sendable {
+    case input(InputAction)
+    case tool(any AgentTool, isBehind: Bool)
+  }
+
+  /// The one place where anything is done to the Mac. The last checks come right before it, with
+  /// nothing to wait for in between.
+  private func touch(
+    _ action: AgentAction, _ deed: Deed, target: ActionTarget, effect: ExpectedEffect,
+    clearance: Clearance
+  ) async throws -> CallOutcome {
+    let speed = dependencies.settings.current.actionSpeed
+    if let time = nextActionAt, time > clock.now() { try await clock.sleep(time - clock.now()) }
+    var input: InputAction?
+    if case .input(let posted) = deed { input = posted }
+    if case .approved(let approval) = clearance {
+      guard
+        await finder.isUnchanged(approval.target, for: action, input: input, at: target.point)
+      else {
+        self.approval = nil
+        lapsed[Self.reviewKey(approval.request, approval.target, for: action), default: 0] += 1
+        throw ActionStop.failed(
+          "The control has changed since the user approved, so nothing was done. Look again, and ask again if it's still right."
+        )
+      }
+    }
+    let watcher = dependencies.watcher
+    let actuator = dependencies.actuator
+    let before = episode.isWanted ? dependencies.frames.latestFrame : nil
+    let isBehind = if case .tool(_, isBehind: true) = deed { true } else { false }
+
+    try Task.checkCancellation()
+    guard !dependencies.session.suspended else {
+      throw ActionStop.refused("The session is suspended. Nothing was posted.")
+    }
+    try gate.pass()
+    if case .approved(let approval) = clearance {
+      self.approval = nil
+      try approval.receipt.redeem(for: approval.request)
+    }
+    let start = clock.now()
+    let token = watcher.expect(effect, from: start)
+    isTouching = true
+    isJudged = true
+    if !isBehind {
+      hasDriven = true
+      environment.inputLog.note(id, at: start)
+    }
+    show(action, input)
+
+    // The verdict runs alongside, so a surprise stops even a long text in the middle.
+    let isActing = SharedFlag(true)
+    let limit = tuning.verdict(for: effect.kind) + duration(of: input, at: speed)
+    let judging = Task { () -> EffectVerdict in
+      if isBehind { return .asExpected(at: start) }
+      let verdict = await watcher.verdict(for: token, timeout: limit)
+      if case .unexpected = verdict, isActing.value { actuator.interrupt() }
+      return verdict
+    }
+    defer { isJudged = false }
+    func verdict() async -> EffectVerdict {
+      await withTaskCancellationHandler {
+        await judging.value
+      } onCancel: {
+        judging.cancel()
+      }
+    }
+
+    var result = ActionResult.ok
+    var postedAt = start
+    var endedAt = start
+    do {
+      switch deed {
+      case .input(let input):
+        let receipt = try await actuator.perform(input, speed: speed)
+        (postedAt, endedAt) = (receipt.firstEventAt, receipt.lastEventAt)
+        if input == .mouseDown { isButtonHeld = true }
+        if input == .mouseUp { isButtonHeld = false }
+      case .tool(let tool, _):
+        result = try await run(tool, action)
+        endedAt = clock.now()
+      }
+      isActing.value = false
+    } catch {
+      isActing.value = false
+      environment.overlay.send { $0.showTyping(nil) }
+      if !Task.isCancelled, case .unexpected(let change) = await verdict() {
+        return CallOutcome(
+          result: .failure(
+            "Interrupted: something unexpected happened: \(change.summary) Part of this action may have happened."
+          ), end: .surprise(change), record: .failed)
+      }
+      judging.cancel()
+      throw error
+    }
+
+    noteFirstAction(at: postedAt)
+    let seen = result.isError ? .noVisibleChange : await verdict()
+    if result.isError { judging.cancel() }
+    environment.overlay.send { $0.showTyping(nil) }
+    lastAction = SurpriseRules.LastAction(endedAt: endedAt, effect: effect.kind)
+    nextActionAt = endedAt + speed.pauseAfterAction
+    draft.changesSince = min(draft.changesSince ?? start, start)
+    draft.actions.append((Self.name(of: action), postedAt))
+    typed.record(action, in: target.element?.id)
+    if let geometry = sent?.geometry { Task { await elementList.refresh(for: geometry) } }
+    let outcome = judge(seen, result, action, effect: effect, target: target)
+    if before != nil {
+      episode.record(
+        before: before, after: dependencies.frames.latestFrame,
+        keyframes: watcher.keyframes(since: start, limit: tuning.keyframes).map(\.frame),
+        elements: sent?.elements ?? "", action: action,
+        outcome: outcome.result.isError ? .failed : .success)
+    }
+    return outcome
+  }
+
+  /// Turns what was seen into an answer for the model.
+  private func judge(
+    _ verdict: EffectVerdict, _ result: ActionResult, _ action: AgentAction,
+    effect: ExpectedEffect, target: ActionTarget
+  ) -> CallOutcome {
+    if result.isError { return CallOutcome(result: result, record: .failed) }
+    var hadEffect = true
+    if case .noVisibleChange = verdict { hadEffect = effect.kind == .nothing }
+    let scene = sent?.scene.map { SceneFingerprint($0).key }
+    let advice = repetition.record(action, hadEffect: hadEffect, scene: scene)
+    if advice == .askUser, !asksNothing {
+      hold(
+        question:
+          "I keep trying the same thing (\(StatusWords.doing(action, label: target.label))) and it leads nowhere. How should I go on?",
+        for: .model)
+      return .failed("This has led nowhere several times. The user has been asked how to go on.")
+    }
+    if advice != .none {
+      needsThought = true
+      noteMenus()
+      return .failed(
+        "This is the third time this has done nothing. Don't repeat it. Try another way: a keyboard shortcut, a menu, ax_press or another control. If you don't know the app, look in its Help menu."
+      )
+    }
+    switch verdict {
+    case .asExpected:
+      doubt = nil
+      return CallOutcome(result: result)
+    case .unexpected(let change):
+      doubt = nil
+      return CallOutcome(result: result, end: .surprise(change))
+    case .noVisibleChange:
+      guard !hadEffect else { return CallOutcome(result: result) }
+      let name = Self.name(of: action)
+      switch effect.kind {
+      case .menu, .newContent:
+        if case .computer = action {
+          return .failed("The \(name) went out, but nothing changed on screen.")
+        }
+      default: break
+      }
+      doubt = "the \(name) changed nothing visible"
+      draft.note("the \(name) changed nothing visible")
+      return CallOutcome(result: result)
+    }
+  }
+
+  /// What the app's menus offer for this task, for when clicking around doesn't help (§2.21f).
+  private func noteMenus() {
+    let (actions, pid, words) = (dependencies.accessibilityActions, app?.pid, request)
+    Task { [clock, tuning] in
+      let paths = await clock.within(tuning.snapshot) { try? await actions.menuItems(pid: pid) }
+      let fitting = MenuHints.fitting(words, in: (paths ?? nil) ?? [])
+      if !fitting.isEmpty {
+        draft.note("menu commands that may help: " + fitting.joined(separator: "; "))
+      }
+    }
+  }
+
+  private func duration(of input: InputAction?, at speed: ActionSpeed) -> Duration {
+    switch input {
+    case .type(let text): speed.typingInterval * Double(text.count) * 1.5
+    case .holdKey(_, let duration): duration
+    case .drag: speed.glide
+    case .key(_, let count): speed.typingInterval * Double(count)
+    default: .zero
+    }
+  }
+
+  private func noteFirstAction(at time: MonotonicTime) {
+    guard var sent, sent.firstActionAt == nil else { return }
+    sent.firstActionAt = time
+    self.sent = sent
+    let latency = environment.latency
+    switch engine {
+    case .claude:
+      latency.record(
+        speed == .fastest ? .apiFirstToolFastest : .apiFirstToolStandard, from: sent.sentAt,
+        to: time)
+      if speed == .fastest, turn > 0 {
+        latency.record(.apiStepFastest, from: sent.readyAt, to: time)
+      }
+    case .local, .custom: latency.record(.localStep, from: sent.readyAt, to: time)
+    }
+  }
+
+  // MARK: The input lock
+
+  /// Waits for the mouse and keyboard. Throws when the screen isn't what the model saw any more,
+  /// because another task has used it.
+  func takeInput(for call: ToolCall?) async throws {
+    guard !holdsInput else { return }
+    await lockWork?.value
+    func showWaiting() {
+      guard !holdsInput, machine.isRunning, let holder = environment.inputLock.holder, holder != id
+      else { return }
+      machine.setCallPhase(.queued, of: call?.id)
+      setStatus("Waiting for another task")
+    }
+    showWaiting()
+    // Another task that starts at the same moment may get it first. The user should see that, too.
+    let notice = Task { [clock] in
+      try? await clock.sleep(.milliseconds(50))
+      if !Task.isCancelled { showWaiting() }
+    }
+    defer { notice.cancel() }
+    try await environment.inputLock.acquire(for: id)
+    guard !Task.isCancelled, machine.isRunning else {
+      await environment.inputLock.release(by: id)
+      throw CancellationError()
+    }
+    holdsInput = true
+    machine.setCallPhase(.acting, of: call?.id)
+    updateExposure()
+    publish()
+    if let sent, environment.inputLog.wasUsed(byOtherThan: id, since: sent.readyAt) {
+      throw ActionStop.failed(
+        "Another task has used the screen meanwhile, so nothing was done. Look at the new picture.")
+    }
+  }
+
+  /// A new task takes the lock when nobody has it. One that has been driving waits for it, because
+  /// its next picture must show its own work.
+  func takeInputIfFree() async throws {
+    guard !isTeaching, !holdsInput else { return }
+    await lockWork?.value
+    if hasDriven || environment.inputLock.holder == nil { try await takeInput(for: nil) }
+  }
+
+  func releaseInput() {
+    guard holdsInput else { return }
+    holdsInput = false
+    updateExposure()
+    let moving = callTask
+    lockWork = Task { [clock, tuning, id, lock = environment.inputLock] in
+      if let moving { _ = await clock.within(tuning.stop) { await moving.value } }
+      await lock.release(by: id)
+    }
+  }
+
+  // MARK: Showing it
+
+  func glide(to point: ScreenPoint?) async {
+    guard let point else { return }
+    let duration = dependencies.settings.current.actionSpeed.glide
+    let overlay = environment.overlay
+    overlay.send { $0.setMode(.acting) }
+    _ = await clock.within(duration + tuning.glideSlack) {
+      await overlay.glide(to: point, over: duration)
+    }
+  }
+
+  private func show(_ action: AgentAction, _ input: InputAction?) {
+    let overlay = environment.overlay
+    switch input {
+    case .click(let button, let count, _, _):
+      overlay.send { $0.showClick(button, count: count) }
+    case .scroll(let direction, _, _, _): overlay.send { $0.showScroll(direction) }
+    case .type(let text): overlay.send { $0.showTyping(String(text.suffix(24))) }
+    case .drag(_, let to, _):
+      let duration = dependencies.settings.current.actionSpeed.glide
+      overlay.send { overlay in Task { await overlay.glide(to: to, over: duration) } }
+    default:
+      if case .axPress = action { overlay.send { $0.showClick(.left, count: 1) } }
+    }
+  }
+
+  /// How an action is called in notes and picture captions.
+  static func name(of action: AgentAction) -> String {
+    switch action {
+    case .computer(let action):
+      switch action {
+      case .leftClick, .rightClick, .middleClick, .doubleClick, .tripleClick: "click"
+      case .leftClickDrag, .leftMouseDown, .leftMouseUp: "drag"
+      case .mouseMove: "pointer move"
+      case .scroll: "scroll"
+      case .type: "typing"
+      case .key, .holdKey: "key press"
+      default: action.name
+      }
+    case .openApp: "open_app call"
+    default: "\(action.toolName) call"
+    }
+  }
+}
+
+extension TaskMachine.Exchange {
+  var runningCall: ToolCall? {
+    runningID.flatMap { id in ledger.calls.first { $0.id == id } }
+  }
+}
+
+/// A flag that two tasks share.
+final class SharedFlag: Sendable {
+  private let state: Mutex<Bool>
+  init(_ value: Bool) { state = Mutex(value) }
+  var value: Bool {
+    get { state.withLock { $0 } }
+    set { state.withLock { $0 = newValue } }
+  }
+}
+
+/// Picks the menu commands that have to do with the task.
+enum MenuHints {
+  static func fitting(_ request: String, in paths: [[String]]) -> [String] {
+    let words = Set(
+      Wording.normalized(request).split(separator: " ").map(String.init).filter { $0.count > 3 })
+    let scored = paths.compactMap { path -> (score: Int, text: String)? in
+      let title = Set(
+        Wording.normalized(path.joined(separator: " ")).split(separator: " ").map(String.init))
+      let isHelp = ["help", "hilfe", "ajuda", "aide", "ayuda"].contains(
+        path.first?.lowercased() ?? "")
+      let score = title.intersection(words).count * 2 + (isHelp ? 1 : 0)
+      return score > 0
+        ? (score, ContextWriter.quoted(path.joined(separator: " > "), limit: 80)) : nil
+    }
+    return scored.sorted { $0.score > $1.score }.prefix(10).map(\.text)
+  }
+}
