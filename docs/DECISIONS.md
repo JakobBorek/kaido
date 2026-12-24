@@ -463,3 +463,14 @@ Can be turned off (Settings, Voice). Tried with computer voices and a song four 
 now all of it. Not tried in a real room.
 
 **D-100 — Every sentence ends.** A task that pauses on "stop" or "wait" goes on if the rest of the sentence was left out. It once waited for it for good.
+
+**D-101 — The film speaks.** The user found the computed music cheap, so it's gone. A voice says what happens (`film/scripts/voice.json`), spoken by
+Kokoro (Apache 2.0) on this Mac; the model is in `~/Library/Caches/kaido-film/kokoro` and not in the repository. A scene is spoken in one go and cut at the
+pauses, because a voice with one word to say sounds chopped. Whether it can be understood is checked by our own recognition
+(`KAIDO_SOUND=… scripts/test.sh --module Voice --filter SoundFileTests`).
+
+**D-102 — No black dots.** They weren't the metal's texture but the grain of soft shadows, smeared by the pixel filter and the lens blur so that no denoiser
+could recognise it. Shadows and blur are now spread over the samples, the filter is narrow, and Blender's denoiser cleans everything but the laptop's
+screen. Measured grain on the metal: 8.2 before, 0.2 now. The narrow filter's price is
+steps in thin bright edges, so a second, quick pass (`--edges`, 0.6 s a picture) renders everything with a normal filter, and `film/scripts/edges.py` takes
+only the edges from it.

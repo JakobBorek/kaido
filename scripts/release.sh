@@ -2,11 +2,13 @@
 # Publishes a new version: app, source on GitHub, website, and the list the app looks for updates in.
 #   scripts/release.sh 1.1.0 "What's new" "And another thing"
 #   scripts/release.sh --local 1.1.0 "…"   does everything up to publishing, to look at it in build/release
+#   scripts/release.sh --website "A new film"   only the website and the source, the app stays as it is
 # Run scripts/check.sh first. Only the maintainer can: the key that signs updates is on their Mac and nowhere else.
 source "$(dirname "$0")/lib.sh"
 cd "$ROOT"
 local=""; [[ "${1:-}" != --local ]] || { local=1; shift; }
-version="${1:?usage: scripts/release.sh [--local] VERSION NOTE…}"; shift
+website=""; [[ "${1:-}" != --website ]] || { website=1; shift; set -- "$(cat VERSION)" "$@"; }
+version="${1:?usage: scripts/release.sh [--local | --website] VERSION NOTE…}"; shift
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "A version looks like 1.2.0."
 [[ $# -gt 0 ]] || fail "Say what's new, in one sentence per argument."
 secrets="$HOME/Library/Application Support/Kaido Release"
@@ -15,7 +17,7 @@ secrets="$HOME/Library/Application Support/Kaido Release"
 [[ "$(swift scripts/feed_key.swift public "$secrets/update-key")" == "$(sed -n 's/^ *public static let publicKey = "\(.*\)"$/\1/p' Sources/WingsuitCore/Updates.swift)" ]] \
   || fail "This key doesn't belong to the app."
 repo="$(sed -n 's/^ *public static let source = URL(string: "https:\/\/github.com\/\(.*\)")!$/\1/p' Sources/WingsuitCore/Environment.swift)"
-[[ -n "$local" ]] || ! gh release view "v$version" --repo "$repo" >/dev/null 2>&1 || fail "Version $version is out already."
+[[ -n "$local$website" ]] || ! gh release view "v$version" --repo "$repo" >/dev/null 2>&1 || fail "Version $version is out already."
 
 # Nothing personal and no key may go out. The words to look for are kept outside the project.
 scan() {
@@ -26,6 +28,63 @@ scan() {
   [[ -z "$found" ]] || fail "personal data in:"$'\n'"$found"
 }
 [[ -s "$secrets/private-words" ]] || fail "$secrets/private-words is missing: one word per line that must never be published."
+
+# A connection that drops in the middle would leave half a version behind. Three good answers in a row, or nothing goes out.
+steady() {
+  say "Waiting for a steady connection"
+  local good=0 _
+  for _ in {1..90}; do
+    if curl -sfo /dev/null --max-time 5 https://api.github.com/zen && curl -sfo /dev/null --max-time 5 https://vercel.com; then
+      good=$((good + 1)); [[ $good -lt 3 ]] || return 0
+    else good=0; fi
+    sleep 2
+  done
+  return 1
+}
+again() { local n; for n in 1 2 3 4; do "$@" && return 0; say "Once more ($n)"; sleep $((n * 5)); done; return 1; }
+
+# The public repository gets the files as they are now, without history and working notes. $1: title, then the notes.
+copy_source() {
+  local title="$1" who; shift
+  git archive --worktree-attributes HEAD | tar -x -C "$source_copy"
+  scan "$source_copy"
+  public="$CACHE_DIR/public"
+  [[ -d "$public/.git" ]] || git clone -q "https://github.com/$repo.git" "$public"
+  git -C "$public" pull -q --ff-only 2>/dev/null || true
+  rsync -a --delete --exclude .git "$source_copy/" "$public/"
+  who="$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
+  git -C "$public" add -A
+  git -C "$public" diff --cached --quiet || git -C "$public" -c user.name="Kaido" -c user.email="$who" commit -qm "$title" -m "$(printf -- '- %s\n' "$@")"
+}
+push_source() {
+  say "Pushing the source to $repo"
+  again git -C "$public" -c http.postBuffer=200000000 push -q origin HEAD:main "$@"
+}
+deploy() {
+  say "Updating the website"
+  npx --yes vercel@latest link --yes --project kaido-assistant --cwd build/site >/dev/null 2>&1
+  again npx --yes vercel@latest deploy --prod --yes --cwd build/site >/dev/null
+}
+
+if [[ -n "$website" ]]; then
+  source_copy="$(mktemp -d "${TMPDIR:-/tmp}/kaido-source.XXXXXX")"
+  trap 'rm -rf "$source_copy"' EXIT
+  scripts/site.sh
+  scan build/site
+  steady || fail "The internet connection isn't steady. Nothing was published."
+  copy_source "$1" "$@"
+  push_source
+  deploy
+  for _ in {1..30}; do
+    same=1
+    for file in assets/film.mp4 assets/poster.jpg assets/share.jpg updates/releases.json updates/releases.json.sig; do
+      curl -fsS "https://kaido-assistant.vercel.app/$file" 2>/dev/null | cmp -s - "build/site/$file" || same=""
+    done
+    [[ -z "$same" ]] || { say "The website is there, every file as it is here"; exit 0; }
+    sleep 3
+  done
+  fail "The website still shows other files."
+fi
 
 if [[ "$(cat VERSION)" != "$version" ]]; then
   echo "$version" >VERSION
@@ -82,38 +141,15 @@ if [[ -n "$local" ]]; then
   exit 0
 fi
 
-# A connection that drops in the middle would leave half a version behind. Three good answers in a row, or nothing goes out.
-say "Waiting for a steady connection"
-good=0
-for _ in {1..90}; do
-  if curl -sfo /dev/null --max-time 5 https://api.github.com/zen && curl -sfo /dev/null --max-time 5 https://vercel.com; then
-    good=$((good + 1)); [[ $good -lt 3 ]] || break
-  else good=0; fi
-  sleep 2
-done
-[[ $good -ge 3 ]] || { git clean -fdq site/updates; git checkout -q HEAD -- site/updates; fail "The internet connection isn't steady. Nothing was published."; }
-again() { local n; for n in 1 2 3 4; do "$@" && return 0; say "Once more ($n)"; sleep $((n * 5)); done; return 1; }
-
+steady || { git clean -fdq site/updates; git checkout -q HEAD -- site/updates; fail "The internet connection isn't steady. Nothing was published."; }
 git add site/updates && git commit -qm "Publish Kaido $version"
-git archive --worktree-attributes HEAD | tar -x -C "$source_copy"
-scan "$source_copy"
-
-say "Pushing the source to $repo"
-public="$CACHE_DIR/public"
-[[ -d "$public/.git" ]] || git clone -q "https://github.com/$repo.git" "$public"
-git -C "$public" pull -q --ff-only 2>/dev/null || true
-rsync -a --delete --exclude .git "$source_copy/" "$public/"
-who="$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
-git -C "$public" add -A
-git -C "$public" diff --cached --quiet || git -C "$public" -c user.name="Kaido" -c user.email="$who" commit -qm "Kaido $version" -m "$(printf -- '- %s\n' "$@")"
+copy_source "Kaido $version" "$@"
 git -C "$public" tag -f "v$version" >/dev/null
-again git -C "$public" -c http.postBuffer=200000000 push -q origin HEAD:main "v$version"
+push_source "v$version"
 again gh release create "v$version" "$out/Kaido.dmg" "$out/Kaido-$version.zip" --repo "$repo" --title "Kaido $version" \
   --notes "$(printf -- '- %s\n' "$@")" >/dev/null
 
 # Last, so no app ever hears of a version that isn't there yet.
-say "Updating the website"
-npx --yes vercel@latest link --yes --project kaido-assistant --cwd build/site >/dev/null 2>&1
-again npx --yes vercel@latest deploy --prod --yes --cwd build/site >/dev/null
+deploy
 scripts/verify_release.sh
 git push -q origin HEAD "v$version" 2>/dev/null || say "The working repository wasn't pushed."

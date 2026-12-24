@@ -9,10 +9,10 @@ trap 'hdiutil detach -quiet "$mount" 2>/dev/null; rm -rf "$work"' EXIT
 # A new website takes some seconds until it's there everywhere.
 for _ in {1..30}; do
   curl -fsS "$site/updates/releases.json" -o "$work/releases.json"
-  cmp -s "$work/releases.json" site/updates/releases.json && break
+  curl -fsS "$site/updates/releases.json.sig" -o "$work/releases.json.sig"
+  cmp -s "$work/releases.json" site/updates/releases.json && cmp -s "$work/releases.json.sig" site/updates/releases.json.sig && break
   sleep 3
 done
-curl -fsS "$site/updates/releases.json.sig" -o "$work/releases.json.sig"
 cmp "$work/releases.json" site/updates/releases.json || fail "The website has another list of versions."
 cmp "$work/releases.json.sig" site/updates/releases.json.sig || fail "The website has another signature."
 python3 -c 'import json, sys; [print(r["version"], r["build"], r["sha256"], r["url"]) for r in json.load(open(sys.argv[1]))["releases"]]' "$work/releases.json" |

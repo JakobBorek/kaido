@@ -230,7 +230,7 @@ enum Take: String, CaseIterable {
     case .maths: set.put(Worksheet(), CGRect(x: 236, y: 190, width: 1040, height: 720))
     case .close:
       let letter = Letter()
-      letter.text = "Hello Tom,\nthe photos from Lisbon are in the folder."
+      letter.text = "Hello Anna,\nthe photos from Lisbon are in the folder."
       return [
         set.put(FilmEditor(), CGRect(x: 70, y: 130, width: 1010, height: 690), isDark: true),
         set.put(Worksheet(), CGRect(x: 640, y: 250, width: 800, height: 640)),

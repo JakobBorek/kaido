@@ -124,7 +124,7 @@ def at(scene, moment):
 
 
 # The two keys that start it, and the light that answers.
-for f, p in ((34, 0.1), (40, 0.35)): put(thock(), f / FPS, 1.5, p, 0.12); put(click(0.55), f / FPS, 0.7, p, 0.1)
+for f, p in ((34, 0.1), (40, 0.35)): put(thock(), f / FPS, 0.62, p, 0.12); put(click(0.55), f / FPS, 0.34, p, 0.1)
 for f, p in ((54, 0.1), (55, 0.35)): put(click(0.8), f / FPS, 0.25, p, 0.1)
 
 for name in moments:

@@ -6,6 +6,7 @@ Shots are described at the bottom. The screen shows film/out/set/TAKE/%04d.jpg.
 """
 import math, os, sys
 import bpy
+import mathutils
 from mathutils import Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
@@ -118,15 +119,17 @@ for x in (-W / 2 + 2.6, W / 2 - 2.6):
 TOP = 0.12 + H
 
 # Cut-outs: the well the keys sit in, and the notch to open the lid with.
-def cut(target, tool):
+def cut(target, tool, soft=True):
     mod = target.modifiers.new("Cut", "BOOLEAN"); mod.object = tool; mod.operation = "DIFFERENCE"; mod.solver = "EXACT"
-    # Before the bevel, so the new edges are softened as well.
-    target.modifiers.move(len(target.modifiers) - 1, 0)
+    # Before the bevel, so the new edges are softened as well. After it, they stay crisp: a softened edge far away is thinner than a
+    # pixel and turns into a dashed line.
+    if soft: target.modifiers.move(len(target.modifiers) - 1, 0)
+    else: target.modifiers.move(len(target.modifiers) - 1, [m.type for m in target.modifiers].index("BEVEL") + 1)
     tool.hide_render = True; tool.hide_viewport = True
 
 KEYS_W, KEYS_D = 27.4, 10.95
 KEYS_Y = 3.95
-well = slab("wellcut", KEYS_W, KEYS_D, 0.4, 0.42, WELL, 0, parent=mac, location=(0, KEYS_Y, TOP - 0.14)); cut(base, well)
+well = slab("wellcut", KEYS_W, KEYS_D, 0.4, 0.42, WELL, 0, parent=mac, location=(0, KEYS_Y, TOP - 0.14)); cut(base, well, soft=False)
 scoop = slab("scoop", 5.2, 0.9, 0.4, 0.4, WELL, 0, parent=mac, location=(0, -D / 2 - 0.12, TOP - 0.13)); cut(base, scoop)
 plane("floor", KEYS_W - 0.02, KEYS_D - 0.02, WELL, 0.4, mac, (0, KEYS_Y, TOP - 0.135))
 slab("pad", 13.1, 8.05, 0.012, 0.55, PAD, 0.006, parent=mac, location=(0, -6.35, TOP + 0.0005))
@@ -265,13 +268,47 @@ scene.render.fps = 30
 scene.render.resolution_x, scene.render.resolution_y = 1920, 1080
 scene.render.resolution_percentage = 50 if "--half" in args else 100
 scene.render.engine = "BLENDER_EEVEE_NEXT"
-e = scene.eevee; e.taa_render_samples = int((opt("--samples") or ["32"])[0]); e.use_raytracing = True
+e = scene.eevee; e.taa_render_samples = int((opt("--samples") or ["8"])[0]); e.use_raytracing = True
 e.ray_tracing_options.resolution_scale = (opt("--rays") or ["2"])[0]; e.ray_tracing_options.trace_max_roughness = 0.6
-e.use_shadows = True; e.shadow_ray_count = 2; e.shadow_step_count = 8
+e.use_shadows = True
 # Only where something moves fast. It doubles the time.
 scene.render.use_motion_blur = SHOT == "end" and "--still" not in args; scene.render.motion_blur_shutter = 0.4; e.motion_blur_steps = 2
 scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
 scene.render.image_settings.file_format = "JPEG"; scene.render.image_settings.quality = 96
+# The shadows of the big soft lights are grainy, which looks like tiny black dots on the metal. Softened over the samples, and with
+# a narrow pixel filter (a wide one smears the noise, and then the denoiser takes it for a pattern), nothing of it is left.
+for light in bpy.data.lights: light.use_shadow_jitter = True; light.shadow_jitter_overblur = 20
+e.shadow_ray_count = 1; e.shadow_step_count = 6; scene.render.filter_size = 0.6
+# Blur from the lens as part of every sample, for the same reason.
+e.use_bokeh_jittered = True; e.bokeh_overblur = 5
+# Reflections in dull metal are noisy, which looks like tiny black dots. A denoiser takes them out; what's on the laptop's screen
+# has no noise and is laid over it untouched, so every letter stays sharp.
+# Its price: the narrow filter leaves steps in thin bright edges. "--edges" renders the same with a normal filter and all the grain,
+# quickly, and edges.py takes nothing but the edges from it.
+if "--edges" in args: scene.render.filter_size = 1.2; e.use_bokeh_jittered = False
+else:
+    layer = scene.view_layers[0]; layer.use_pass_normal = True; layer.use_pass_diffuse_color = True; layer.use_pass_cryptomatte_object = True
+    scene.use_nodes = True; tree = scene.node_tree; tree.nodes.clear(); scene.render.compositor_device = "GPU"
+    source = tree.nodes.new("CompositorNodeRLayers"); clean = tree.nodes.new("CompositorNodeDenoise"); clean.use_hdr = True
+    # The pictures that help it have no noise themselves, so they need no cleaning. Saves a third of the time.
+    clean.prefilter = "NONE"
+    mask = tree.nodes.new("CompositorNodeCryptomatteV2"); mask.source = "RENDER"; mask.scene = scene; mask.matte_id = "screen"
+    over = tree.nodes.new("CompositorNodeMixRGB"); final = tree.nodes.new("CompositorNodeComposite")
+    tree.links.new(source.outputs["Image"], clean.inputs["Image"]); tree.links.new(source.outputs["Normal"], clean.inputs["Normal"]); tree.links.new(source.outputs["DiffCol"], clean.inputs["Albedo"])
+    tree.links.new(source.outputs["Image"], mask.inputs["Image"]); tree.links.new(mask.outputs["Matte"], over.inputs[0])
+    tree.links.new(clean.outputs["Image"], over.inputs[1]); tree.links.new(source.outputs["Image"], over.inputs[2]); tree.links.new(over.outputs[0], final.inputs[0])
+# Where the laptop's screen is in every picture, for smooth.py. Renders nothing.
+if "--corners" in args:
+    import json
+    from bpy_extras.object_utils import world_to_camera_view
+    glass, places = bpy.data.objects["screen"], []
+    for frame in range(1, end + 1):
+        scene.frame_set(frame); shape = glass.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        xs, ys = [[c[i] for c in shape.bound_box] for i in (0, 1)]; z = max(c[2] for c in shape.bound_box)
+        spots = [world_to_camera_view(scene, scene.camera, shape.matrix_world @ mathutils.Vector((x, y, z)))
+                 for x, y in ((min(xs), min(ys)), (max(xs), min(ys)), (max(xs), max(ys)), (min(xs), max(ys)))]
+        places.append([[round(p.x * 1920, 1), round((1 - p.y) * 1080, 1)] for p in spots] if all(p.z > 0 for p in spots) else None)
+    os.makedirs(OUT, exist_ok=True); json.dump(places, open(os.path.join(OUT, f"{SHOT}.json"), "w")); sys.exit()
 os.makedirs(OUT, exist_ok=True)
 still = opt("--still")
 if still:
