@@ -117,6 +117,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var isDeveloperMode = false
   /// What the user told Wingsuit to remember, oldest first.
   public var memories: [MemoryNote] = []
+  /// Whether finished tasks are kept, so they come to mind when the user gets near them again.
+  public var remembersTasks = true
   public var skills: [Skill] = []
   /// Names and words speech recognition can't know, oldest first.
   public var vocabulary: [VocabularyWord] = []
@@ -212,6 +214,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     isDeveloperMode = read(.isDeveloperMode, defaults.isDeveloperMode)
     drawsWithBetterModel = read(.drawsWithBetterModel, defaults.drawsWithBetterModel)
     memories = read(.memories, defaults.memories)
+    remembersTasks = read(.remembersTasks, defaults.remembersTasks)
     skills = read(.skills, defaults.skills)
     vocabulary = read(.vocabulary, defaults.vocabulary)
     voiceOnStart = read(.voiceOnStart, defaults.voiceOnStart)

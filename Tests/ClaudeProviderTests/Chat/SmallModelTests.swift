@@ -150,6 +150,21 @@ import WingsuitMocks
     #expect(throws: Never.self) { try call.action.get() }
   }
 
+  /// It picked the caption in place of the menu beside it, and said that it was done.
+  @Test func theControlIsMeantAndNotItsCaption() throws {
+    let screen = SmallModel.Screen(
+      """
+      elements (x,y is the centre):
+      app: Practice
+      e42 StaticText "Priority" 1,1 1x1
+      e43 PopUpButton "Priority" ="Normal" 1,1 1x1
+      e44 StaticText "Total" 1,1 1x1
+      """)
+    #expect(screen.meant(id: "e42", name: "Priority")?.id == "e43")
+    #expect(screen.meant(id: "e43", name: "Priority")?.id == "e43")
+    #expect(screen.meant(id: "e44", name: "Total")?.id == "e44", "there's nothing else")
+  }
+
   /// "High" once went into the line for the address, and was reported as done.
   @Test func nothingIsWrittenWhereItDoesNotBelong() throws {
     let mail = SmallModel.Screen(

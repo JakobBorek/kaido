@@ -67,26 +67,67 @@ struct ClaudeKeySection: View {
   private func submit() { Task { await key.submit() } }
 }
 
+/// The models for this Mac: choose what to install, use one, delete one.
 struct LocalModelsSection: View {
   var downloads: ModelDownloads
   var settings: SettingsMirror
+  /// What's ticked. Nil until the user ticks something: then it's the recommended one.
+  @State private var ticked: Set<String>?
+
+  private var missing: [LocalModelSpec] {
+    downloads.models.filter { downloads.state(of: $0) == .notInstalled }
+  }
+  private var hasAny: Bool {
+    downloads.models.contains {
+      ![.notInstalled, .unknown].contains(downloads.state(of: $0))
+    }
+  }
+  private var picked: [LocalModelSpec] { missing.filter { isTicked($0) } }
+
+  private func isTicked(_ model: LocalModelSpec) -> Bool {
+    ticked.map { $0.contains(model.id) } ?? (model.isDefault && !hasAny)
+  }
 
   var body: some View {
+    let current = downloads.current(chosen: settings.values.localModel)
     Section {
       ForEach(downloads.models) { model in
         ModelRow(
-          model: model, downloads: downloads,
-          isChosen: downloads.model(id: settings.values.localModel)?.id == model.id,
+          model: model, downloads: downloads, isChosen: current?.id == model.id,
           isInUse: settings.values.engine == .local,
+          isTicked: Binding(
+            get: { isTicked(model) },
+            set: { isOn in
+              var all = Set(picked.map(\.id))
+              if isOn { all.insert(model.id) } else { all.remove(model.id) }
+              ticked = all
+            }),
           choose: { settings.set(\.localModel, to: model.id) })
       }
+      if !missing.isEmpty {
+        LabeledContent {
+          Button("Install") {
+            downloads.download(picked)
+            ticked = []
+          }
+          .buttonStyle(.borderedProminent).disabled(picked.isEmpty)
+        } label: {
+          Text(total).foregroundStyle(.secondary)
+        }
+      }
     } header: {
-      Text("Models")
+      Text(hasAny ? "Models" : "Choose what to install")
     } footer: {
       Explanation(
         "Still an experiment: it’s quick and private, but makes more mistakes than the large models. For anything long or important choose \(ChatGPTPlan.name) or Claude. After ten quiet minutes the memory is free again."
       )
     }
+  }
+
+  private var total: String {
+    guard !picked.isEmpty else { return "Tick what you want to add" }
+    let size = ByteText.size(downloads.missingBytes(for: picked))
+    return picked.count == 1 ? "\(size) to download" : "\(picked.count) models, \(size) to download"
   }
 }
 
@@ -96,19 +137,20 @@ private struct ModelRow: View {
   var isChosen: Bool
   /// Wingsuit thinks with a local model at the moment.
   var isInUse: Bool
+  @Binding var isTicked: Bool
   var choose: () -> Void
   @State private var asksToDelete = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: DesignTokens.Space.s) {
-      LabeledContent {
-        controls
-      } label: {
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: DesignTokens.Space.s) { name }
-          VStack(alignment: .leading, spacing: 2) { name }
+      if downloads.state(of: model) == .notInstalled {
+        Toggle(isOn: $isTicked) { words }.toggleStyle(.checkbox)
+      } else {
+        LabeledContent {
+          controls
+        } label: {
+          words
         }
-        Text(facts)
       }
       if case .downloading(let progress) = downloads.state(of: model) {
         DownloadBar(progress: progress)
@@ -119,8 +161,16 @@ private struct ModelRow: View {
       Button("Delete Model", role: .destructive) { Task { await downloads.remove(model) } }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This frees \(ByteText.size(model.downloadBytes)). You can download it again later.")
+      Text("You can download it again later.")
     }
+  }
+
+  @ViewBuilder private var words: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: DesignTokens.Space.s) { name }
+      VStack(alignment: .leading, spacing: 2) { name }
+    }
+    Text(facts)
   }
 
   @ViewBuilder private var name: some View {
@@ -143,7 +193,10 @@ private struct ModelRow: View {
   @ViewBuilder private var controls: some View {
     switch downloads.state(of: model) {
     case .unknown: ProgressView().controlSize(.small)
-    case .notInstalled: Button("Download") { downloads.download(model) }
+    case .notInstalled: EmptyView()
+    case .waiting:
+      Text("Comes next").foregroundStyle(.secondary)
+      Button("Cancel") { downloads.pause(model) }
     case .paused:
       Button("Resume") { downloads.download(model) }
       deleteButton

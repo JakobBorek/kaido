@@ -102,7 +102,7 @@ import WingsuitMocks
   }
 
   @Test func everyCreditHasALicenseAndALink() {
-    #expect(Credit.all.count == 6)
+    #expect(Credit.all.count == 7)
     #expect(Credit.all.allSatisfy { !$0.license.isEmpty && $0.url.scheme == "https" })
   }
 }

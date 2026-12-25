@@ -11,6 +11,9 @@ website=""; [[ "${1:-}" != --website ]] || { website=1; shift; set -- "$(cat VER
 version="${1:?usage: scripts/release.sh [--local | --website] VERSION NOTE…}"; shift
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "A version looks like 1.2.0."
 [[ $# -gt 0 ]] || fail "Say what's new, in one sentence per argument."
+# Built apart from the app and not in git. Without them it would still run, only worse, and nobody would notice.
+[[ -x build/runtime/llama-server ]] || fail "The program that runs models is missing: research/llama/build.sh makes it."
+[[ -f build/meaning/meaning.bin ]] || fail "The model for meaning is missing: research/meaning/build_meaning.py makes it."
 secrets="$HOME/Library/Application Support/Kaido Release"
 [[ -f "$secrets/update-key" ]] || fail "The key for signing updates isn't on this Mac."
 [[ -z "$(git status --porcelain)" ]] || fail "Commit your changes first."

@@ -41,6 +41,31 @@ final class ScriptedInstaller: ModelInstalling {
   func fail(_ error: any Error) { feed.value?.finish(throwing: error) }
 }
 
+/// Several models. Each download ends when the test says so.
+final class QueueInstaller: ModelInstalling {
+  let started = Locked<[String]>([])
+  private let models: [LocalModelSpec]
+  private let done = Locked<Set<String>>([])
+  private let feed = Locked<AsyncThrowingStream<DownloadProgress, any Error>.Continuation?>(nil)
+  init(_ models: [LocalModelSpec]) { self.models = models }
+
+  func catalog() -> ModelsLock { ModelsLock(models: models) }
+  func state(of model: LocalModelSpec) async -> ModelInstallState {
+    done.value.contains(model.id) ? .installed(URL(filePath: "/dev/null")) : .notInstalled
+  }
+  func install(_ model: LocalModelSpec) -> AsyncThrowingStream<DownloadProgress, any Error> {
+    AsyncThrowingStream { continuation in
+      feed.value = continuation
+      started.update { $0.append(model.id) }
+    }
+  }
+  func remove(_ model: LocalModelSpec) async throws {}
+  func finish() {
+    if let last = started.value.last { done.update { _ = $0.insert(last) } }
+    feed.value?.finish()
+  }
+}
+
 @MainActor
 @Suite struct ModelDownloadTests {
   private let installer = ScriptedInstaller()
@@ -88,6 +113,53 @@ final class ScriptedInstaller: ModelInstalling {
     #expect(downloads.state(of: model) == .installed)
     await downloads.remove(model)
     #expect(downloads.state(of: model) == .notInstalled)
+  }
+
+  /// Several can be ticked at once. They come one after the other, because the second may need what the first one loads.
+  @Test func severalComeOneAfterTheOther() async {
+    func spec(_ id: String, _ files: [(String, Int64)]) -> LocalModelSpec {
+      var spec = MockModelInstaller.model
+      spec.id = id
+      spec.files = files.map {
+        ModelFile(path: $0.0, url: URL(filePath: "/dev/null"), sha256: $0.0, bytes: $0.1)
+      }
+      return spec
+    }
+    let plain = spec("plain", [("weights", 3000), ("vision", 300)])
+    let trained = spec("trained", [("weights", 3000), ("vision", 300), ("learned", 50)])
+    let installer = QueueInstaller([plain, trained])
+    let downloads = ModelDownloads(installer: installer)
+    await downloads.refresh()
+    #expect(downloads.missingBytes(for: [plain, trained]) == 3350, "what they share counts once")
+    #expect(downloads.current(chosen: "plain") == nil)
+
+    downloads.download([plain, trained])
+    downloads.download([trained])
+    #expect(await eventually { installer.started.value == ["plain"] })
+    #expect(downloads.state(of: trained) == .waiting)
+    installer.finish()
+    #expect(await eventually { installer.started.value == ["plain", "trained"] })
+    #expect(downloads.state(of: plain) == .installed)
+    #expect(downloads.missingBytes(for: [trained]) == 50, "the rest is here already")
+    #expect(downloads.current(chosen: "trained")?.id == "plain", "what's here works meanwhile")
+    installer.finish()
+    #expect(await eventually { downloads.state(of: trained) == .installed })
+    #expect(downloads.current(chosen: "trained")?.id == "trained")
+  }
+
+  @Test func whoWaitsCanBeSentAway() async {
+    var other = model
+    other.id = "other"
+    let installer = QueueInstaller([model, other])
+    let downloads = ModelDownloads(installer: installer)
+    await downloads.refresh()
+    downloads.download([model, other])
+    #expect(downloads.state(of: other) == .waiting)
+    downloads.pause(other)
+    #expect(await eventually { downloads.state(of: other) == .notInstalled })
+    installer.finish()
+    #expect(await eventually { downloads.state(of: model) == .installed })
+    #expect(installer.started.value == [model.id])
   }
 
   @Test func explainsAFullDisk() {

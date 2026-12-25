@@ -390,10 +390,16 @@ actor EngineCore {
 
   private func taskEnded(_ id: TaskID, _ ending: TaskEnding) async {
     guard let runner = runners[id], ended.insert(id).inserted else { return }
-    transcripts[id] = await runner.transcript()
-    if let exchange = Self.exchange(transcripts[id], request: runner.request, ending) {
+    // Asked for once and together: the next request may come at any await, and has to find this task either running or over.
+    let left = await runner.left(ending)
+    transcripts[id] = left.transcript
+    if let exchange = Self.exchange(left.transcript, request: runner.request, ending) {
       earlier.append(exchange)
       earlier = earlier.suffix(8)
+    }
+    if let task = left.memory {
+      let past = dependencies.past
+      Task(priority: .utility) { await past.keep(task) }
     }
     if focused == id { setFocus(order.last { isActive($0) }) }
     if !order.contains(where: isActive) { stopWatching() }

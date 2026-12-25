@@ -41,7 +41,7 @@ struct MemoriesSection: View {
       Text("Memory")
     } footer: {
       Explanation(
-        "Or say “Remember that …” at any time. \(AppIdentity.name) reads this before every task. It’s stored on this Mac, and with Claude it’s sent along with your request."
+        "Or say “Remember that …” at any time. \(AppIdentity.name) reads this before every task. It’s stored on this Mac and goes along with your requests."
       )
     }
     .confirmationDialog(

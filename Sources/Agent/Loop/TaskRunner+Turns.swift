@@ -8,7 +8,9 @@ extension TaskRunner {
 
   func assemble(_ attempt: Int) async {
     do {
+      async let mind: Void = bringToMind()
       try await prepareModel()
+      await mind
       try await takeInputIfFree()
       guard machine.isCurrent(attempt) else { return }
       let screenReadyAt = await waitForScreen(attempt)
@@ -76,6 +78,50 @@ extension TaskRunner {
     if turn == 0 { episode.begin(task: request, app: app) }
     self.provider = provider
     if followers.isEmpty { follow() }
+  }
+
+  /// Tasks from earlier days that what the user just said has to do with. Looked up at every sentence, so one comes up as soon as the
+  /// conversation heads there, and costs nothing until then.
+  private func bringToMind() async {
+    let words = draft.messages.filter { $0.kind != .detail }.map(\.text).joined(separator: " ")
+    guard !words.isEmpty, words != recalledFor else { return }
+    recalledFor = words
+    let said = messages.filter { $0.role == .user }.map(\.text)
+    let before = said.dropLast().last ?? earlier.last
+    // A small model is easily led astray by something that only looks related.
+    let limit = engine == .local ? 1 : 3
+    let past = await clock.within(tuning.examples) { [dependencies] in
+      await dependencies.past.recall(words, before: before, limit: limit)
+    }
+    for task in past ?? [] where recalled.insert(task.id).inserted {
+      draft.note(Self.write(task))
+    }
+  }
+
+  /// What stays of a task that's over.
+  func left(_ ending: TaskEnding) -> (transcript: ChatTranscript, memory: PastTask?) {
+    (transcript(), pastTask(ending))
+  }
+
+  /// What's worth remembering of this one. "Scroll down" and "open Mail" aren't: nobody comes back to them.
+  private func pastTask(_ ending: TaskEnding) -> PastTask? {
+    guard turn > 0, case .finished(let summary) = ending, !summary.isEmpty else { return nil }
+    let asked = messages.filter { $0.role == .user && !$0.text.isEmpty }.map(\.text)
+    let answer = messages.last { $0.role == .assistant && !$0.text.isEmpty }?.text ?? summary
+    guard !asked.isEmpty else { return nil }
+    return PastTask(
+      request: asked.prefix(4).joined(separator: " Then: "), answer: answer, app: app?.name)
+  }
+
+  static func write(_ task: PastTask) -> String {
+    let day = task.at.formatted(
+      .dateTime.day().month(.wide).year().locale(Locale(identifier: "en_GB")))
+    var words =
+      "from an earlier task on \(day), which matters only if this is about it: the user asked \(ContextWriter.quoted(task.request, limit: 300))"
+    if !task.answer.isEmpty {
+      words += ", you answered \(ContextWriter.quoted(task.answer, limit: 400))"
+    }
+    return words
   }
 
   private func similarTasks() async -> [FewShotExample] {

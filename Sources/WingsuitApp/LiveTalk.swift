@@ -46,11 +46,15 @@ enum LiveTalk {
       {
         let endpoint = CustomEndpoint(baseURL: base, model: sentences[2], contextTokens: 16_000)
         settings.customEndpoint = endpoint
-        settings.engine = sentences[2].hasPrefix("small") ? .local : .custom
-        // With "small" in front of the name it's asked the way the app asks its own small models.
+        let isTrained = sentences[2].hasPrefix("trained")
+        let isSmall = isTrained || sentences[2].hasPrefix("small")
+        settings.engine = isSmall ? .local : .custom
+        // With "small" or "trained" in front of the name it's asked the way the app asks its own small models.
         trial =
-          sentences[2].hasPrefix("small")
-          ? ChatModelProvider(onThisMac: sentences[2], name: sentences[2]) { (base, nil) }
+          isSmall
+          ? ChatModelProvider(onThisMac: sentences[2], name: sentences[2], isTrained: isTrained) {
+            (base, nil)
+          }
           : try? ChatModelProvider(endpoint: endpoint, secrets: Borrowed(key: nil, base: base))
         sentences.removeFirst(3)
       }

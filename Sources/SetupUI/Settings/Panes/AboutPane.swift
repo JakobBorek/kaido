@@ -95,6 +95,9 @@ struct Credit: Identifiable {
     Credit(
       "Holo 3.1", "Model on this Mac", "Apache 2.0",
       "https://huggingface.co/Hcompany/Holo-3.1-4B"),
+    Credit(
+      "Granite Embedding", "Finds earlier tasks by their meaning", "Apache 2.0",
+      "https://huggingface.co/ibm-granite/granite-embedding-107m-multilingual"),
     Credit("llama.cpp", "Runs local models", "MIT", "https://github.com/ggml-org/llama.cpp"),
   ].compactMap(\.self)
 }

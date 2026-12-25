@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var events: AgentEventBus?
   private var ownInput: OwnInput?
   private var recorder: EpisodeRecorder?
+  private var past: TaskMemory?
   private var styleReader: StyleReader?
 
   /// Nobody's music stays quiet because the app has gone.
@@ -151,7 +152,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       permissions: permissions, usage: usage, log: log)
     services.isSecret = { [safety] in safety.containsSecret($0) != nil }
     services.recorder = recorder
+    services.past = past
     services.models = localModels?.installer
+    if let installer = localModels?.installer {
+      // Once for each model, and only for those from before the app could do it. Not while everything else is starting.
+      Task(priority: .background) {
+        guard (try? await Task.sleep(for: .seconds(90))) != nil else { return }
+        await installer.slimInstalled()
+      }
+    }
     services.plan = chatGPT
     services.speechEngines = [parakeet, SystemSpeechEngine()]
     services.voiceLearning = VoiceTeacher(own: ownVoice)
@@ -222,11 +231,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       safety.containsSecret($0) != nil
     }
     self.recorder = recorder
+    let past = TaskMemory(
+      file: AppPaths.home.appending(path: "past-tasks.jsonl"),
+      meaning: Bundle.main.url(forResource: "meaning", withExtension: "bin"),
+      isOn: { [settings] in settings.current.remembersTasks },
+      isSecret: { safety.containsSecret($0) != nil })
+    self.past = past
+    Task(priority: .utility) { await past.warmUp() }
     var onThisMac: SwitchingProvider.Factory?
     if let models = localModels {
       onThisMac = {
         try await models.provider { model, place in
-          ChatModelProvider(onThisMac: model.id, name: model.displayName, place: place)
+          ChatModelProvider(
+            onThisMac: model.id, name: model.displayName, isTrained: model.actionFormat == .lines,
+            place: place)
         }
       }
     }
@@ -258,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       permissions: permissions, voice: voice, speculation: LiveSpeculation(catalog: catalog),
       sounds: SoundPlayer(settings: settings),
       recorder: recorder, examples: recorder)
+    parts.past = past
     // Before the engine exists: it tells the model only about tools that are there.
     parts.tools = AgentTools.all(parts)
     return parts

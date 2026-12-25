@@ -141,6 +141,70 @@ import WingsuitMocks
     #expect(server.requests.value.count == 2, "tried again once")
   }
 
+  /// A trained model is the same large file with a small one beside it. Nobody loads the large one twice.
+  @Test func whatTwoModelsShareIsLoadedOnce() async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let server = try await TestServer { request, _ in Self.good(request) }
+    let plain = model(server)
+    var trained = plain
+    trained.id = "trained"
+    trained.files[1].path = "learned.lora.gguf"
+    let installer = ModelInstaller(
+      lock: ModelsLock(models: [plain, trained]), folder: folder, retries: [.zero],
+      availableBytes: { _ in .max / 2 })
+    _ = try await finish(installer, plain)
+    let count = server.requests.value.count
+    let progress = try await finish(installer, trained)
+    #expect(server.requests.value.count == count, "everything was here already")
+    #expect(progress.last?.fraction == 1)
+    #expect(trained.addOn?.path == "learned.lora.gguf" && plain.addOn == nil)
+    // Each has its own: deleting one leaves the other whole.
+    try await installer.remove(plain)
+    let place = installer.folder(of: trained)
+    #expect(await installer.state(of: trained) == .installed(place))
+    #expect(try Data(contentsOf: place.appending(path: "weights.gguf")) == Self.weights)
+    // Now there's nothing to copy from.
+    try await installer.remove(trained)
+    _ = try await finish(installer, trained)
+    #expect(server.requests.value.count == count + 2)
+  }
+
+  /// What the app can't use is taken out once it's here, and only if the result is exactly the expected one.
+  @Test(arguments: [true, false])
+  func aModelIsSlimmedDownOrStaysAsItCame(_ isExpected: Bool) async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let whole = TinyModel.sample().data
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let (old, new) = (folder.appending(path: "old"), folder.appending(path: "new"))
+    try whole.write(to: old)
+    try ModelDiet.slim(old, to: new)
+    let slim = try Data(contentsOf: new)
+    let sum = SHA256.hash(data: slim).map { String(format: "%02x", $0) }.joined()
+    let server = try await TestServer { _, _ in .data(whole) }
+    var model = model(server)
+    model.files = [
+      ModelFile(
+        path: "weights.gguf", url: server.url("weights.gguf"),
+        sha256: SHA256.hash(data: whole).map { String(format: "%02x", $0) }.joined(),
+        bytes: Int64(whole.count),
+        slim: .init(
+          sha256: isExpected ? sum : String(repeating: "0", count: 64), bytes: Int64(slim.count)))
+    ]
+    let installer = installer(model)
+    _ = try await finish(installer, model)
+    let place = installer.folder(of: model)
+    #expect(await installer.state(of: model) == .installed(place))
+    let weights = place.appending(path: "weights.gguf")
+    #expect(try Data(contentsOf: weights) == (isExpected ? slim : whole))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: place.path) == ["weights.gguf"])
+    // One from before the app could do that.
+    try whole.write(to: weights)
+    #expect(await installer.state(of: model) == .installed(place))
+    await installer.slimInstalled()
+    #expect(try Data(contentsOf: weights) == (isExpected ? slim : whole))
+    #expect(server.requests.value.count == 1)
+  }
+
   @Test func aMissingFileIsNotTriedAgain() async throws {
     defer { try? FileManager.default.removeItem(at: folder) }
     let server = try await TestServer { _, _ in .data(Data(), status: 404) }

@@ -50,6 +50,7 @@ struct TeachPane: View {
       }
       skills
       MemoriesSection(settings: settings, isSecret: model.services.isSecret)
+      if let past = model.services.past { PastTasksSection(settings: settings, past: past) }
       if model.learning.canTrain { TrainingSection(learning: model.learning) }
       if let problem = model.learning.problem {
         Section { ProblemView(problem: SetupProblem(message: problem)) }

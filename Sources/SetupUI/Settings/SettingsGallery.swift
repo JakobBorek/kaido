@@ -47,6 +47,10 @@ enum SettingsGallery {
       model.downloads.model(id: nil).map(model.downloads.download)
     },
     scene(
+      "settings-models-choose", .models, size: tall,
+      services: GallerySamples.services({ $0.engine = .local }, models: .missing)
+    ) { $0.openSource = .source(.local) },
+    scene(
       "settings-models-plan", .models, size: tall,
       services: GallerySamples.services(plan: SamplePlan(email: "alex@example.com"))
     ) { model in
@@ -93,6 +97,8 @@ enum SettingsGallery {
       }),
     scene(
       "settings-teach-training", .teach, size: tall, services: training()),
+    // Everything on it, down to the last section.
+    scene("settings-teach-whole", .teach, size: CGSize(width: 720, height: 1180)),
     scene("settings-teach-later", .teach, services: firstVersion()),
     scene("settings-general-all", .general, size: tall),
     scene(

@@ -1,6 +1,22 @@
 {
   "releases": [
     {
+      "version": "1.6.0",
+      "build": 378,
+      "date": "2026-12-25",
+      "notes": [
+        "Kaido remembers what you did: come back to something weeks later, in other words or another language, and it knows which task you mean. Your past tasks stay on your Mac. See them, delete them or switch it off in Settings, Teach Kaido.",
+        "The AI on your Mac got smaller: after the download Kaido takes out what it doesn't need. Holo 3.1 4B goes from 3.07 to 2.53 GB and uses 0.6 GB less memory.",
+        "Choose what to install: tick the models you want on this Mac and see the total before you start.",
+        "The AI on your Mac no longer mistakes a caption for the control beside it."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.6.0/Kaido-1.6.0.zip",
+      "size": 55129139,
+      "sha256": "f987521dc3f383e2ddda106aaba4ed7d0b42a2566e7bd9589b86b8d042622454",
+      "minimumSystem": "26.0",
+      "dmgSize": 50514428
+    },
+    {
       "version": "1.5.0",
       "build": 363,
       "date": "2026-12-25",

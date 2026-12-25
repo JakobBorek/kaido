@@ -142,7 +142,7 @@ public actor LlamaServerRuntime: LocalRuntime, Reachable {
   private func start(
     _ model: LocalModelSpec, at folder: URL, adapter: URL?, key: String
   ) async throws -> Running {
-    let files = model.files.map { folder.appending(path: $0.path) }
+    let files = model.files.filter { $0 != model.addOn }.map { folder.appending(path: $0.path) }
     guard let weights = files.first(where: { !$0.lastPathComponent.contains("mmproj") }),
       let vision = files.first(where: { $0.lastPathComponent.contains("mmproj") }),
       files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) })

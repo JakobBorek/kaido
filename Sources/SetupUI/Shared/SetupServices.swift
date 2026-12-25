@@ -43,6 +43,8 @@ public struct SetupServices: Sendable {
   /// Closes the bar, so the sentences read out for learning aren't taken for requests.
   public var quiet: @MainActor @Sendable () -> Void = {}
   public var recorder: (any EpisodeRecording)?
+  /// The tasks of earlier days. Nil leaves them out of Settings.
+  public var past: (any TaskRemembering)?
   public var learning: (any LearningTraining)?
   /// Whether a text looks like a password, card number or code. Without it, nothing can be added to the
   /// memory in Settings, so nobody can forget to connect it.

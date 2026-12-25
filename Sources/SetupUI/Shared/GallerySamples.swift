@@ -40,6 +40,7 @@ enum GallerySamples {
         isInstalled: true),
     ]
     services.recorder = SampleRecorder()
+    services.past = SamplePast()
     services.learning = SampleTrainer(status: learning)
     services.weeklySpend = { weeks }
     services.endpoints = SampleEndpoints()
@@ -155,22 +156,31 @@ struct SampleModels: ModelInstalling {
   init(_ situation: Situation) { self.situation = situation }
 
   private static func model(
-    _ id: String, _ name: String, gigabytes: Double, memory: Int, isDefault: Bool
+    _ id: String, _ name: String, _ about: String, gigabytes: Double, memory: Int,
+    isDefault: Bool = false
   ) -> LocalModelSpec {
     LocalModelSpec(
       id: id, displayName: name, role: .action, runtime: .llamaCpp, actionFormat: .guiOwl,
       repository: "", revision: "", license: "MIT",
       files: [
         ModelFile(
-          path: "model", url: URL(filePath: "/dev/null"), sha256: "",
+          path: "model", url: URL(filePath: "/dev/null"), sha256: id,
           bytes: Int64(gigabytes * 1_000_000_000))
-      ], residentMegabytes: memory, isDefault: isDefault)
+      ], residentMegabytes: memory, isDefault: isDefault, about: about)
   }
 
   func catalog() -> ModelsLock {
     ModelsLock(models: [
-      Self.model("small", "GUI-Owl 1.5, 2B", gigabytes: 1.9, memory: 2600, isDefault: false),
-      Self.model("medium", "GUI-Owl 1.5, 4B", gigabytes: 3.4, memory: 4300, isDefault: true),
+      Self.model(
+        "trained", "Holo for \(AppIdentity.name)",
+        "Trained for \(AppIdentity.name), which makes it faster",
+        gigabytes: 3.48, memory: 3600, isDefault: true),
+      Self.model(
+        "small", "Holo for \(AppIdentity.name), small", "The quickest. For short, clear tasks",
+        gigabytes: 0.97, memory: 1300),
+      Self.model(
+        "plain", "Holo 3.1 4B", "The original, made for using any computer", gigabytes: 3.43,
+        memory: 4200),
     ])
   }
 
@@ -303,5 +313,25 @@ struct SamplePlan: PlanAccount {
       OfferedModel(id: "gpt-6.2-sol", name: "GPT-6.2 Sol"),
       OfferedModel(id: "gpt-6-luna"), OfferedModel(id: "gpt-6.3-astra"),
     ]
+  }
+}
+
+/// Four tasks of the days before.
+private struct SamplePast: TaskRemembering {
+  func keep(_ task: PastTask) async {}
+  func recall(_ words: String, before: String?, limit: Int) async -> [PastTask] { [] }
+  func forget(_ tasks: Set<UUID>?) async {}
+  func warmUp() async {}
+  func all() async -> [PastTask] {
+    [
+      ("Make a study plan for the biology exam", "Six days, one chapter each."),
+      ("Find a birthday present for Mia", "Three ideas: a pottery class, a glaze set, a book."),
+      ("Book a table for four on Friday", "Booked for 7:30 PM."),
+      ("Rename the holiday photos by date", "84 photos renamed."),
+    ].enumerated().map { index, task in
+      PastTask(
+        request: task.0, answer: task.1,
+        at: GallerySamples.today.addingTimeInterval(Double(-index * 5 - 1) * 86_400))
+    }
   }
 }

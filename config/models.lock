@@ -15,7 +15,11 @@
           "path": "Holo-3.1-4B.Q4_K_M.gguf",
           "url": "https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF/resolve/72283b3ae666b79a6408dfa69d8b38643dac7fa8/Holo-3.1-4B.Q4_K_M.gguf",
           "sha256": "cfdd26e8e9ee34de0c052ea68fb5c61dd8f34986fa3e1b631e2bab6ab1b44ac9",
-          "bytes": 3066386464
+          "bytes": 3066386464,
+          "slim": {
+            "sha256": "d4d3145d0c4d0b5ac500ada93a3fac70415acac08acf9f08e4f351d775d34315",
+            "bytes": 2527518080
+          }
         },
         {
           "path": "Holo-3.1-4B.mmproj-Q8_0.gguf",
@@ -24,9 +28,9 @@
           "bytes": 366895424
         }
       ],
-      "residentMegabytes": 4200,
+      "residentMegabytes": 3700,
       "isDefault": true,
-      "about": "Made for using a computer. Good at short, clear tasks in the app that's open"
+      "about": "The original, made for using any computer"
     }
   ]
 }

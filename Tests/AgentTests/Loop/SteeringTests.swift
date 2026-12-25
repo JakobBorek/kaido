@@ -231,7 +231,9 @@ import WingsuitMocks
     reply.call(.quitSelf)
     reply.finish()
     await rig.waitForEnd(of: task)
-    #expect(rig.allEvents.contains { if case .quitRequested = $0 { true } else { false } })
+    await rig.wait("the end of the app") {
+      rig.allEvents.contains { if case .quitRequested = $0 { true } else { false } }
+    }
   }
 
   @Test func theModelHandsOverToDictation() async throws {

@@ -43,7 +43,7 @@ public actor LocalModels {
     let models = [chosen].compactMap(\.self) + lock.models.filter { $0.role == .action }
     for model in models {
       if case .installed(let folder) = await installer.state(of: model) {
-        guard model.actionFormat == .tools else {
+        guard model.actionFormat == .tools || model.actionFormat == .lines else {
           return LocalModelProvider(runtime: runtime, model: model, folder: folder)
         }
         return byTools(model) { [weak self] in
@@ -59,7 +59,8 @@ public actor LocalModels {
   private func place(_ model: LocalModelSpec, _ folder: URL) async throws -> (
     base: URL, key: String?
   ) {
-    try await runtime.load(model, at: folder, adapter: nil)
+    let addOn = model.addOn.map { folder.appending(path: $0.path) }
+    try await runtime.load(model, at: folder, adapter: addOn)
     idle?.cancel()
     idle = Task { [weak self] in
       guard (try? await Task.sleep(for: Self.patience)) != nil else { return }

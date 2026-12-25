@@ -44,36 +44,61 @@ enum SmallModel {
     tool("task_done", "Finish, with one sentence for the user.", ["summary": text]),
   ]
 
-  static func body(_ request: ModelRequest, model: String) -> JSONValue {
-    .object([
-      "model": .string(model), "messages": .array(messages(for: request)), "tools": .array(tools),
-      "parallel_tool_calls": true, "stream": true,
-      "stream_options": .object(["include_usage": true]), "temperature": 0,
+  /// How a small model is asked.
+  enum Form {
+    /// With rules and tools, for a model that knows nothing about this app.
+    case full
+    /// Without, for one that was trained for it. See `ShortLines`.
+    case short
+  }
+
+  /// The training was all about lists of names. Where there are none, a trained model gets the picture and is asked like any other.
+  static func form(for request: ModelRequest, isTrained: Bool) -> Form {
+    guard isTrained else { return .full }
+    var story = Story()
+    for item in request.conversation.items { story.add(item) }
+    return story.showsPicture ? .full : .short
+  }
+
+  static func body(
+    _ request: ModelRequest, model: String, form: Form = .full, isTrained: Bool = false
+  ) -> JSONValue {
+    var body: [String: JSONValue] = [
+      "model": .string(model), "messages": .array(messages(for: request, form: form)),
+      "stream": true, "stream_options": .object(["include_usage": true]), "temperature": 0,
       "max_tokens": 700,
       // It would think aloud for a minute first.
       "chat_template_kwargs": .object(["enable_thinking": false]),
-    ])
+    ]
+    if form == .full { (body["tools"], body["parallel_tool_calls"]) = (.array(tools), true) }
+    // What was learned is an add-on that can be left out of a single request.
+    if form == .full, isTrained { body["lora"] = .array([.object(["id": 0, "scale": 0])]) }
+    return .object(body)
   }
 
   /// The part that's always the same, so the server has read it before anybody asks.
-  static func beginning(_ request: ModelRequest, model: String) -> JSONValue {
-    .object([
-      "model": .string(model), "messages": .array([system(request), user([part("Ready?")])]),
-      "tools": .array(tools), "max_tokens": 1, "temperature": 0,
-      "chat_template_kwargs": .object(["enable_thinking": false]),
-    ])
+  static func beginning(
+    _ request: ModelRequest, model: String, form: Form = .full
+  ) -> JSONValue {
+    var body: [String: JSONValue] = [
+      "model": .string(model),
+      "messages": .array([system(request, form: form), user([part("Ready?")])]), "max_tokens": 1,
+      "temperature": 0, "chat_template_kwargs": .object(["enable_thinking": false]),
+    ]
+    if form == .full { body["tools"] = .array(tools) }
+    return .object(body)
   }
 
   // MARK: Messages
 
   /// One page, however long the task gets: what's on the screen, what the user wants, and what has been done. A conversation of steps
   /// would grow with each of them, and the request would be the furthest away just when it counts whether it's fulfilled.
-  static func messages(for request: ModelRequest) -> [JSONValue] {
+  static func messages(for request: ModelRequest, form: Form = .full) -> [JSONValue] {
     var story = Story()
     for item in request.conversation.items { story.add(item) }
     var parts: [JSONValue] = []
     if !story.screen.text.isEmpty { parts.append(part(ScreenData.neutralized(story.screen.text))) }
-    if let picture = story.picture, story.wantsPicture || !story.screen.isEnough {
+    if let picture = story.picture, story.showsPicture {
       parts.append(
         .object([
           "type": "image_url",
@@ -83,18 +108,20 @@ enum SmallModel {
           ]),
         ]))
     }
-    parts.append(part(story.text))
+    parts.append(part(story.text(asksWhetherDone: form == .full)))
     let texts = parts.compactMap { $0["text"]?.stringValue }
     // One text rather than several, as long as there's no picture between them.
     if texts.count == parts.count { parts = [part(texts.joined(separator: "\n\n"))] }
-    return [system(request), user(parts)]
+    return [system(request, form: form), user(parts)]
   }
 
   /// What has happened so far, in the words of somebody who watched.
   private struct Story {
     private(set) var screen = Screen()
     private(set) var picture: EncodedImage?
-    private(set) var wantsPicture = false
+    private var wantsPicture = false
+    /// When the names aren't enough, or the model has asked for it.
+    var showsPicture: Bool { picture != nil && (wantsPicture || !screen.isEnough) }
     private var wishes: [String] = []
     private var steps: [String] = []
     private var open: [ToolCall] = []
@@ -142,7 +169,7 @@ enum SmallModel {
       }
     }
 
-    var text: String {
+    func text(asksWhetherDone: Bool) -> String {
       var lines = ["Request: \(wishes.first ?? "")"]
       lines += wishes.dropFirst().map { "Then the user said: \($0)" }
       guard !steps.isEmpty else { return lines.joined(separator: "\n") }
@@ -150,6 +177,7 @@ enum SmallModel {
       let skipped = max(0, steps.count - 20)
       if skipped > 0 { lines.append("(\(skipped) earlier steps)") }
       lines += steps.enumerated().dropFirst(skipped).map { "\($0.offset + 1). \($0.element)" }
+      guard asksWhetherDone else { return lines.joined(separator: "\n") }
       lines.append(
         "\nIs the request fulfilled by these steps? Then call task_done now, and nothing else. If not, do only what is still missing, and never a step twice unless the request says so."
       )
@@ -186,11 +214,12 @@ enum SmallModel {
     }
   }
 
-  private static func system(_ request: ModelRequest) -> JSONValue {
+  private static func system(_ request: ModelRequest, form: Form) -> JSONValue {
     let own = request.system.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
     let wishes =
       own.isEmpty ? "" : "\n\nWhat the user always wants, where it fits:\n\(own.prefix(6000))"
-    return .object(["role": "system", "content": .string(instructions + wishes)])
+    let rules = form == .full ? instructions : ShortLines.system
+    return .object(["role": "system", "content": .string(rules + wishes)])
   }
 
   private static func user(_ parts: [JSONValue]) -> JSONValue {
@@ -242,10 +271,17 @@ enum SmallModel {
           || min(label.count, wanted.count) >= 3
             && (label.contains(wanted) || wanted.contains(label))
         {
-          return element
+          return control(named: element) ?? element
         }
       }
       return element(wanted.isEmpty ? id : wanted)
+    }
+
+    /// Next to a field there's often a text that says the same. Nobody wants to press or fill in the text.
+    private func control(named text: Element) -> Element? {
+      guard text.kind == "StaticText" else { return nil }
+      let same = elements.filter { $0.kind != "StaticText" && $0.label == text.label }
+      return same.count == 1 ? same[0] : nil
     }
 
     /// By its ID, or by what it says when only one thing says that. Something to press goes before a text.

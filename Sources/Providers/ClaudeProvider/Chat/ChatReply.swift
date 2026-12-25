@@ -29,7 +29,10 @@ struct ChatReply {
     self.turn = turn
   }
 
-  mutating func ingest(_ chunk: JSONValue) throws(ProviderError) -> [ModelStreamEvent] {
+  /// With `callsAreWhole` a call goes out at once. Otherwise more of it may follow.
+  mutating func ingest(
+    _ chunk: JSONValue, callsAreWhole: Bool = false
+  ) throws(ProviderError) -> [ModelStreamEvent] {
     if let error = chunk["error"], !error.isNull {
       throw ChatFailure.error(
         status: error["code"]?.intValue ?? 500, message: error["message"]?.stringValue ?? "",
@@ -50,6 +53,7 @@ struct ChatReply {
       if let words = delta["refusal"]?.stringValue { refusal += words }
       if let details = delta["reasoning_details"]?.arrayValue { reasoning += details }
       for fragment in delta["tool_calls"]?.arrayValue ?? [] { events += add(fragment) }
+      if callsAreWhole { events += deliver(upTo: nil) }
       if events.isEmpty { events.append(.thinking) }
     }
     if let reason = choice["finish_reason"]?.stringValue {

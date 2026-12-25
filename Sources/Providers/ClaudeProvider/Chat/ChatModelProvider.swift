@@ -17,6 +17,8 @@ public final class ChatModelProvider: ModelProvider {
   private let isFast: Bool
   /// Where the small model on this Mac answers, once it's loaded. Such a model gets short requests (`SmallModel`).
   private let place: Place?
+  /// It was trained for this app, so it's asked without rules and answers in `ShortLines`.
+  private let isTrained: Bool
   private let session: URLSession
   private let retries: ReplyRetries
   private let habits = Mutex(Habits())
@@ -65,16 +67,18 @@ public final class ChatModelProvider: ModelProvider {
   public typealias Place = @Sendable () async throws -> (base: URL, key: String?)
 
   /// A small model that the app itself runs on this Mac.
-  public convenience init(onThisMac model: String, name: String, place: @escaping Place) {
+  public convenience init(
+    onThisMac model: String, name: String, isTrained: Bool = false, place: @escaping Place
+  ) {
     self.init(
       endpoint: CustomEndpoint(
         baseURL: URL(string: "http://127.0.0.1/v1")!, model: model, contextTokens: 16_000),
-      key: nil, place: place, name: name)
+      key: nil, place: place, isTrained: isTrained, name: name)
   }
 
   init(
     endpoint: CustomEndpoint, key: String?, account: ChatGPTAccount? = nil, line: URL? = nil,
-    isFast: Bool = false, place: Place? = nil, name: String? = nil,
+    isFast: Bool = false, place: Place? = nil, isTrained: Bool = false, name: String? = nil,
     retries: ReplyRetries = ReplyRetries()
   ) {
     self.endpoint = endpoint
@@ -83,6 +87,7 @@ public final class ChatModelProvider: ModelProvider {
     self.line = line
     self.isFast = isFast
     self.place = place
+    self.isTrained = isTrained
     self.retries = retries
     descriptor = ProviderDescriptor(
       id: ChatMessages.providerID, engine: place == nil ? .custom : .local,
@@ -131,7 +136,9 @@ public final class ChatModelProvider: ModelProvider {
   /// Opens the line and has the instructions and tools read, while the user is still talking. Costs nothing.
   public func readAhead(_ request: ModelRequest) async throws -> UsageEvent? {
     if place != nil {
-      try await receive(SmallModel.beginning(request, model: endpoint.model).serialized()) { _ in }
+      let asked = SmallModel.beginning(
+        request, model: endpoint.model, form: isTrained ? .short : .full)
+      try await receive(asked.serialized()) { _ in }
       return nil
     }
     guard let account, let line else { return nil }
@@ -175,8 +182,9 @@ public final class ChatModelProvider: ModelProvider {
 
   private func run(_ request: ModelRequest, deliver: (ModelStreamEvent) -> Void) async throws {
     let isSmall = place != nil && request.includesComputerTools
+    let form = isSmall ? SmallModel.form(for: request, isTrained: isTrained) : .full
     let messages =
-      isSmall ? SmallModel.messages(for: request) : ChatMessages.all(for: request)
+      isSmall ? SmallModel.messages(for: request, form: form) : ChatMessages.all(for: request)
     var reader = isSmall ? SmallModel.Reader(request) : nil
     /// What a small model leaves out is filled in before anybody acts on it.
     func complete(_ event: ModelStreamEvent) -> ModelStreamEvent {
@@ -193,7 +201,9 @@ public final class ChatModelProvider: ModelProvider {
     while true {
       try Task.checkCancellation()
       let asked =
-        isSmall ? SmallModel.body(request, model: endpoint.model) : body(request, messages)
+        isSmall
+        ? SmallModel.body(request, model: endpoint.model, form: form, isTrained: isTrained)
+        : body(request, messages)
       let body = asked.serialized()
       var reply = ChatReply(model: model(request.modelOverride), turn: request.turn)
       let pictures = Self.pictures(in: messages)
@@ -201,9 +211,12 @@ public final class ChatModelProvider: ModelProvider {
         reply.usage(sent: body.count - pictures.bytes, pictures: pictures.count)
       }
       let failure: ProviderError
+      var lines = ShortLines()
       do {
         try await receive(asked, body) { chunk throws(ProviderError) in
-          for event in try reply.ingest(chunk) { deliver(complete(event)) }
+          let isShort = form == .short
+          let chunk = isShort ? lines.translate(chunk) : chunk
+          for event in try reply.ingest(chunk, callsAreWhole: isShort) { deliver(complete(event)) }
         }
         for event in reply.end() { deliver(complete(event)) }
         deliver(.usage(spent()))

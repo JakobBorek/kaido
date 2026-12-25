@@ -25,6 +25,8 @@ public struct LocalModelSpec: Sendable, Hashable, Codable, Identifiable {
     case guiOwl, uiTARS
     /// Calls the app's own tools by name, from the list of what's on the screen.
     case tools
+    /// Trained for this app: knows the tools, and calls them in short lines.
+    case lines
   }
 
   public var id: String
@@ -63,6 +65,9 @@ public struct LocalModelSpec: Sendable, Hashable, Codable, Identifiable {
   }
 
   public var downloadBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
+
+  /// What a model learned later, apart from the model itself.
+  public var addOn: ModelFile? { files.first { $0.path.hasSuffix(".lora.gguf") } }
 }
 
 public struct ModelFile: Sendable, Hashable, Codable {
@@ -71,12 +76,30 @@ public struct ModelFile: Sendable, Hashable, Codable {
   public var url: URL
   public var sha256: String
   public var bytes: Int64
+  /// What's left once the app has taken out what it can't use. Nil leaves the file as it came.
+  public var slim: Slim?
 
-  public init(path: String, url: URL, sha256: String, bytes: Int64) {
+  public struct Slim: Sendable, Hashable, Codable {
+    public var sha256: String
+    public var bytes: Int64
+
+    public init(sha256: String, bytes: Int64) {
+      self.sha256 = sha256
+      self.bytes = bytes
+    }
+  }
+
+  public init(path: String, url: URL, sha256: String, bytes: Int64, slim: Slim? = nil) {
     self.path = path
     self.url = url
     self.sha256 = sha256
     self.bytes = bytes
+    self.slim = slim
+  }
+
+  /// Whether a file of this size is the whole file, as it came or slim.
+  public func isWhole(_ size: Int64?) -> Bool {
+    size == bytes || size != nil && size == slim?.bytes
   }
 }
 

@@ -47,7 +47,7 @@ public struct ModelInstaller: ModelInstalling {
     guard isSafe(model) else { return .notInstalled }
     let sizes = model.files.map { file in
       let place = self.place(of: file, in: model)
-      if Self.size(place) == file.bytes { return (isDone: true, bytes: file.bytes) }
+      if file.isWhole(Self.size(place)) { return (isDone: true, bytes: file.bytes) }
       return (isDone: false, bytes: min(Self.size(Self.partial(place)) ?? 0, file.bytes))
     }
     if sizes.allSatisfy(\.isDone), !sizes.isEmpty { return .installed(folder(of: model)) }
@@ -86,7 +86,9 @@ public struct ModelInstaller: ModelInstalling {
     guard isSafe(model) else { throw ModelDownloadError.network("The model list is damaged.") }
     let home = folder(of: model)
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    var remaining = model.downloadBytes
+    var remaining = model.files.reduce(0) {
+      twin(of: $1, besides: model) == nil ? $0 + $1.bytes : $0
+    }
     switch await state(of: model) {
     case .installed: remaining = 0
     case .partial(let bytes): remaining -= bytes
@@ -100,15 +102,41 @@ public struct ModelInstaller: ModelInstalling {
     var done: Int64 = 0
     for file in model.files {
       let place = place(of: file, in: model)
-      if Self.size(place) != file.bytes {
+      if !file.isWhole(Self.size(place)) {
         try FileManager.default.createDirectory(
           at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try await fetch(file, to: place, before: done, meter)
+        if let twin = twin(of: file, besides: model) {
+          try Self.copy(twin, to: place)
+        } else {
+          try await fetch(file, to: place, before: done, meter)
+        }
       }
       done += file.bytes
       meter.set(done)
     }
     meter.finish()
+  }
+
+  /// The same file in the folder of another model, for models that differ only in what was learned later.
+  private func twin(of file: ModelFile, besides model: LocalModelSpec) -> URL? {
+    for other in lock.models where other.id != model.id && isSafe(other) {
+      for same in other.files where same.sha256 == file.sha256 && same.bytes == file.bytes {
+        let place = place(of: same, in: other)
+        // It got its name only after it was checked.
+        if file.isWhole(Self.size(place)) { return place }
+      }
+    }
+    return nil
+  }
+
+  /// The disk keeps one file under both names until one of them changes, so this takes neither time nor space.
+  private static func copy(_ twin: URL, to place: URL) throws {
+    let part = partial(place)
+    try? FileManager.default.removeItem(at: part)
+    try FileManager.default.copyItem(at: twin, to: part)
+    guard rename(part.path, place.path) == 0 else {
+      throw ModelDownloadError.network("The finished file couldn't be saved.")
+    }
   }
 
   private func fetch(
@@ -133,6 +161,7 @@ public struct ModelInstaller: ModelInstalling {
         guard rename(part.path, place.path) == 0 else {
           throw ModelDownloadError.network("The finished file couldn't be saved.")
         }
+        slim(file, at: place)
         return
       } catch let failure as DownloadFailure {
         try Task.checkCancellation()
@@ -142,6 +171,40 @@ public struct ModelInstaller: ModelInstalling {
         try await Task.sleep(for: wait)
       }
     }
+  }
+
+  // MARK: Slimming
+
+  /// Models from before the app could do that.
+  public func slimInstalled() async {
+    for model in lock.models where isSafe(model) {
+      guard case .installed = await state(of: model) else { continue }
+      for file in model.files where !Task.isCancelled { slim(file, at: place(of: file, in: model)) }
+    }
+  }
+
+  /// Takes out what the app can't use. If anything about the result isn't exactly as expected, the file stays as it came, and works.
+  private func slim(_ file: ModelFile, at place: URL) {
+    guard let slim = file.slim, Self.size(place) == file.bytes,
+      availableBytes(place) ?? 0 > slim.bytes + Self.reserve
+    else { return }
+    let new = place.appendingPathExtension("slim")
+    defer { try? FileManager.default.removeItem(at: new) }
+    guard (try? ModelDiet.slim(place, to: new)) != nil, Self.size(new) == slim.bytes,
+      let digest = try? Self.digest(of: new), digest == slim.sha256.lowercased()
+    else { return }
+    // Whoever has the old one open keeps it until they're done.
+    _ = rename(new.path, place.path)
+  }
+
+  private static func digest(of url: URL) throws -> String {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    var hasher = SHA256()
+    while let data = try handle.read(upToCount: 8 << 20), !data.isEmpty {
+      hasher.update(data: data)
+    }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
 
   // MARK: Places

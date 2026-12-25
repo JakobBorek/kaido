@@ -97,6 +97,9 @@ actor TaskRunner {
   var sent: SentTurn?
   var provider: (any ModelProvider)?
   var turn = 0
+  /// What the user said when their earlier tasks were last looked through, and those that came up.
+  var recalledFor = ""
+  var recalled: Set<UUID> = []
 
   var isInputOpen: Bool
   var thinksAhead: Bool

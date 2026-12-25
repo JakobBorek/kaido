@@ -9,6 +9,8 @@ import WingsuitCore
 final class ModelDownloads {
   enum State: Equatable {
     case unknown, notInstalled
+    /// Its turn comes after the one that's downloading.
+    case waiting
     /// Part of it is here. Going on starts where it stopped.
     case paused(receivedBytes: Int64)
     case downloading(DownloadProgress)
@@ -24,6 +26,7 @@ final class ModelDownloads {
 
   @ObservationIgnored private let installer: (any ModelInstalling)?
   @ObservationIgnored private var running: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var queue: [LocalModelSpec] = []
 
   init(installer: (any ModelInstalling)?) {
     self.installer = installer
@@ -45,6 +48,21 @@ final class ModelDownloads {
     model(id: id).map { state(of: $0) == .installed } ?? false
   }
 
+  /// The one that works when there's more than one: what the user chose, as long as it's here.
+  func current(chosen id: String?) -> LocalModelSpec? {
+    let here = models.filter { state(of: $0) == .installed }
+    return here.first { $0.id == id } ?? here.first
+  }
+
+  /// What has to be loaded for all of these together. A file that two of them share counts once, one that's here already not at all.
+  func missingBytes(for several: [LocalModelSpec]) -> Int64 {
+    var known = Set(
+      models.filter { state(of: $0) == .installed }.flatMap(\.files).map(\.sha256))
+    return several.flatMap(\.files).reduce(0) { sum, file in
+      known.insert(file.sha256).inserted ? sum + file.bytes : sum
+    }
+  }
+
   /// Total progress of whatever is downloading now, for a small display elsewhere.
   var activeProgress: DownloadProgress? {
     for model in models {
@@ -54,7 +72,24 @@ final class ModelDownloads {
   }
 
   func refresh() async {
-    for model in models where running[model.id] == nil { await refresh(model) }
+    for model in models where running[model.id] == nil && !isWaiting(model) { await refresh(model) }
+  }
+
+  private func isWaiting(_ model: LocalModelSpec) -> Bool { queue.contains { $0.id == model.id } }
+
+  /// One after the other: what two of them share is there by the time the second one needs it.
+  func download(_ several: [LocalModelSpec]) {
+    for model in several where running[model.id] == nil && !isWaiting(model) {
+      guard state(of: model) != .installed, state(of: model) != .removing else { continue }
+      queue.append(model)
+      states[model.id] = .waiting
+    }
+    startNext()
+  }
+
+  private func startNext() {
+    guard running.isEmpty, !queue.isEmpty else { return }
+    download(queue.removeFirst())
   }
 
   func download(_ model: LocalModelSpec) {
@@ -85,12 +120,16 @@ final class ModelDownloads {
       {
         self.problems[model.id] = Self.explain(failure)
       }
+      self.startNext()
     }
   }
 
   /// Stops and keeps what's there.
   func pause(_ model: LocalModelSpec) {
     running[model.id]?.cancel()
+    guard isWaiting(model) else { return }
+    queue.removeAll { $0.id == model.id }
+    Task { await refresh(model) }
   }
 
   func remove(_ model: LocalModelSpec) async {

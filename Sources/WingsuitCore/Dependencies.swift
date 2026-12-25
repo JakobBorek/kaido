@@ -36,6 +36,7 @@ public struct AgentDependencies: Sendable {
   public var sounds: any SoundPlaying
   public var recorder: any EpisodeRecording
   public var examples: any ExampleRetrieving
+  public var past: any TaskRemembering = NoPastTasks()
 
   public init(
     settings: any SettingsStoring, events: AgentEventBus,
