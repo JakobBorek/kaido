@@ -13,6 +13,6 @@ assets=../site/assets
 ffmpeg -v error -y -i out/film.mp4 -c:v libx264 -preset slow -crf 21 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
   -c:a aac -b:a 192k -movflags +faststart $assets/film.mp4
 # The moment before it takes off.
-ffmpeg -v error -y -i public/mac/launch/0416.jpg -q:v 3 $assets/poster.jpg
-ffmpeg -v error -y -i public/mac/launch/0416.jpg -vf "scale=1200:-1,crop=1200:630:0:14" -q:v 3 $assets/share.jpg
+ffmpeg -v error -y -i public/mac/launch/0703.jpg -q:v 3 $assets/poster.jpg
+ffmpeg -v error -y -i public/mac/launch/0703.jpg -vf "scale=1200:-1,crop=1200:630:0:14" -q:v 3 $assets/share.jpg
 echo "film finished $(date +%T) $(ffprobe -v error -show_entries format=duration,size -of csv=p=0 $assets/film.mp4)"

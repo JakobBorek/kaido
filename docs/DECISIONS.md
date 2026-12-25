@@ -530,3 +530,9 @@ written and sent 5 to 6 instead of 7 to 8.5. The models also asked where a contr
 **D-111 — Everything sits under the middle of the drop.** "Always try to move it and have it centered at all times … and draggable anywhere without changing." Within 200 points of the edge everything used to start at the drop's edge, a word as
 well as an answer. Now the panel stands under the drop and near the edge stays on the display, the drop leans to the side in it (`BarPlacement.lean`), and each box is put under the drop by its own width and moves aside only as far as the edge of the
 display needs, 4 points from it (`UnderTheDrop`). The same while the bar is dragged, not only once it's let go. The buttons still come out on one side only where there's no room for both.
+
+**D-112 — The film has three uses, 33 seconds.** On the user's wish: one more use before the rocket, "maybe an Overwatcher over all of your coding tasks", then "make it 3D", "now make it fly", around the screen and out of it. New in the
+middle: "Now check on my coding agents", Kaido reads three agents, says what one of them asks, and answers it ("Yes, but keep a backup"). What Kaido answers is written with the drop beside it and not spoken, so it's never mistaken for the
+woman talking. The rocket turns once around itself when it becomes a thing, does its rounds in front of the glass with smoke behind it, and dives out at the viewer. The same music: five bars of it are played twice, so its drop (`film.json`, `drop`)
+comes where the rocket leaves the screen. Four new lines by the same voice, 2.1 credits. The desktop is staged, so the website says "Kaido's real interface on a staged desktop". The practice window has a page with three agents
+(`scripts/talk.sh "Now check on my coding agents." "Yes, but keep a backup."`); trying it with the real model is still open, because the Mac was locked.

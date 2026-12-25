@@ -305,36 +305,91 @@ enum Take: String, CaseIterable {
     set.speak(false)
     set.overlay.showClick(.left, count: 1)
     (talk.sent, talk.text) = (talk.text, "")
-    await at(8.45)
+    await at(8.55)
     set.speak(true)
     set.overlay.setMode(.hidden)
-    await at(9.05)
-    set.work("Drawing a rocket")
+    await at(9.2)
+    set.work("Looking for your agents")
     await set.vanish([window])
-    await at(9.6)
+    let runs = [
+      AgentRun("Checkout page", ["48 tests passed"], isDone: true),
+      AgentRun("Dark mode", ["12 screens changed"], isDone: true),
+      AgentRun("New login", ["Delete the old login?"], isDone: false),
+    ]
+    let windows = runs.enumerated().map { index, run in
+      set.put(
+        AgentWindow(run: run, number: index + 1),
+        CGRect(x: 46 + Double(index) * 480, y: 330, width: 460, height: 360), isOpen: false,
+        isDark: true)
+    }
+    for (index, one) in windows.enumerated() {
+      Task {
+        await at(9.45 + Double(index) * 0.13)
+        await set.open(one)
+      }
+    }
+    await at(10.2)
+    set.speak(false)
+    for index in 0..<3 {
+      await at(10.35 + Double(index) * 0.62)
+      set.work("Reading agent \(index + 1) of 3")
+      Task { await set.glide(276 + Double(index) * 480, index == 2 ? 520 : 560, 420) }
+      try? await Task.sleep(for: .milliseconds(380))
+      runs[index].isSeen = true
+    }
+    await at(12.3)
+    set.say("Two are done. One wants to delete the old login.")
+    await at(14.25)
+    set.speak(true)
+    await at(15.2)
+    set.state.reply = nil
+    set.work("Answering agent 3")
+    Task { await set.click(1392, 612) }
+    await at(15.55)
+    set.speak(false)
+    runs[2].isTyping = true
+    let answer = "yes, but keep a backup"
+    for (index, character) in answer.enumerated() {
+      await at(15.6 + 0.62 * Double(index) / Double(answer.count))
+      runs[2].typed.append(character)
+    }
+    await at(16.4)
+    runs[2].isTyping = false
+    runs[2].lines.append("Backup saved")
+    await at(16.62)
+    runs[2].isDone = true
+    await at(16.9)
+    set.speak(true)
+    await at(17.45)
+    set.overlay.setMode(.hidden)
+    set.work("Drawing a rocket")
+    await set.vanish(windows)
+    await at(17.85)
     let file = FilmOptions.pictures.appending(path: "rocket.svg")
     guard let svg = try? String(contentsOf: file, encoding: .utf8) else { return }
     var mark = set.mark(
       "rocket", .picture, .rect(ScreenRect(x: 673, y: 430, width: 166, height: 290.5)))
     mark.picture = svg
     set.overlay.add([mark])
-    await at(9.95)
+    await at(18.15)
     set.speak(false)
-    await at(10.5)
+    await at(18.95)
     set.speak(true)
-    await at(10.8)
-    set.work("Making it bigger")
-    set.overlay.transform([
-      "rocket": DrawingTransform(around: set.point(756, 575), scale: 1.65)
-    ])
-    await at(12.12)
+    await at(19.4)
+    set.work("Making it 3D")
+    await at(19.78)
     // From here on it's a real one, in front of the screen.
     set.overlay.remove(["rocket"])
-    set.work("Letting it fly")
-    await at(14.0)
     set.speak(false)
+    await at(20.75)
+    set.speak(true)
+    await at(21.45)
+    set.work("Letting it fly")
+    await at(21.85)
+    set.speak(false)
+    await at(24.7)
     set.say("Up it goes.")
-    await at(16.5)
+    await at(27.0)
   }
 
   func play(_ set: FilmSet, _ props: Any?) async {

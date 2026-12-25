@@ -155,6 +155,63 @@ struct Chat: View {
   }
 }
 
+/// What a coding agent shows while it works, in letters big enough for a film.
+@MainActor @Observable
+final class AgentRun {
+  let task: String
+  var lines: [String]
+  var isDone: Bool
+  /// Kaido has read it.
+  var isSeen = false
+  var typed = ""
+  var isTyping = false
+
+  init(_ task: String, _ lines: [String], isDone: Bool) {
+    (self.task, self.lines, self.isDone) = (task, lines, isDone)
+  }
+}
+
+struct AgentWindow: View {
+  let run: AgentRun
+  var number: Int
+  private let green = Color(.sRGB, red: 0.36, green: 0.90, blue: 0.56)
+  private let amber = Color(.sRGB, red: 1.0, green: 0.76, blue: 0.36)
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 19) {
+      Text(run.task).font(.system(size: 38, weight: .bold)).foregroundStyle(.white)
+      ForEach(Array(run.lines.enumerated()), id: \.offset) { index, line in
+        let isQuestion = line.hasSuffix("?")
+        Text(line).foregroundStyle(isQuestion ? amber : .white.opacity(0.62))
+        if isQuestion {
+          (Text("› ").foregroundStyle(.white.opacity(0.45)) + Text(run.typed)
+            + Text(run.isTyping || run.typed.isEmpty ? "▍" : "").foregroundStyle(
+              Color.accentColor))
+            .foregroundStyle(.white)
+        }
+      }
+      if run.isDone {
+        Text("✓ Done").fontWeight(.bold).foregroundStyle(green)
+          .transition(.scale(scale: 0.7, anchor: .leading).combined(with: .opacity))
+      }
+      Spacer(minLength: 0)
+    }
+    .font(.system(size: 26, weight: .medium, design: .monospaced))
+    .lineLimit(1)
+    .padding(.horizontal, 26).padding(.top, 26)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(Color(.sRGB, red: 0.065, green: 0.075, blue: 0.115))
+    .overlay {
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(run.isDone ? green : amber, lineWidth: 4).padding(5)
+        .opacity(run.isSeen ? 0.95 : 0)
+    }
+    .navigationTitle(besideTheLights + "Agent \(number)")
+    .animation(.smooth(duration: 0.22), value: run.isSeen)
+    .animation(.spring(duration: 0.32, bounce: 0.3), value: run.isDone)
+  }
+}
+
 /// The title would lie under the three drawn buttons.
 private let besideTheLights = String(repeating: "\u{2003}", count: 5)
 

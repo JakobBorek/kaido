@@ -36,6 +36,9 @@ public struct FixtureState: Sendable, Equatable {
   public var purchases = 0
   public var droppedFiles: [String] = []
   public var canvasClicks = 0
+  /// What the third coding agent was told. Nil leaves the agents out.
+  public var agentAnswers: [String]?
+  public var agentDraft = ""
 
   public init(scenario: FixtureScenario = .plain) {
     self.scenario = scenario
@@ -70,6 +73,8 @@ public struct FixtureState: Sendable, Equatable {
     case "controls": tab = "Controls"
     case "mail": tab = "Mail"
     case "shop": tab = "Shop"
+    case "agents": tab = "Agents"
+    case "agent-reply": agentAnswers?.append(agentDraft); agentDraft = ""
     default:
       if id.hasPrefix("row-"), let index = Int(id.dropFirst(4)), rows.contains(index) {
         selection = index
@@ -162,6 +167,8 @@ public final class FixtureController {
   }
 
   public func reset() { reset(to: state.scenario) }
+
+  public func showAgents() { state.agentAnswers = [] }
 
   public func reset(to scenario: FixtureScenario) {
     clear()

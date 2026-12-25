@@ -1,7 +1,8 @@
-# The launch film: one shot, 22 seconds. Run by macbook.py, which has everything used here. Times are seconds, the same as in the recording
-# (FilmSet, take "launch") and in film/src/film.json: the drop of the music is at 14.0, when "fly" has been said.
+# The launch film: one shot, 33 seconds. Run by macbook.py, which has everything used here. Times are seconds, the same as in the recording
+# (FilmSet, take "launch") and in film/src/film.json. DROP is the drop of the music: there the rocket has done its rounds and leaves the screen.
 ANGLE = 74
 FILM = json.load(open(os.path.join(HERE, "..", "src", "film.json")))
+DROP = FILM["drop"]
 def at(seconds): return round(seconds * 30) + 1
 
 def spline(stations, t):
@@ -31,37 +32,44 @@ def ball(name, mat, detail=4):
 
 def launch():
     last = FILM["length"]; dice = random.Random(11)
-    room([(1, FILM["skies"][0]), (at(13.7), FILM["skies"][0]), (at(15.2), FILM["skies"][1]), (at(17.4), FILM["skies"][2]), (last, FILM["skies"][2])], last, (0.98, 0.93, 0.92))
+    sky = FILM["skies"]
+    room([(1, sky[0]), (at(8.7), sky[0]), (at(9.9), sky[1]), (at(16.6), sky[1]), (at(17.9), sky[2]), (at(DROP - 0.3), sky[2]), (at(DROP + 1.2), sky[3]), (at(DROP + 3.4), sky[4]), (last, sky[4])], last, (0.98, 0.93, 0.92))
     light("back", 60, 24000, (6, 62, 46), (0, 8, 4), (0.95, 0.97, 1.0), 10); light("top", 60, 52000, (-12, -6, 70), (0, 0, 0), (1.0, 0.99, 0.97), 44)
     light("warm", 26, 12000, (58, 6, 30), (0, 2, 4), srgb(FILM["skies"][0][2]), 40)
     set_lid(ANGLE); show("launch", last)
 
-    # The rocket. First it lies exactly on its drawing, behind the glass, and comes out through it.
+    # The rocket. First it lies exactly on its drawing, behind the glass, and comes out through it. It turns once, does its rounds in
+    # front of the screen and dives out of it.
     root, flames, lamp = make_rocket(); tilt = math.radians(ANGLE - 90); up, out_ = Vector((0, math.cos(math.radians(ANGLE)), math.sin(math.radians(ANGLE)))), Vector((0, -math.sin(math.radians(ANGLE)), math.cos(math.radians(ANGLE))))
-    same = 290.5 * 1.65 * SCREEN_W / 1512 / 280 * 28; drawn = Vector(screen_point(0.5, 575 / 982, ANGLE)) + up * 22 * same / 28
-    hover = Vector((0, -8.5, 14.8))
-    path = [(14.0, *hover), (14.25, 0, -8.5, 18.5), (14.6, 0.5, -8, 38), (15.0, 3, -6, 78), (15.4, 9, 0, 122), (15.8, 10, 14, 158), (16.15, -6, 22, 180), (16.5, -14, 2, 186), (16.8, -7, -26, 181), (17.05, 3, -52, 177), (17.3, 13, -84, 172)]
-    begin = 11.78
+    same = 290.5 * SCREEN_W / 1512 / 280 * 28; small, big = 0.86, 1.42
+    drawn = Vector(screen_point(0.5, 575 / 982, ANGLE)) + up * 22 * same / 28
+    def before(u, v, off): return Vector(screen_point(u, v, ANGLE)) + out_ * off
+    begin, off_ = 19.75, 21.72
+    rounds = [(off_, 0.5, 0.560, 3.2), (22.02, 0.49, 0.36, 3.3), (22.36, 0.33, 0.20, 3.5), (22.72, 0.13, 0.42, 3.8), (23.06, 0.27, 0.74, 3.8), (23.42, 0.60, 0.74, 3.5), (23.76, 0.87, 0.46, 3.6), (24.08, 0.74, 0.19, 4.4), (24.36, 0.55, 0.30, 7.5)]
+    path = [(t, *before(u, v, off)) for t, u, v, off in rounds] + [(t + DROP - 14, *place) for t, *place in [(14.04, 0, -9.5, 13.6), (14.27, 0, -9.0, 20.5), (14.6, 0.5, -8, 38), (15.0, 3, -6, 78), (15.4, 9, 0, 122), (15.8, 10, 14, 158), (16.15, -6, 22, 180), (16.5, -14, 2, 186), (16.8, -7, -26, 181), (17.05, 3, -52, 177), (17.3, 13, -84, 172)]]
+    over = path[-1][0]
+    rest = before(0.5, 0.560, 3.2)
     root.rotation_mode = "QUATERNION"
     def pose(t):
-        if t < 14.0:
-            come, rise = out_cubic(min(1, max(0, (t - begin) / 0.62))), ease(min(1, max(0, (t - 12.2) / 1.3)))
-            size = same + (1.42 - same) * (come + 0.10 * math.sin(math.pi * come)); place = (drawn + out_ * (-1.9 + 5.4 * come) + up * 0.9 * come).lerp(hover, rise)
-            place.z += 0.35 * math.sin((t - 12.2) * 3.4) * rise
-            tremble = max(0, min(1, (t - 13.1) / 0.9)) ** 2 * 0.16
+        if t < off_:
+            come = out_cubic(min(1, max(0, (t - begin) / 0.6))); size = same + (small - same) * (come + 0.22 * math.sin(math.pi * come))
+            place = (drawn + out_ * -1.2).lerp(rest, come) + up * 0.16 * math.sin((t - begin) * 4.2) * come
+            tremble = max(0, min(1, (t - 21.3) / 0.4)) ** 2 * 0.07
             place += Vector((dice.uniform(-1, 1), dice.uniform(-1, 1), dice.uniform(-1, 1))) * tremble
-            turn = mathutils.Euler((tilt * (1 - rise), 0, 0)).to_quaternion() @ mathutils.Euler((0, 0, math.radians(26) * math.sin((t - 12.2) * 1.9) * rise)).to_quaternion()
-            return place, turn, size
-        place = Vector(spline(path, t)); ahead = Vector(spline(path, t + 0.04)) - Vector(spline(path, t - 0.04)) if t > 14.05 else Vector((0, 0, 1))
-        turn = ahead.normalized().to_track_quat("Z", "Y") @ mathutils.Euler((0, 0, math.radians(180) + (t - 14.0) * 2.2)).to_quaternion()
-        straight = mathutils.Euler((0, 0, math.radians(26) * math.sin(1.8 * 1.9))).to_quaternion(); early = min(1, (t - 14.0) / 0.7)
-        return place, straight.slerp(turn, ease(early)), 1.42
+            # One whole turn, so everybody sees that it's round.
+            spin = math.tau * ease(min(1, max(0, (t - begin - 0.12) / 1.35)))
+            return place, mathutils.Euler((tilt, 0, 0)).to_quaternion() @ mathutils.Euler((0, 0, spin)).to_quaternion(), size
+        place = Vector(spline(path, t)); ahead = Vector(spline(path, min(over, t + 0.04))) - Vector(spline(path, max(off_, t - 0.04)))
+        turn = ahead.normalized().to_track_quat("Z", "Y") @ mathutils.Euler((0, 0, math.radians(180) + (t - off_) * 1.6)).to_quaternion()
+        straight = mathutils.Euler((tilt, 0, 0)).to_quaternion()
+        return place, straight.slerp(turn, ease(min(1, (t - off_) / 0.35))), small + (big - small) * ease(min(1, max(0, (t - (DROP - 0.35)) / 0.6)))
     for f in range(1, last + 1):
-        t = (f - 1) / 30; hidden = t < begin or t > 17.4
-        if hidden and f not in (1, at(begin) - 1, at(17.4) + 2): continue
-        place, turn, size = pose(min(max(t, begin), 17.3)); root.location, root.rotation_quaternion = place, turn; root.scale = (0, 0, 0) if hidden else (size,) * 3
+        t = (f - 1) / 30; hidden = t < begin or t > over + 0.1
+        if hidden and f not in (1, at(begin) - 1, at(over + 0.1) + 2): continue
+        place, turn, size = pose(min(max(t, begin), over)); root.location, root.rotation_quaternion = place, turn; root.scale = (0, 0, 0) if hidden else (size,) * 3
         for name in ("location", "rotation_quaternion", "scale"): root.keyframe_insert(name, frame=f)
-    burn(flames, lamp, at(13.12), at(17.4), 2600)
+    lamp.specular_factor = 0.0  # no round spot on the glass
+    burn(flames, lamp, at(21.5), at(over + 0.1), 1500)
 
     # Smoke: it billows over the keys, then marks the way up.
     white = ball("smoke", cotton("smoke", "#F2B49A", "#FFFDF8", 1.0)); sky = ball("trail", cotton("trail", "#C9D8FF", "#FFFFFF", 1.0))
@@ -69,16 +77,25 @@ def launch():
         ob = bpy.data.objects.new("puff", mesh); scene.collection.objects.link(ob); ob.visible_shadow = False
         for k, (place, r) in ((f - 1, (start, 0)), (f + 5, (start.lerp(end, 0.55), size * 0.72)), (f + 14, (start.lerp(end, 0.9), size)), (f + stay, (end, 0))):
             ob.location = place; ob.scale = (r, r, r * 0.92); ob.keyframe_insert("location", frame=k); ob.keyframe_insert("scale", frame=k)
-    for f in range(at(13.18), at(14.5)):
-        strong = min(1, (f - at(13.18)) / 24)
-        for _ in range(2 if strong < 0.4 else 5 if f < at(13.95) else 12):
+    # Small ones on its rounds, close together, so the way it flew stays on the picture for a moment.
+    t = off_
+    while t < DROP - 0.3:
+        place, turn, size = pose(t); spot = place + turn @ Vector((0, 0, -4.4 * size)); step = (Vector(spline(path, t + 0.01)) - Vector(spline(path, max(off_, t - 0.01)))).length / 0.02
+        for _ in range(2):
+            here = spot + Vector([dice.uniform(-0.16, 0.16) for _ in range(3)])
+            puff(white, at(t), here, here + Vector([dice.uniform(-0.55, 0.55) for _ in range(3)]) + out_ * 0.3, dice.uniform(0.24, 0.62), dice.randint(18, 34))
+        t += min(1 / 60, 0.34 / max(step, 1))
+    late = DROP - 14
+    for f in range(at(13.75 + late), at(14.5 + late)):
+        strong = min(1, 0.35 + (f - at(13.75 + late)) / 14)
+        for _ in range(2 if strong < 0.4 else 5 if f < at(13.95 + late) else 12):
             a, far = dice.uniform(0, math.tau), dice.uniform(3, 17) * (0.45 + 0.85 * strong)
             start = Vector((dice.uniform(-1, 1), -8.5 + dice.uniform(-1, 1), 2.4)); end = start + Vector((math.cos(a) * far * 1.5, math.sin(a) * far * 0.8, dice.uniform(0.0, 1.0) ** 2 * 6.5 * strong))
             if end.y > 6: end.y = 6 - dice.uniform(0, 3)
             puff(white, f, start, end, dice.uniform(0.7, 1.9) * (0.5 + 0.6 * strong), dice.randint(24, 44))
     # As dense where it's fast as where it's slow: one every so many centimetres.
-    t, gone = 14.02, 0.0
-    while t < 16.95:
+    t = 14.05 + late
+    while t < 16.95 + late:
         place, turn, size = pose(t); spot = place + turn @ Vector((0, 0, -4.6 * size)); step = (Vector(spline(path, t + 0.01)) - Vector(spline(path, t - 0.01))).length / 0.02
         if spot.y > -34:
             for _ in range(2): puff(sky, at(t), spot + Vector([dice.uniform(-0.5, 0.5) for _ in range(3)]), spot + Vector([dice.uniform(-1.7, 1.7) for _ in range(3)]), dice.uniform(0.9, 1.9), dice.randint(26, 46))
@@ -101,15 +118,19 @@ def launch():
     follow = bpy.data.objects.new("follow", None); scene.collection.objects.link(follow)
     for sun, power in zip(suns, (42000, 16000)):
         sun.parent = follow
-        for f, v in ((1, 0), (at(14.3), 0), (at(14.9), power)): sun.data.energy = v; sun.data.keyframe_insert("energy", frame=f)
-    for f in range(at(14.0), at(17.4)): follow.location = spline(path, (f - 1) / 30); follow.keyframe_insert("location", frame=f)
+        for f, v in ((1, 0), (at(14.3 + late), 0), (at(14.9 + late), power)): sun.data.energy = v; sun.data.keyframe_insert("energy", frame=f)
+    for f in range(at(DROP), at(over + 0.1)): follow.location = spline(path, (f - 1) / 30); follow.keyframe_insert("location", frame=f)
 
     # The camera: close enough to read, back when it gets bigger, low for the start, and up with it.
     s = lambda u, v: screen_point(u, v, ANGLE)
-    way = [(0, 0, -64, 24, 0, 6, 8.8, 44), (1.4, 0, -57, 21.5, 0, 7, 10.6, 45), (2.6, -1.0, -33.5, 16.0, *s(0.5, 0.545), 46), (6.8, 1.2, -30.5, 15.6, *s(0.505, 0.56), 46), (8.3, 1.4, -31.5, 15.8, *s(0.505, 0.555), 46), (9.5, 0.6, -39, 16.6, *s(0.5, 0.55), 46),
-           (11.4, -0.5, -41, 16.8, 0, 3.5, 11.6, 46), (12.5, -5, -51, 15.0, 0, -2, 13.2, 45), (13.8, -7.5, -51, 12.5, 0, -6, 13.2, 42), (14.2, -7.4, -51, 13.0, 0, -7, 16.5, 40), (14.65, -6, -51, 24, 0.4, -7, 38, 38), (15.1, -3, -55, 70, 4, -4, 86, 36), (15.8, 0, -59, 136, 7, 12, 156, 36), (16.5, 0, -61, 172, -8, 4, 184, 36), (17.2, 0, -62, 177, 0, 0, 180, 36), (last / 30, 0, -68, 179, 0, 0, 183, 36)]
+    way = [(0, 0, -64, 24, 0, 6, 8.8, 44), (1.4, 0, -57, 21.5, 0, 7, 10.6, 45), (2.6, -1.0, -33.5, 16.0, *s(0.5, 0.545), 46), (6.8, 1.2, -30.5, 15.6, *s(0.505, 0.56), 46), (8.3, 1.4, -31.5, 15.8, *s(0.505, 0.555), 46),
+           # The three agents, then the one that asks.
+           (9.7, 0.3, -36.5, 16.8, *s(0.5, 0.52), 46), (11.9, -0.4, -35.5, 16.5, *s(0.5, 0.52), 46), (12.9, 1.2, -33.5, 16.2, *s(0.56, 0.52), 46), (14.7, 4.6, -26.0, 15.6, *s(0.735, 0.53), 46), (16.5, 4.8, -25.6, 15.6, *s(0.74, 0.53), 46),
+           # The drawing, around it once it's a thing, and back for its rounds.
+           (17.9, 0.8, -35, 16.6, *s(0.5, 0.57), 46), (19.6, -0.6, -35.5, 16.6, *s(0.5, 0.57), 46), (20.9, -6.2, -36.5, 16.4, *s(0.5, 0.55), 46), (21.9, -6.6, -41, 16.0, *s(0.5, 0.53), 45), (23.3, -4.5, -42.5, 15.4, *s(0.5, 0.53), 44)]
+    way += [(t + late, *rest_) for t, *rest_ in [(13.8, -6.5, -50, 12.8, 0, -2, 13.0, 42), (14.2, -7.4, -51, 13.0, 0, -7, 16.5, 40), (14.65, -6, -51, 24, 0.4, -7, 38, 38), (15.1, -3, -55, 70, 4, -4, 86, 36), (15.8, 0, -59, 136, 7, 12, 156, 36), (16.5, 0, -61, 172, -8, 4, 184, 36), (17.2, 0, -62, 177, 0, 0, 180, 36)]] + [(last / 30, 0, -68, 179, 0, 0, 183, 36)]
     for f in range(1, last + 1):
-        t = (f - 1) / 30; x, y, z, a, b, c, lens = spline(way, t); jolt = 0.0 if t < 13.2 else 0.05 * (t - 13.2) if t < 14 else 0.34 * math.exp(-(t - 14) * 2.4)
+        t = (f - 1) / 30; x, y, z, a, b, c, lens = spline(way, t); jolt = 0.0 if t < DROP - 0.1 else 0.34 * math.exp(-(t - DROP + 0.1) * 2.4)
         shake = Vector((dice.uniform(-1, 1), 0, dice.uniform(-1, 1))) * jolt; look(Vector((a, b, c)) + shake, (x, y, z), f, lens)
     for thing in (camera, camera.data, root, follow):
         for c in thing.animation_data.action.fcurves:

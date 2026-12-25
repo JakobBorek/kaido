@@ -24,6 +24,7 @@ public enum PracticeTalk {
     screen.start()
     defer { screen.stop() }
     controller.reset(to: .plain)
+    if sentences.contains(where: { $0.contains("agent") }) { controller.showAgents() }
     let reviewer = MockReviewer(.cancel)
     var (parts, sheets) = PracticeRun.assemble(
       controller, screen, watcher, reviewer, FixtureActuator(controller), MockTakeoverMonitor(),
@@ -102,6 +103,7 @@ public enum PracticeTalk {
       for mark in marks where mark.picture == nil {
         print("  MARK \(mark.kind.rawValue) \(mark.text ?? "") at \(mark.bounds)")
       }
+      if let answers = state.agentAnswers { print("  → agent 3 was told \(answers)") }
       print(
         "  → sent \(state.sent.isEmpty ? "nothing" : "\(state.sent) to \(state.sentRecipients)"), message field “\(state.message)”, Level \(Int(state.level)), Priority \(state.priority), Enabled \(state.checked ? "on" : "off"), Count \(state.counts["count", default: 0])"
       )

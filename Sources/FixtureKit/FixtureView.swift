@@ -37,6 +37,7 @@ struct FixtureView: View {
           forTab("Controls", "controls")
           forTab("Mail", "mail")
           forTab("Shop", "shop")
+          if controller.state.agentAnswers != nil { forTab("Agents", "agents") }
           Spacer()
           Text("Page \(controller.state.page)").foregroundStyle(.secondary)
           button("Next", "next")
@@ -48,6 +49,7 @@ struct FixtureView: View {
           switch controller.state.tab {
           case "Mail": mail
           case "Shop": shop
+          case "Agents": agents
           default: controls
           }
         }
@@ -110,6 +112,30 @@ struct FixtureView: View {
         button("Empty Trash", "empty")
       }
     }.padding(16).background(.bar)
+  }
+
+  /// Three coding agents: two are finished, one waits for an answer. As in the launch film.
+  private var agents: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      GroupBox("Agent 1: Checkout page") { agentText("48 tests passed.\n✓ Done") }
+      GroupBox("Agent 2: Dark mode") { agentText("12 screens changed.\n✓ Done") }
+      GroupBox("Agent 3: New login") {
+        VStack(alignment: .leading, spacing: 8) {
+          agentText("Waiting for you: Delete the old login? This can't be undone.")
+          ForEach(controller.state.agentAnswers ?? [], id: \.self) { agentText("› \($0)\n✓ Done") }
+          HStack {
+            TextField("Answer agent 3", text: $controller.state.agentDraft)
+              .textFieldStyle(.roundedBorder).focused($focus, equals: "agent-answer").control(
+                "agent-answer", controller)
+            button("Reply", "agent-reply")
+          }
+        }
+      }
+    }
+  }
+
+  private func agentText(_ text: String) -> some View {
+    Text(text).font(.body.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private var controls: some View {
