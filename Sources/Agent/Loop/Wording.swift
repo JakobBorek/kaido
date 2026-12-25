@@ -273,6 +273,31 @@ enum Wording {
     return String((first.uppercased() + title.dropFirst()).prefix(32))
   }
 
+  /// "Yes, but keep a backup": an answer that agrees, to something that was just asked.
+  static func isYes(_ request: String) -> Bool {
+    let words = normalized(request)
+    let refusals = [
+      "don't", "do not", "dont", "not yet", "wait", "no", "nicht", "nein", "warte", "draft",
+    ]
+    guard !refusals.contains(where: { contains(words, $0) }) else { return false }
+    return [
+      "yes", "yeah", "yep", "yup", "sure", "go ahead", "do it", "do that", "tell it yes",
+      "tell him yes",
+      "tell her yes", "ok do", "okay do", "ja", "jep", "klar", "mach das",
+    ].contains { words == $0 || words.hasPrefix($0 + " ") }
+  }
+
+  /// Whether what the app said last left something open for the user to decide.
+  static func asksForDecision(_ said: String) -> Bool {
+    if said.contains("?") { return true }
+    let words = normalized(said)
+    return [
+      "waiting for your", "waiting for you", "needs your", "wants to", "your decision",
+      "your answer",
+      "your approval", "wartet auf deine", "wartet auf dich", "braucht deine",
+    ].contains { contains(words, $0) }
+  }
+
   /// How many messages the user's words tell the app to send. "Don't send it yet", "write a draft", "tell me
   /// the time" and "read the last message" are none.
   static func messagesOrdered(in request: String) -> Int {

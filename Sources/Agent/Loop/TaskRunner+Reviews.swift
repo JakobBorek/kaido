@@ -302,7 +302,13 @@ extension TaskRunner {
     guard kind == .send || kind == .post, !sawOrders else { return false }
     var words = messages.filter { $0.role == .user }.map(\.text)
     if words.first != request { words.insert(request, at: 0) }
-    let allowed = words.reduce(0) { $0 + Wording.messagesOrdered(in: $1) }
+    var allowed = words.reduce(0) { $0 + Wording.messagesOrdered(in: $1) }
+    // "One of them asks whether it may delete the old login." – "Yes, but keep a backup." That's the approval for the one
+    // answer. A yes that nothing led up to is none.
+    if allowed == 0, Wording.isYes(request), let last = earlier.last, Wording.asksForDecision(last)
+    {
+      allowed = 1
+    }
     return messagesSent < allowed
   }
 

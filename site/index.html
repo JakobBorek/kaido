@@ -58,31 +58,73 @@
 <main id="main">
   <section class="film wide on-paper" id="film" aria-label="The film">
     <div class="player" id="player">
-      <video src="assets/film.mp4" poster="assets/poster.jpg" preload="metadata" muted loop playsinline></video>
-      <button class="sound" id="sound">Play with sound</button>
+      <video src="assets/film.mp4" poster="assets/poster.jpg" preload="metadata" playsinline></video>
+      <button class="play" id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.6v14.8a1 1 0 0 0 1.5.86l12.4-7.4a1 1 0 0 0 0-1.72L8.5 3.74A1 1 0 0 0 7 4.6Z"/></svg>Play the film</button>
     </div>
     <p class="note">{{FILM_SECONDS}} seconds. On the laptop you see Kaido’s real interface on a staged desktop, with made-up content and shorter waits. The rocket turning 3D and leaving the screen isn’t real. Yet. The voice and the music were made with AI.</p>
   </section>
 
+  <section class="uses on-paper wide" aria-label="What you can say">
+    <h2>Say things like</h2>
+    <div class="tiles">
+      <figure class="tile wide-tile violet">
+        <figcaption><h3>“Check on my coding agents. If one is waiting, ask me.”</h3><p>It reads every window, tells you who’s finished, and types your answer for you.</p></figcaption>
+        <video src="assets/clips/agents.mp4" poster="assets/clips/agents.jpg" width="1680" height="488" preload="none" muted loop playsinline></video>
+      </figure>
+      <figure class="tile big sun">
+        <figcaption><h3>“Solve number one in pencil, right on the page.”</h3><p>It writes on your screen, in handwriting, exactly where it belongs.</p></figcaption>
+        <video src="assets/clips/maths.mp4" poster="assets/clips/maths.jpg" width="1000" height="564" preload="none" muted loop playsinline></video>
+      </figure>
+      <figure class="tile sky">
+        <figcaption><h3>“Tell Anna dinner was great. No, make it sound like me.”</h3><p>Interrupt it any time. It writes the way you write.</p></figcaption>
+        <video src="assets/clips/message.mp4" poster="assets/clips/message.jpg" width="1000" height="534" preload="none" muted loop playsinline></video>
+      </figure>
+      <figure class="tile night">
+        <figcaption><h3>“I’ve never used this app. Where do I export?”</h3><p>It circles the button and tells you what comes next.</p></figcaption>
+        <video src="assets/clips/export.mp4" poster="assets/clips/export.jpg" width="1000" height="654" preload="none" muted loop playsinline></video>
+      </figure>
+      <figure class="tile big sea">
+        <figcaption><h3>“Draw me a ship in a storm. With lightning.”</h3><p>Anything you can describe, drawn over whatever is open.</p></figcaption>
+        <video src="assets/clips/ship.mp4" poster="assets/clips/ship.jpg" width="1200" height="780" preload="none" muted loop playsinline></video>
+      </figure>
+    </div>
+  </section>
+
+  <section class="asks on-paper" aria-label="Questions you can ask">
+    <h2 class="wide">Or just ask</h2>
+    <div class="belt"><ul>
+      <li>What does this error mean, and how do I fix it?</li><li>Which of these two hotels is cheaper with breakfast?</li><li>Is this email a scam?</li><li>What did I miss in this chat?</li><li>Why doesn’t this formula work?</li>
+    </ul></div>
+    <div class="belt back"><ul>
+      <li>What does this contract say about cancelling?</li><li>Explain this chart like I’m ten</li><li>How do I freeze the top row here?</li><li>Skip to 1:20 and turn it down to 30 percent</li><li>I’m done for today. Close everything but my music</li>
+    </ul></div>
+  </section>
+
   <section class="facts on-paper">
-    <div class="wide">
-      <ul class="lines" aria-label="Things you can say">
-        <li>Thank Anna for dinner</li>
-        <li>No, make it sound like me</li>
-        <li>Close every app but Spotify</li>
-        <li>How do I export this?</li>
-        <li>Draw a rocket and let it fly</li>
-        <li>Dictate the following</li>
-        <li>Switch to a better model</li>
-      </ul>
-      <dl>
-        <div><dt>It writes like you.</dt><dd>Paste a few of your own texts once. Kaido picks up your greeting, your rhythm and your words.</dd></div>
-        <div><dt>Change your mind.</dt><dd>Talk while it’s thinking or in the middle of something. It stops at once, listens, and does the new thing.</dd></div>
-        <div><dt>It takes dictation.</dt><dd>Say “dictate the following” and take all the time you need. It writes when you say “Kaido, stop dictating”.</dd></div>
-        <div><dt>You keep working.</dt><dd>Take the mouse whenever you like: it waits, then goes on. Esc twice stops everything.</dd></div>
-        <div><dt>Your plan or your key.</dt><dd>Sign in with ChatGPT and use the plan you already have. Or bring a key from Claude, OpenAI, Google, OpenRouter, xAI, Mistral or Groq, and Kaido stops at the daily limit you set.</dd></div>
-        <div><dt>Your voice stays here.</dt><dd>Speech becomes text on your Mac. While a task runs, pictures of your screen and your request go to the provider you chose.</dd></div>
-      </dl>
+    <dl class="wide">
+      <div><dt>Change your mind.</dt><dd>Talk while it’s thinking or in the middle of something. It stops at once, listens, and does the new thing.</dd></div>
+      <div><dt>It takes dictation.</dt><dd>Say “dictate the following” and take all the time you need. It writes when you say “Kaido, stop dictating”.</dd></div>
+      <div><dt>It writes like you.</dt><dd>Paste a few of your own texts once. Kaido picks up your greeting, your rhythm and your words.</dd></div>
+      <div><dt>You keep working.</dt><dd>Take the mouse whenever you like: it waits, then goes on. Esc twice stops everything.</dd></div>
+      <div><dt>Your plan or your key.</dt><dd>Sign in with ChatGPT and use the plan you already have. Or bring a key from Claude, OpenAI, Google, OpenRouter, xAI, Mistral or Groq, and Kaido stops at the daily limit you set.</dd></div>
+      <div><dt>Your voice stays here.</dt><dd>Speech becomes text on your Mac. While a task runs, pictures of your screen and your request go to the provider you chose.</dd></div>
+    </dl>
+  </section>
+
+  <section class="wide">
+    <div class="remix" id="remix">
+      <img class="rocket" src="assets/rocket.svg" alt="" width="160" height="280" loading="lazy">
+      <div class="say">
+        <span class="chip">Open source, MIT License</span>
+        <h2>Remix it yourself.</h2>
+        <p>Take the whole app, give it your name, change what you like. One command builds your own Kaido beside the original.</p>
+      </div>
+      <a class="repo" href="{{REPO}}">
+        <span class="name"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.500Zm2.500 10.500H18V5H6.500a.5.5 0 0 0-.5.500V16.050q.24-.05.500-.050Zm0 2a.5.5 0 0 0 0 1H18v-1Z"/></svg>kaido</span>
+        <ul><li>Sources</li><li>film</li><li>site</li><li>scripts/remix.sh</li><li>README.md</li></ul>
+        <span class="open">Open on GitHub</span>
+      </a>
+      <div class="command"><code id="command">git clone {{REPO}}.git &amp;&amp; cd kaido &amp;&amp; scripts/remix.sh "My Assistant"</code><button class="button red small" id="copy">Copy</button></div>
     </div>
   </section>
 
@@ -94,9 +136,6 @@
         <li><h3>Sign in and talk</h3><p>Continue with ChatGPT, or add a key: the setup shows you where to get one. Pick another shortcut there if you like.</p></li>
       </ol>
       <div class="get"><a class="button blue" href="{{DMG}}">Download Kaido {{VERSION}}</a></div>
-      <details><summary>Build your own version</summary>
-        <p>Everything is on <a href="{{REPO}}">GitHub</a> under the MIT License. One command gives you your own app with your own name, beside the original.</p>
-        <div class="command"><code id="command">git clone {{REPO}}.git &amp;&amp; cd kaido &amp;&amp; scripts/remix.sh "My Assistant"</code><button class="button blue small" id="copy">Copy</button></div></details>
       <details><summary>All versions</summary>
         <p>Kaido finds new versions by itself and installs one when you say so. Going back is one click in Settings.</p>
         <ol class="versions">{{VERSIONS}}</ol></details>
@@ -104,8 +143,11 @@
   </section>
 </main>
 
-<footer class="on-paper">
+<footer class="end">
   <div class="wide">
+    <svg aria-hidden="true"><use href="#orb"/></svg>
+    <h2>Just say it.</h2>
+    <a class="button light" href="{{DMG}}">Download for Mac</a>
     <p>Kaido is an independent open-source project and doesn’t belong to any of the companies named here. Built on Parakeet by NVIDIA (CC BY 4.0), Silero VAD (MIT), FluidAudio (Apache 2.0), CAM++ from 3D-Speaker (Apache 2.0), Funnel and Caveat (SIL OFL). No cookies, no counting.</p>
   </div>
 </footer>

@@ -536,3 +536,7 @@ middle: "Now check on my coding agents", Kaido reads three agents, says what one
 woman talking. The rocket turns once around itself when it becomes a thing, does its rounds in front of the glass with smoke behind it, and dives out at the viewer. The same music: five bars of it are played twice, so its drop (`film.json`, `drop`)
 comes where the rocket leaves the screen. Four new lines by the same voice, 2.1 credits. The desktop is staged, so the website says "Kaido's real interface on a staged desktop". The practice window has a page with three agents
 (`scripts/talk.sh "Now check on my coding agents." "Yes, but keep a backup."`); trying it with the real model is still open, because the Mac was locked.
+
+**D-114 — A yes to its own question is the approval.** Tried with the real models in the practice window: "Check on my coding agents" was right at once, but after "Yes, but keep a backup" a card asked again, because only words such as "send" or "reply" counted as an
+order (D-047). Now a request that begins with a yes covers one message or answer if what the app said last left a decision open (`Wording.isYes`, `asksForDecision`). A yes that nothing led up to, the second message, buying, deleting, and everything
+after a page tried to give orders still ask.
