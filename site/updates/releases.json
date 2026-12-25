@@ -1,6 +1,19 @@
 {
   "releases": [
     {
+      "version": "1.2.2",
+      "build": 326,
+      "date": "2026-12-25",
+      "notes": [
+        "When Kaido asks you something and you say yes, that's enough: it sends that one answer without asking again."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.2.2/Kaido-1.2.2.zip",
+      "size": 16827114,
+      "sha256": "35d860003c894bafa13a5ed5b0f85c5d89b32498bd4605d50c8cb53e9866e413",
+      "minimumSystem": "26.0",
+      "dmgSize": 15305187
+    },
+    {
       "version": "1.2.1",
       "build": 321,
       "date": "2026-12-25",
