@@ -67,7 +67,7 @@ struct BarPlacementTests {
           #expect(screen.visibleFrame.contains(icon), "whole, and clear of the Dock and menu bar")
           let panel = BarPlacement.panelFrame(for: place, on: screen)
           let back = BarPlacement.icon(
-            in: panel, side: place.side, opensUp: place.opensUp, on: screen)
+            in: panel, lean: BarPlacement.lean(of: place, on: screen), opensUp: place.opensUp)
           #expect(abs(back.x - place.icon.x) <= 1 && abs(back.y - place.icon.y) <= 1)
           let space = BarPlacement.occupied(place, on: screen, height: 44)
           #expect(

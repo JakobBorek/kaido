@@ -527,5 +527,6 @@ New models appear at the next start.
 8 to 12 seconds instead of 3. Now there's `do_in_order` with a list of steps, only in `ResponsesShape`: each step becomes a call of its own as soon as it has arrived, and goes back as part of the list. Three settings take 3.2 to 3.5 seconds, a message
 written and sent 5 to 6 instead of 7 to 8.5. The models also asked where a control is instead of opening its tab, so they're told to look first.
 
-**D-111 — A short word sits under the middle of the drop.** On the left and right of the display everything under the drop starts at its edge, so "Listening" hung off to one side. What fits beside the drop is centred now
-(`UnderTheDrop`); longer texts still start at the drop, because they'd leave the display.
+**D-111 — Everything sits under the middle of the drop.** "Always try to move it and have it centered at all times … and draggable anywhere without changing." Within 200 points of the edge everything used to start at the drop's edge, a word as
+well as an answer. Now the panel stands under the drop and near the edge stays on the display, the drop leans to the side in it (`BarPlacement.lean`), and each box is put under the drop by its own width and moves aside only as far as the edge of the
+display needs, 4 points from it (`UnderTheDrop`). The same while the bar is dragged, not only once it's let go. The buttons still come out on one side only where there's no room for both.

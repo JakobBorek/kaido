@@ -250,12 +250,19 @@ public final class BarPanelController {
   private func arrange() {
     guard let screen else { return }
     let place = rest(on: screen)
-    guard state.opensUp != place.opensUp || state.spotSide != place.side else { return }
+    lineUp(place, on: screen)
+  }
+
+  private func lineUp(_ place: BarPlace, on screen: BarScreen) {
+    let lean = BarPlacement.lean(of: place, on: screen)
+    guard state.opensUp != place.opensUp || state.spotSide != place.side || state.lean != lean
+    else { return }
     var transaction = Transaction()
     transaction.disablesAnimations = true
     withTransaction(transaction) {
       state.opensUp = place.opensUp
       state.spotSide = place.side
+      state.lean = lean
     }
     panel.contentView?.layoutSubtreeIfNeeded()
   }
@@ -493,15 +500,25 @@ extension BarPanelController: BarHost {
     panel.firstResponder?.tryToPerform(action, with: nil) ?? false
   }
 
+  private var icon: CGPoint {
+    BarPlacement.icon(in: panel.frame, lean: state.lean ?? 0, opensUp: state.opensUp)
+  }
+
   func dragMoved() {
     let pointer = NSEvent.mouseLocation
     if drag == nil {
       endDetour()
       motion.stop()
       panel.alphaValue = 1
-      drag = BarDrag(pointer: pointer, origin: panel.frame.origin)
+      drag = BarDrag(pointer: pointer, origin: icon)
     }
-    if let origin = drag?.move(to: pointer) { panel.setFrameOrigin(origin) }
+    guard let moved = drag?.move(to: pointer) else { return }
+    if let under = screens().first(where: { $0.frame.contains(pointer) }) { screen = under }
+    guard let screen else { return }
+    // Everything stays under the drop on the way, not only once it's let go.
+    let place = BarPlace(icon: moved, side: state.side, opensUp: state.opensUp)
+    lineUp(place, on: screen)
+    panel.setFrameOrigin(BarPlacement.panelFrame(for: place, on: screen).origin)
   }
 
   func dragEnded() {
@@ -514,8 +531,7 @@ extension BarPanelController: BarHost {
   func drop(at pointer: CGPoint) {
     if let under = screens().first(where: { $0.frame.contains(pointer) }) { screen = under }
     guard let screen else { return }
-    let icon = BarPlacement.icon(
-      in: panel.frame, side: state.side, opensUp: state.opensUp, on: screen)
+    let icon = icon
     let place = BarPlacement.place(at: icon, on: screen)
     let before = (state.corner, state.spot)
     if let corner = BarPlacement.corner(pulling: place, on: screen) {

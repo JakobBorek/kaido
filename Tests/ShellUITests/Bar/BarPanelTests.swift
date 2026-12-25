@@ -262,12 +262,12 @@ struct BarPanelTests {
     let screen = try #require(controller.activeScreen())
     // The icon is let go in the lower right.
     panel.setFrameOrigin(CGPoint(x: 900, y: -700))
-    let icon = BarPlacement.icon(in: panel.frame, side: .topCenter, opensUp: false, on: screen)
+    let icon = BarPlacement.icon(in: panel.frame, lean: 0, opensUp: false)
     controller.drop(at: icon)
     let spot = try #require(state.spot)
     #expect(log.spots == [spot] && state.opensUp)
     let now = BarPlacement.icon(
-      in: panel.frame, side: state.side, opensUp: state.opensUp, on: screen)
+      in: panel.frame, lean: state.lean ?? 0, opensUp: state.opensUp)
     #expect(abs(now.x - icon.x) <= 1 && abs(now.y - icon.y) <= 1, "exactly there")
     controller.drop(at: icon)
     #expect(log.spots.count <= 2)

@@ -33,11 +33,13 @@ public final class ShellState {
   public var corner = BarCorner.topCenter
   /// Where the user put the bar, if it isn't in one of the corners.
   public var spot: BarSpot?
-  /// Which way a bar outside the corners has room. The panel works it out.
+  /// Which way a bar outside the corners has room for its buttons. The panel works it out.
   var spotSide = BarCorner.topCenter
+  /// How far the drop is beside the middle of the panel, close to the edge of the display. Nil before there's a panel.
+  var lean: CGFloat?
   /// In the lower half of the display, cards open upwards.
   var opensUp = false
-  /// The side the bar's content lines up with.
+  /// The side the drop is on, for its buttons.
   var side: BarCorner { spot == nil ? corner : spotSide }
 
   // Input

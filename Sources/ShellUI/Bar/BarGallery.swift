@@ -241,14 +241,30 @@ enum BarGallery {
       state.spot = BarSpot(x: 0.95, y: 0.4)
       state.tasks = [task("Open Safari", .acting, status: "Opening Safari", step: 3)]
     },
-    // The word belongs under the middle of the drop, in a corner too.
-    bar("bar-word-left", height: 160) { state in
+    // Every box belongs under the middle of the drop. Only at the edge it moves aside, as far as it has to.
+    bar("bar-under-corner", height: 200) { state in
+      state.corner = .topLeft
+      state.reply = Reply(text: "I’m doing well, thanks for asking! How are you?", isFinal: true)
+    },
+    bar("bar-under-near", height: 200) { state in
+      state.spot = BarSpot(x: 0.13, y: 0.25)
+      state.reply = Reply(text: "I’m doing well, thanks for asking! How are you?", isFinal: true)
+    },
+    bar("bar-under-free", height: 200) { state in
+      state.spot = BarSpot(x: 0.22, y: 0.25)
+      state.reply = Reply(text: "I’m doing well, thanks for asking! How are you?", isFinal: true)
+    },
+    bar("bar-under-right", height: 200) { state in
+      state.spot = BarSpot(x: 0.8, y: 0.25)
+      state.reply = Reply(text: "I’m doing well, thanks for asking! How are you?", isFinal: true)
+    },
+    bar("bar-under-word", height: 200) { state in
       state.corner = .topLeft
       state.isListening = true
     },
-    bar("bar-word-right", height: 160) { state in
-      state.corner = .topRight
-      state.isListening = true
+    bar("bar-under-task", height: 200) { state in
+      state.spot = BarSpot(x: 0.2, y: 0.25)
+      state.tasks = [task("Open Safari", .acting, status: "Opening Safari", step: 3)]
     },
     hovered("bar-hover") { _ in },
     hovered("bar-hover-muted") { state in

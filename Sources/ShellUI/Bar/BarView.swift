@@ -40,7 +40,7 @@ private struct BarGroup: View {
     let chips = model.chips
     // Pieces only flow together when they touch, on their way out of the pill.
     GlassEffectContainer(spacing: BarMetrics.gap / 2) {
-      VStack(alignment: alignment.horizontal, spacing: BarMetrics.gap) {
+      UnderTheDrop(lean: lean, width: width, spacing: BarMetrics.gap) {
         // The same pieces in the other order, so nothing starts anew when the bar moves down.
         ForEach(state.opensUp ? Piece.allCases.reversed() : Piece.allCases, id: \.self) { piece in
           switch piece {
@@ -52,29 +52,31 @@ private struct BarGroup: View {
                 preferences.transition, value: isTargeted
               )
               .zIndex(3)
+              .layoutValue(key: UnderTheDrop.Reach.self, value: isCompact ? UnderTheDrop.reach : 0)
           case .status:
             if model.speech != nil || model.userWords != nil || model.showsLine {
               SpeechPill(model: model, words: model.userWords, text: model.speech, status: status)
-                .frame(maxWidth: min(width, 420), alignment: alignment)
+                .layoutValue(key: UnderTheDrop.Reach.self, value: UnderTheDrop.reach)
+                .layoutValue(key: UnderTheDrop.Limit.self, value: 420)
                 .modifier(DragsBar(model: model)).transition(emerge).zIndex(2)
             } else if !status.isEmpty {
               StatusLine(text: status)
-                .modifier(UnderTheDrop(side: state.side, drop: metrics.barHeight))
-                .frame(maxWidth: min(width, 340), alignment: alignment)
                 .onTapGesture { model.correctHeard() }
                 .help(state.heard == nil ? status : "Click to correct what I heard")
+                .layoutValue(key: UnderTheDrop.Reach.self, value: UnderTheDrop.reach)
+                .layoutValue(key: UnderTheDrop.Limit.self, value: 340)
                 .modifier(DragsBar(model: model)).transition(emerge).zIndex(2)
             }
           case .chips:
             if !chips.isEmpty {
-              TaskChips(model: model, chips: chips).frame(width: width)
+              TaskChips(model: model, chips: chips)
                 .modifier(DragsBar(model: model)).transition(emerge).zIndex(1)
             }
           case .cards: CardStack(state: state, actions: model.actions)
           }
         }
       }
-      .frame(minWidth: width, alignment: alignment)
+      .frame(width: width)
       .dropDestination(for: URL.self) { files, _ in
         model.drop(files)
       } isTargeted: {
@@ -102,12 +104,14 @@ private struct BarGroup: View {
   /// From the bar outwards.
   private enum Piece: CaseIterable { case pill, status, chips, cards }
 
-  /// In a corner the icon sits in the corner, not in the middle of the space the field would take.
-  private var alignment: Alignment {
-    switch model.state.side {
-    case .topLeft: .leading
-    case .topCenter: .center
-    case .topRight: .trailing
+  /// Beside the middle only as far as the edge of the display needs it.
+  private var lean: CGFloat {
+    let edge = (width - metrics.barHeight) / 2
+    return switch model.state.side {
+    case _ where model.state.lean != nil: model.state.lean ?? 0
+    case .topLeft: -edge
+    case .topCenter: 0
+    case .topRight: edge
     }
   }
 
@@ -120,26 +124,44 @@ private struct BarGroup: View {
   }
 }
 
-/// Next to the edge of the display everything starts where the drop starts. A word or two would hang off to one side, so what
-/// fits is put in the middle under the drop.
-struct UnderTheDrop: ViewModifier {
-  var side: BarCorner
-  var drop: CGFloat
+/// One under the other, and all of it in the middle under the drop, wherever that is. Only what would leave the display moves aside,
+/// and only as far as it has to.
+struct UnderTheDrop: Layout {
+  /// How far the drop is beside the middle.
+  var lean: CGFloat
+  var width: CGFloat
+  var spacing: CGFloat
 
-  func body(content: Content) -> some View {
-    content.visualEffect { [side, drop] view, place in
-      view.offset(x: Self.shift(width: place.size.width, drop: drop, side: side))
-    }
+  /// How far something may reach over the edge of the field's space, towards the edge of the display.
+  struct Reach: LayoutValueKey { static let defaultValue: CGFloat = 0 }
+  struct Limit: LayoutValueKey { static let defaultValue = CGFloat.infinity }
+  static let reach = DesignTokens.Size.barMargin - DesignTokens.Space.xs
+
+  static func shift(lean: CGFloat, width: CGFloat, in space: CGFloat, reach: CGFloat) -> CGFloat {
+    let most = max(0, (space - width) / 2 + reach)
+    return min(max(lean, -most), most)
   }
 
-  nonisolated static func shift(width: CGFloat, drop: CGFloat, side: BarCorner) -> CGFloat {
-    let over = (width - drop) / 2
-    // The gap between the bar and the edge of the display, less a little so it doesn't touch.
-    guard over <= DesignTokens.Size.barMargin - 3 else { return 0 }
-    return switch side {
-    case .topLeft: -over
-    case .topCenter: 0
-    case .topRight: over
+  private func size(of view: LayoutSubview) -> CGSize {
+    view.sizeThatFits(ProposedViewSize(width: min(width, view[Limit.self]), height: nil))
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let heights = subviews.map { size(of: $0).height }
+    return CGSize(
+      width: width, height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)))
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    var y = bounds.minY
+    for view in subviews {
+      let size = size(of: view)
+      let shift = Self.shift(lean: lean, width: size.width, in: width, reach: view[Reach.self])
+      view.place(
+        at: CGPoint(x: bounds.midX + shift, y: y), anchor: .top, proposal: ProposedViewSize(size))
+      y += size.height + spacing
     }
   }
 }

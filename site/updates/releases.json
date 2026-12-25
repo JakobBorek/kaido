@@ -1,6 +1,19 @@
 {
   "releases": [
     {
+      "version": "1.2.1",
+      "build": 321,
+      "date": "2026-12-25",
+      "notes": [
+        "Answers and everything else under the drop are always centered, wherever you drag it."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.2.1/Kaido-1.2.1.zip",
+      "size": 16817399,
+      "sha256": "92e4e07f68f5d52eaf6dc4677ebacabd43f758cc9d7b0990a022ce3bac54c42c",
+      "minimumSystem": "26.0",
+      "dmgSize": 15301943
+    },
+    {
       "version": "1.2.0",
       "build": 317,
       "date": "2026-12-25",

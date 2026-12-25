@@ -76,7 +76,9 @@ enum BarPlacement {
     let top = screen.barTop + DesignTokens.Size.barMargin - edge
     let x = min(max(icon.x, area.minX + edge), max(area.minX + edge, area.maxX - edge))
     let y = min(max(icon.y, area.minY + edge), max(area.minY + edge, top))
-    let half = width(on: screen) / 2 + DesignTokens.Space.xs
+    // Only for the buttons that come out on both sides of the icon.
+    let half =
+      radius + DesignTokens.Space.s + 2 * DesignTokens.Size.hitTarget + 2 * DesignTokens.Space.xs
     let side: BarCorner =
       if x - half >= area.minX, x + half <= area.maxX { .topCenter } else {
         x < area.midX ? .topLeft : .topRight
@@ -105,14 +107,16 @@ enum BarPlacement {
     }
   }
 
-  /// The middle of the space the field and the cards take.
+  /// The middle of the space the field and the cards take: under the icon, and near the edge of the display only as far
+  /// beside it as it has to be.
   static func midX(of place: BarPlace, on screen: BarScreen) -> CGFloat {
-    let reach = width(on: screen) / 2 - radius
-    return switch place.side {
-    case .topLeft: place.icon.x + reach
-    case .topCenter: place.icon.x
-    case .topRight: place.icon.x - reach
-    }
+    let left = midX(of: .topLeft, on: screen)
+    return min(max(place.icon.x, left), max(left, midX(of: .topRight, on: screen)))
+  }
+
+  /// How far the icon is beside the middle of that space. Nothing nearly everywhere.
+  static func lean(of place: BarPlace, on screen: BarScreen) -> CGFloat {
+    place.icon.x - midX(of: place, on: screen)
   }
 
   /// The panel with the bar at `place`. It always has the same size, so moving it is only moving it.
@@ -131,13 +135,11 @@ enum BarPlacement {
   }
 
   /// Where the icon is when the panel has this frame. The reverse of `panelFrame(for:on:)`.
-  static func icon(
-    in panel: CGRect, side: BarCorner, opensUp: Bool, on screen: BarScreen
-  ) -> CGPoint {
-    let y =
-      opensUp
-      ? panel.minY + BarMetrics.shadowRoom + radius : panel.maxY - BarMetrics.shadowRoom - radius
-    return place(midX: panel.midX, y: y, side: side, on: screen).icon
+  static func icon(in panel: CGRect, lean: CGFloat, opensUp: Bool) -> CGPoint {
+    CGPoint(
+      x: panel.midX + lean,
+      y: opensUp
+        ? panel.minY + BarMetrics.shadowRoom + radius : panel.maxY - BarMetrics.shadowRoom - radius)
   }
 
   /// What the bar covers. `height` includes the cards.
@@ -202,7 +204,7 @@ struct BarDrag {
     start = origin
   }
 
-  /// The panel's new origin.
+  /// The icon's new place.
   func move(to pointer: CGPoint) -> CGPoint {
     CGPoint(x: start.x + pointer.x - grab.x, y: start.y + pointer.y - grab.y)
   }
