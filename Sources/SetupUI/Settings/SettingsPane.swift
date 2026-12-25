@@ -2,7 +2,8 @@ import WingsuitCore
 
 /// The sections of the Settings window, in the order of the sidebar.
 public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable {
-  case general, engine, speed, voice, style, usage, learning, privacy, shortcuts, updates, about
+  case general, engine, speed, voice, skills, style, usage, learning, privacy, shortcuts, updates,
+    about
   case developer
 
   public var id: String { rawValue }
@@ -13,6 +14,7 @@ public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable
     case .engine: "Engine"
     case .speed: "Speed"
     case .voice: "Voice"
+    case .skills: "Skills"
     case .style: "Writing Style"
     case .usage: "Usage"
     case .learning: "Learning"
@@ -30,6 +32,7 @@ public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable
     case .engine: "cpu"
     case .speed: "gauge.with.dots.needle.67percent"
     case .voice: "waveform"
+    case .skills: "graduationcap"
     case .style: "signature"
     case .usage: "chart.bar"
     case .learning: "brain"
@@ -56,6 +59,7 @@ public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable
       ]
     case .speed: ["model speed", "action speed", "fastest", "deliberate", "balanced", "cursor"]
     case .voice: ["microphone", "speech", "spoken replies", "listen", "talk", "recognition"]
+    case .skills: ["teach", "learn", "instructions", "paste", "how to", "workflow"]
     case .style: ["email", "write", "tone", "persona", "personality", "ghostwrite", "manner"]
     case .developer: ["source", "github", "remix", "steps", "log", "open source"]
     case .usage: ["budget", "cost", "money", "dollars", "week", "spending", "limit"]

@@ -78,3 +78,63 @@ private actor SlowFeed: AudioSource {
     #expect(await !source.isOn)
   }
 }
+
+/// On the phone in another app.
+@Suite(.timeLimit(.minutes(1))) struct CallTests {
+  private func update(_ utterance: Int, _ text: String, isFinal: Bool = true) -> SpeechEvent {
+    .transcript(
+      .init(utterance: utterance, stableText: text, isFinal: isFinal, speechEndedAt: .now()))
+  }
+
+  private func heard(isOnCall: Bool) async throws -> (texts: [String], calls: [Bool]) {
+    let settings = InMemorySettingsStore()
+    settings.update { $0.speechEngine = .system }
+    let voice = VoiceController(
+      settings: settings, source: Feed(), parakeet: nil,
+      system: MockSpeechEngine(script: [
+        update(1, "Hi Mum,", isFinal: false), update(1, "Hi Mum, how are you?"),
+        update(2, "Hey Kaido, never mind,", isFinal: false),
+        update(2, "Hey Kaido, never mind, don't call them."), update(3, "Yes, do it."),
+      ]), synthesizer: MockSpeechSynthesizer(), isOnCall: { isOnCall }, notice: { _ in })
+    let events = voice.events()
+    try await voice.startListening()
+    var (texts, calls): ([String], [Bool]) = ([], [])
+    for await event in events {
+      if case .transcript(let update) = event { texts.append(update.text) }
+      if case .onCall(let isOn) = event { calls.append(isOn) }
+      if event == .listening(false) { break }
+    }
+    return (texts, calls)
+  }
+
+  @Test func onlyWhatHasItsNameInItCounts() async throws {
+    let result = try await heard(isOnCall: true)
+    #expect(result.texts == ["Hey Kaido, never mind,", "Hey Kaido, never mind, don't call them."])
+    #expect(result.calls == [true])
+  }
+
+  @Test func withoutACallEverythingDoes() async throws {
+    let result = try await heard(isOnCall: false)
+    #expect(result.texts.count == 5 && result.calls.isEmpty)
+  }
+
+  /// 26 dB quieter, and the rumble that macOS otherwise takes out is in it.
+  @Test func theBareMicrophoneGetsItsVoiceBack() {
+    func tone(_ frequency: Float, _ level: Float) -> [Float] {
+      (0..<16_000).map { level * sin(2 * .pi * frequency * Float($0) / 16_000) }
+    }
+    func loudness(_ samples: [Float]) -> Float {
+      let end = samples.suffix(8000)
+      return (end.reduce(0) { $0 + $1 * $1 } / Float(end.count)).squareRoot()
+    }
+    let boost = Boost()
+    let voice = tone(500, 0.005)
+    #expect(boost.apply(to: voice) == voice)
+    boost.set(isBare: true)
+    #expect(abs(loudness(boost.apply(to: voice)) / loudness(voice) - 20) < 1)
+    #expect(loudness(boost.apply(to: tone(50, 0.005))) < loudness(voice) * 0.6)
+    #expect(boost.apply(to: tone(500, 0.5)).allSatisfy { abs($0) <= 1 })
+    boost.set(isBare: false)
+    #expect(boost.apply(to: voice) == voice)
+  }
+}

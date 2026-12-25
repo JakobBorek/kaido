@@ -221,6 +221,7 @@ actor TaskRunner {
     recognizedAt = brief.recognizedAt
     if let instruction = brief.instruction {
       draft.messages = [UserMessage(text: instruction, kind: .request)]
+      if let note = settings.skillNote(for: instruction) { draft.note(note) }
     }
     messages = [.init(role: .user, text: brief.request)]
     if let first = brief.commands.first { status = StatusWords.doing(first) }

@@ -50,6 +50,7 @@ struct SettingsView: View {
     case .engine: EnginePane(model: model)
     case .speed: SpeedPane(settings: model.settings)
     case .voice: VoicePane(model: model)
+    case .skills: SkillsPane(settings: model.settings, isSecret: model.services.isSecret)
     case .style: StylePane(model: model.style, settings: model.settings)
     case .developer:
       DeveloperPane(model: model.developer) { model.services.open(model.logs.location) }

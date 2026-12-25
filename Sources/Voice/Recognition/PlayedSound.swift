@@ -1,4 +1,3 @@
-import CoreAudio
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
@@ -54,8 +53,8 @@ final class PlayedSound: Sendable {
 
 /// The sound of all other apps, in place of the loudspeaker in tests.
 protocol PlaybackListening: Sendable {
-  /// Whether another app is making sound right now.
-  var isPlaying: Bool { get }
+  /// What the other apps are doing right now.
+  var apps: OtherApps { get }
   func start(into sound: PlayedSound) async throws
   func stop() async
 }
@@ -71,36 +70,10 @@ final class SystemPlayback: NSObject, PlaybackListening, SCStreamOutput, SCStrea
   private let state = Mutex(State())
   private let queue = DispatchQueue(label: "\(AppIdentity.bundleID).played", qos: .userInteractive)
 
-  var isPlaying: Bool {
-    guard CGPreflightScreenCaptureAccess() else { return false }
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain)
-    let system = AudioObjectID(kAudioObjectSystemObject)
-    var size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else {
-      return false
-    }
-    var all = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-    guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &all) == noErr else {
-      return false
-    }
-    return all.contains { process in
-      Self.value(of: process, kAudioProcessPropertyIsRunningOutput, as: UInt32.self) == 1
-        && Self.value(of: process, kAudioProcessPropertyPID, as: pid_t.self) != getpid()
-    }
-  }
-
-  private static func value<Value: BinaryInteger>(
-    of object: AudioObjectID, _ selector: AudioObjectPropertySelector, as type: Value.Type
-  ) -> Value? {
-    var address = AudioObjectPropertyAddress(
-      mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain)
-    var value = Value.zero
-    var size = UInt32(MemoryLayout<Value>.size)
-    return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
-      ? value : nil
+  var apps: OtherApps {
+    var apps = OtherApps.now()
+    if !CGPreflightScreenCaptureAccess() { apps.isPlaying = false }
+    return apps
   }
 
   func start(into sound: PlayedSound) async throws {
@@ -165,6 +138,7 @@ final class SystemPlayback: NSObject, PlaybackListening, SCStreamOutput, SCStrea
 final class EchoGuard: Sendable {
   private let playback: any PlaybackListening
   private let active = Mutex(false)
+  private let call = Mutex(false)
   /// Nil leaves the volume alone.
   private let ducker: SoundDucker?
   /// How much of what's played comes out of the loudspeaker at this moment.
@@ -189,8 +163,11 @@ final class EchoGuard: Sendable {
 
   /// Somebody speaks, as far as anybody can tell: the music steps back until they've finished.
   func makeRoom(for time: Duration = EchoGuard.speaking) {
-    if isActive { ducker?.lower(for: time) }
+    if isActive, !isOnCall { ducker?.lower(for: time) }
   }
+
+  /// The user is talking to somebody through another app. Nobody turns that person down.
+  var isOnCall: Bool { call.withLock { $0 } }
 
   /// Something plays, and it's being taken out.
   var isActive: Bool { active.withLock { $0 } }
@@ -210,14 +187,23 @@ final class EchoGuard: Sendable {
         if lookedAt.map({ now - $0 > .milliseconds(250) }) ?? true {
           lookedAt = now
           // With something on the ears nothing of it reaches the microphone.
-          isPlaying = playback.isPlaying && isInTheRoom()
+          let apps = playback.apps
+          isPlaying = apps.isPlaying && isInTheRoom()
           if isPlaying { heardAt = now }
+          if apps.isOnCall != isOnCall {
+            call.withLock { $0 = apps.isOnCall }
+            if canceller != nil {
+              if apps.isOnCall { ducker?.endListening() } else { ducker?.beginListening() }
+            }
+          }
         }
         if isPlaying, canceller == nil {
           canceller = EchoCanceller()
           active.withLock { $0 = true }
-          ducker?.beginListening()
-          if now - began < .seconds(2) { ducker?.lower(for: Self.opening) }
+          if !isOnCall {
+            ducker?.beginListening()
+            if now - began < .seconds(2) { ducker?.lower(for: Self.opening) }
+          }
           starting = Task { try? await playback.start(into: sound) }
           Log.voice.notice("The Mac is playing something. It's taken out of what's heard.")
         } else if !isPlaying, canceller != nil, now - heardAt > .seconds(4) {
@@ -256,11 +242,12 @@ final class EchoGuard: Sendable {
             played: played?.map { $0 * loudness }
               ?? [Float](repeating: 0, count: EchoCanceller.hop))
         }
-        if canceller!.mayBeSomebody { ducker?.lower(for: Self.speaking) }
+        if canceller!.mayBeSomebody { makeRoom() }
         output.yield(AudioChunk(samples: cleaned, startedAt: chunk.startedAt))
       }
       output.finish()
       active.withLock { $0 = false }
+      call.withLock { $0 = false }
       if canceller != nil { ducker?.endListening() }
       await starting?.value
       await playback.stop()

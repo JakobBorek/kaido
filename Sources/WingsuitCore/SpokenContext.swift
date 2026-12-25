@@ -10,6 +10,8 @@ public struct SpokenContext: Sendable, Equatable {
   public var isAnswering = false
   /// A text is being dictated. A pause is for thinking, and buttons are only words.
   public var isDictating = false
+  /// The user explains something longer, such as a skill, and may take their time.
+  public var isExplaining = false
   /// What can be pressed, as it's written on the screen.
   public var buttons: [String]
   /// Words on the screen that are in no dictionary: people, products, files.

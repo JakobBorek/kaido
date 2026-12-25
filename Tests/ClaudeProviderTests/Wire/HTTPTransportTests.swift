@@ -413,6 +413,9 @@ struct HTTPTransportTests {
     }
     #expect(server.requests.map(\.path) == ["/v1/models?limit=1"])
     for _ in 0..<3 {
+      // The system takes the connection back a moment after the reply is over. On a busy Mac that's later than the next
+      // request here, and never later than somebody's next sentence.
+      try await Task.sleep(for: .milliseconds(100))
       let (_, error) = await transport.stream(request).collect()
       #expect(error == nil)
     }

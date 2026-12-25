@@ -90,6 +90,8 @@ struct Endpoint {
     let words = words(in: text).map { $0.lowercased() }
     if !words.isEmpty, words.allSatisfy(emergencies.contains) { return .milliseconds(350) }
     if trailsOff || Self.trailsOff(text) { return .milliseconds(2500) }
+    // Whoever explains a skill thinks between the sentences.
+    if SkillRequest.mayBegin(text) { return .milliseconds(2000) }
     // The recognizer hears from the melody whether a sentence is over. Somebody who goes on after all is
     // still heard: it's added to the same task.
     if words.count >= 3 {

@@ -14,4 +14,15 @@ import Testing
     "We flew to Cairo", "Kaido is an app", "Hey, did you see Kaido?",
   ])
   func staysClosed(_ text: String) { #expect(!WakePhrase.opens(text)) }
+
+  @Test(arguments: [
+    "Hey Kaido, actually never mind, don't call them anymore.", "Kaido, stop", "No, Kaido, hang up",
+    "Hang up, Kaido.",
+  ])
+  func onThePhoneItsNameCounts(_ text: String) { #expect(WakePhrase.addresses(text)) }
+
+  @Test(arguments: [
+    "Hi Mum, how are you?", "Stop", "Yes, approve it", "I'll open Safari later", "",
+  ])
+  func theRestIsForSomebodyElse(_ text: String) { #expect(!WakePhrase.addresses(text)) }
 }

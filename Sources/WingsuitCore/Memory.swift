@@ -68,7 +68,7 @@ public enum MemoryRequest: Sendable, Hashable {
   }
 
   /// Drops "Hey", the app's name and the comma after it from the start.
-  private static func withoutAddress(_ text: String) -> String {
+  static func withoutAddress(_ text: String) -> String {
     let start = text.lowercased()
     for greeting in ["hey ", "ok ", "okay ", ""] {
       for name in AppIdentity.spokenNames where start.hasPrefix(greeting + name) {
@@ -119,6 +119,7 @@ extension WingsuitSettings {
         "What the user asked you to remember, in their own words (\"I\" and \"my\" mean the user):\n"
           + memories.map { "- \($0.text)" }.joined(separator: "\n"))
     }
+    if let skills = skillInstructions { parts.append(skills) }
     let manner = manner.trimmingCharacters(in: .whitespacesAndNewlines)
     if !manner.isEmpty { parts.append("How the user wants you to talk to them:\n\(manner)") }
     if let style = writingStyle.instructions { parts.append(style) }

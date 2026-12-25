@@ -100,6 +100,11 @@ enum SettingsGallery {
       try? await Task.sleep(for: .milliseconds(200))
     },
     scene("settings-engine-first", .engine, services: firstVersion()),
+    scene(
+      "settings-skills-taught", .skills, size: tall,
+      services: GallerySamples.services { settings in
+        for skill in samples { _ = settings.apply(.learn(name: skill.name, text: skill.text)) }
+      }),
     scene("settings-style-learned", .style, size: tall) { model in
       for text in [
         "hey Mia!! dinner was SO good, thank you. next time i'm cooking",
@@ -155,7 +160,26 @@ enum SettingsGallery {
     GalleryScene(id: "settings-instructions-empty") {
       sheet(InstructionsEditor(settings: SettingsMirror(SampleSettings(WingsuitSettings()))))
     },
+    GalleryScene(id: "settings-skill-edit") {
+      sheet(SkillEditor(settings: instructions, skill: samples[0]))
+    },
+    GalleryScene(id: "settings-skill-new") {
+      sheet(SkillEditor(settings: instructions, skill: Skill(name: "", text: "")))
+    },
     GalleryScene(id: "settings-learning-consent") { sheet(LearningConsent {}) },
+  ]
+
+  private static let samples = [
+    Skill(
+      name: "Subway Surfers coach",
+      text:
+        "Teach me while I play.\n1. Say which lane is free, early and in one word: left, middle, right.\n2. Tell me when to jump and when to roll.\n3. After each round, name the one thing I should do better."
+    ),
+    Skill(
+      name: "Weekly report",
+      text:
+        "Open Numbers, copy the totals of this week and write them to Anna in two friendly sentences."
+    ),
   ]
 
   private static var instructions: SettingsMirror {

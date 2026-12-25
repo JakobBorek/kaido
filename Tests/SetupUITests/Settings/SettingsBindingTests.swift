@@ -69,7 +69,8 @@ import WingsuitMocks
   @Test func theSidebarHasTheSectionsOfTheDesign() {
     #expect(
       SettingsPane.allCases.map(\.title) == [
-        "General", "Engine", "Speed", "Voice", "Writing Style", "Usage", "Learning", "Privacy",
+        "General", "Engine", "Speed", "Voice", "Skills", "Writing Style", "Usage", "Learning",
+        "Privacy",
         "Shortcuts", "Updates", "About", "Developer",
       ])
   }

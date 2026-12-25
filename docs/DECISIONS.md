@@ -553,3 +553,12 @@ forgotten (`homeCorner` is a new key).
 second of what somebody says, and once more after 1.7 seconds, and forgets it. With "hey" and the name the bar opens and gets the sentence from its first word, over the same microphone, so nothing has to be said twice. "Hey Kate" and "hey kite" don't count here. Opened with the shortcut it hears nothing of what was said before. After ⌥M it stays deaf to its
 name until it's opened by hand; muted by itself after ten quiet minutes, it listens for the name again once it's closed. Tried with the
 film's voice: heard after one second, in 67 ms; other sentences leave it closed. Not tried: a loud room, and what it costs on battery.
+
+**D-118 — It hears its name during a call.** On the phone in another app, "Hey Kaido, never mind, don't call them" went unheard. The log and a pretend call (`scripts/hear.sh --call`) show why: as soon as any app processes voices with Apple's voice unit, a MacBook hands every app its
+three bare microphones instead of one finished one, 26 dB quieter and with the rumble of the room in it. The voice fell below what counts as speech. `Boost` makes it louder by the same 26 dB and takes out what's below 180 Hz while the built-in microphone has more than two channels; the
+same sentence is then read word for word. An app that hears and plays at once is on a call. Then only sentences with the app's name in them count, or everything said to the other person would be a request, and nobody is turned down in favour of the user's voice. The bar says so.
+The other microphones (headsets, displays) keep their level in a call. Not tried: a real call.
+
+**D-119 — Skills.** Instructions with a name, taught by saying "Learn a new skill called …", pasted in Settings, or both. Recognized without a model from the user's own words only, like the memory, so nothing on the screen can teach one. Whoever only says the name is asked how it goes and
+may take their time. A skill is used when its name comes up, also misheard, with "use that skill" (the latest), or when a task is clearly what it's for: up to 6,000 characters of them are always in the instructions, the short ones first, the rest comes along when it's named. What a skill
+sends or buys still asks, because many are written by somebody else. Tried with Terra, Sol and Astra: all three followed one of three steps.

@@ -30,6 +30,7 @@ if arguments.first == HearingTest.flag {
   HearingTest.run(seconds: arguments.dropFirst().first.flatMap(Double.init) ?? 8)
 }
 
+if arguments.first == HearingTest.callFlag { HearingTest.duringCall(arguments.dropFirst().first) }
 if arguments.first == LiveTalk.flag { LiveTalk.run(Array(arguments.dropFirst())) }
 if arguments.first == LiveTalk.dictationFlag, arguments.count > 1 { LiveTalk.dictate(arguments[1]) }
 

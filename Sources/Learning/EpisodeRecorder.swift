@@ -16,6 +16,15 @@ public final class EpisodeRecorder: EpisodeRecording, ExampleRetrieving {
     var startedAt = Date()
     var steps: Demonstration
     var app: AppInfo?
+    /// What was said, until everything done before it has been seen. Looking at the screen takes longer than listening.
+    var words: [(text: String, at: MonotonicTime)] = []
+
+    mutating func addWords(saidBefore time: MonotonicTime? = nil) {
+      while let next = words.first, time.map({ next.at < $0 }) ?? true {
+        steps.add(words: next.text)
+        words.removeFirst()
+      }
+    }
   }
 
   static let most = 200
@@ -87,12 +96,16 @@ public final class EpisodeRecorder: EpisodeRecording, ExampleRetrieving {
     default: break
     }
     session.withLock { [scene] session in
+      session?.addWords(saidBefore: input.at)
       session?.steps.add(input, scene)
       if session?.app == nil, !Demonstration.isPrivate(scene) { session?.app = scene.app }
     }
   }
 
-  public func note(_ words: String) async { session.withLock { $0?.steps.add(words: words) } }
+  public func note(_ words: String) async {
+    let now = MonotonicTime.now()
+    session.withLock { $0?.words.append((words, now)) }
+  }
 
   public func stopDemonstration() async -> EpisodeSummary? {
     watching.withLock { task in
@@ -102,6 +115,7 @@ public final class EpisodeRecorder: EpisodeRecording, ExampleRetrieving {
     guard
       var done = session.withLock({ session in
         defer { session = nil }
+        session?.addWords()
         return session
       })
     else { return nil }

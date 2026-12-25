@@ -142,7 +142,10 @@ func clean(_ microphone: [Float], played: [Float]) -> [Float] {
   private final class Loudspeaker: PlaybackListening {
     let isOn = Mutex(true)
     let sound = Mutex<PlayedSound?>(nil)
-    var isPlaying: Bool { isOn.withLock { $0 } }
+    let isOnCall = Mutex(false)
+    var apps: OtherApps {
+      OtherApps(isPlaying: isOn.withLock { $0 }, isOnCall: isOnCall.withLock { $0 })
+    }
     func start(into sound: PlayedSound) async throws { self.sound.withLock { $0 = sound } }
     func stop() async { sound.withLock { $0 = nil } }
   }

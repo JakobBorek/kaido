@@ -63,12 +63,14 @@ final class PCMConverter: @unchecked Sendable {
     }
   }
 
-  func chunk(_ input: AVAudioPCMBuffer, at time: MonotonicTime) throws -> AudioChunk {
+  func chunk(_ input: AVAudioPCMBuffer, at time: MonotonicTime, boost: Boost? = nil) throws
+    -> AudioChunk
+  {
     let data = try convert(input)
     guard let channel = data.floatChannelData?[0] else { throw VoiceError.noInputDevice }
     let samples = UnsafeBufferPointer(start: channel, count: Int(data.frameLength))
-    return AudioChunk(
-      samples: samples.map { $0.isFinite ? min(1, max(-1, $0)) : 0 }, startedAt: time)
+    let clean = samples.map { $0.isFinite ? min(1, max(-1, $0)) : 0 }
+    return AudioChunk(samples: boost?.apply(to: clean) ?? clean, startedAt: time)
   }
 }
 
@@ -90,6 +92,61 @@ private final class FirstSound: Sendable {
   }
 }
 
+/// Makes up for a microphone that got quieter because another app is on a call, and takes out the rumble of the room that
+/// macOS otherwise removes itself.
+final class Boost: Sendable {
+  /// 26 dB.
+  static let onCall: Float = 20
+  private struct State {
+    var isOn = false
+    var filters = [HighPass(), HighPass()]
+  }
+  private let state = Mutex(State())
+
+  func set(isBare: Bool) {
+    let isNew = state.withLock { state in
+      guard state.isOn != isBare else { return false }
+      state = State(isOn: isBare)
+      return true
+    }
+    guard isNew else { return }
+    Log.voice.notice(
+      "\(isBare ? "Another app is on a call. The microphone is made louder." : "The microphone is as loud as always again.", privacy: .public)"
+    )
+  }
+
+  func apply(to samples: [Float]) -> [Float] {
+    state.withLock { state in
+      guard state.isOn else { return samples }
+      return samples.map { sample in
+        var value = sample * Self.onCall
+        for index in state.filters.indices { value = state.filters[index].next(value) }
+        return min(1, max(-1, value))
+      }
+    }
+  }
+}
+
+/// Lets a voice through and stops what's below it, at 16 kHz.
+struct HighPass {
+  private static let cutoff: Float = 180
+  private static let (b0, b1, a1, a2) = {
+    let w = 2 * Float.pi * cutoff / Float(AudioChunk.sampleRate)
+    let alpha = sin(w) / (2 * 0.7071)
+    let a0 = 1 + alpha
+    return (
+      (1 + cos(w)) / 2 / a0, -(1 + cos(w)) / a0, -2 * cos(w) / a0, (1 - alpha) / a0
+    )
+  }()
+  private var (x1, x2, y1, y2): (Float, Float, Float, Float) = (0, 0, 0, 0)
+
+  mutating func next(_ x: Float) -> Float {
+    let y = Self.b0 * x + Self.b1 * x1 + Self.b0 * x2 - Self.a1 * y1 - Self.a2 * y2
+    (x2, x1, y2, y1) = (x1, x, y1, y)
+    return y
+  }
+}
+
 public actor MicrophoneSource: AudioSource {
   private var engine: AVAudioEngine?
   /// What the tap was made for. The engine can go on as long as that stays the same.
@@ -105,6 +162,8 @@ public actor MicrophoneSource: AudioSource {
     ) throws -> Void
   private let connection: Connection?
   private let retry: [Int]
+  private let boost = Boost()
+  private var check: Task<Void, Never>?
   /// Takes the sound of the speakers out of the recording. macOS needs almost three seconds for it: it builds
   /// a device of its own and stops the engine in the middle. So only when it's needed.
   private let cancelsEcho: @Sendable () -> Bool
@@ -148,6 +207,7 @@ public actor MicrophoneSource: AudioSource {
     guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
       AVCaptureDevice.default(for: .audio) != nil
     else { throw VoiceError.noInputDevice }
+    listenAsLoudAsNeeded()
     let engine = AVAudioEngine()
     let node = engine.inputNode
     guard node.inputFormat(forBus: 0).channelCount > 0 else { throw VoiceError.noInputDevice }
@@ -156,7 +216,7 @@ public actor MicrophoneSource: AudioSource {
     let converter = try PCMConverter(from: input, to: PCMConverter.mono())
     node.installTap(
       onBus: 0, bufferSize: AVAudioFrameCount(input.sampleRate * 0.02),
-      format: input, block: Self.tap(converter, sink, FirstSound(since: opened)))
+      format: input, block: Self.tap(converter, sink, FirstSound(since: opened), boost))
     self.engine = engine
     format = input
     engine.prepare()
@@ -167,14 +227,15 @@ public actor MicrophoneSource: AudioSource {
   }
 
   private nonisolated static func tap(
-    _ converter: PCMConverter, _ sink: AsyncStream<AudioChunk>.Continuation, _ first: FirstSound
+    _ converter: PCMConverter, _ sink: AsyncStream<AudioChunk>.Continuation, _ first: FirstSound,
+    _ boost: Boost
   ) -> AVAudioNodeTapBlock {
     { buffer, time in
       guard buffer.frameLength > 0 else { return }
       first.arrived()
       let start = time.isHostTimeValid ? MonotonicTime(machTicks: time.hostTime) : .now()
       do {
-        let chunk = try converter.chunk(buffer, at: start)
+        let chunk = try converter.chunk(buffer, at: start, boost: boost)
         if !chunk.samples.isEmpty, case .dropped = sink.yield(chunk) { sink.finish() }
       } catch {
         sink.finish()
@@ -182,8 +243,21 @@ public actor MicrophoneSource: AudioSource {
     }
   }
 
+  /// The device tells how it is a moment after it has changed, sometimes later than the engine.
+  private func listenAsLoudAsNeeded() {
+    boost.set(isBare: OtherApps.hasBareMicrophone())
+    check?.cancel()
+    check = Task { [boost] in
+      for delay in [100, 400, 1500, 4000] {
+        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+        boost.set(isBare: OtherApps.hasBareMicrophone())
+      }
+    }
+  }
+
   private func disconnect() {
     generation += 1
+    check?.cancel()
     if let observer { NotificationCenter.default.removeObserver(observer) }
     observer = nil
     engine?.stop()
@@ -196,6 +270,7 @@ public actor MicrophoneSource: AudioSource {
     guard ticket == generation, let output else { return }
     // Mostly the engine only stopped, and everything else is as it was. Starting it again is a matter of
     // milliseconds. Building a new one cost over a second each time.
+    if connection == nil { listenAsLoudAsNeeded() }
     if let engine, let format, engine.inputNode.outputFormat(forBus: 0) == format,
       (try? engine.start()) != nil
     {

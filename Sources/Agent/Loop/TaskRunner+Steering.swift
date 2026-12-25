@@ -13,6 +13,7 @@ extension TaskRunner {
     guard !machine.isEnded, !text.isEmpty else { return }
     draft.messages.append(UserMessage(text: text, kind: kind))
     messages.append(.init(role: .user, text: text))
+    if let note = dependencies.settings.current.skillNote(for: text) { draft.note(note) }
     if let wantsQuestions = Wording.wantsQuestions(text) { asksNothing = !wantsQuestions }
     if kind != .detail {
       repetition.reset()

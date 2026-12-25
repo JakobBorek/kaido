@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "1.4.0",
+      "build": 338,
+      "date": "2026-12-25",
+      "notes": [
+        "Skills: say “Learn a new skill called …” or paste one in Settings, Skills. Then just name it.",
+        "During a call in another app, Kaido still hears you. Say its name first, like “Kaido, never mind”."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.4.0/Kaido-1.4.0.zip",
+      "size": 16927860,
+      "sha256": "6f9a9805c25e0390dc6376e911ebff801732f9c58aee696b8fd99106fa3aa19f",
+      "minimumSystem": "26.0",
+      "dmgSize": 15571575
+    },
+    {
       "version": "1.3.0",
       "build": 333,
       "date": "2026-12-25",

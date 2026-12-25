@@ -71,6 +71,7 @@ package final class SessionAccess: Sendable {
   /// "Watch me do this", "learn from me how to …", "let me show you …": the user wants to show something. Returns
   /// what it's about, which may be nothing yet, or nil when it's something else.
   package static func demonstration(_ text: String) -> String? {
+    guard SkillRequest(text) == nil else { return nil }
     let command = command(text)
     guard
       let phrase = showing.first(where: { phrase in

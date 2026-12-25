@@ -22,6 +22,7 @@ enum LiveTalk {
       var settings = store.current
       settings.customInstructions = ""
       settings.memories = []
+      settings.skills = []
       settings.isLearningEnabled = false
       // Without the model the key stays untouched, so a new build doesn't ask for the password.
       let isAlone = sentences.first == withoutModel

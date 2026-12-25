@@ -89,6 +89,8 @@ public final class ShellState {
   public var budgetNotice: BudgetNotice?
   public var usage = UsageSnapshot()
   public var problem: String?
+  /// The user is on the phone in another app and says the name first.
+  public var isOnCall = false
   /// macOS has a question of its own open, and nothing goes on until the user has answered it.
   public var isWaitingForKeychain = false
 
@@ -142,7 +144,8 @@ public final class ShellState {
         ? "Muted. ⌥M goes on" : "Take your time. Say “\(AppIdentity.name), stop dictating”"
     }
     guard let task = focusedTask, !(task.state.isTerminal && task.id == readTaskID) else {
-      return isListening && !isMuted ? "Listening" : ""
+      guard isListening, !isMuted else { return "" }
+      return isOnCall ? "On a call. Say “\(AppIdentity.name)” first" : "Listening"
     }
     switch task.state {
     case .queued: return "Waiting for another task"
@@ -243,6 +246,7 @@ public final class ShellState {
       self.isListening = isListening
       if !isListening {
         micLevel = 0
+        isOnCall = false
         transcript = nil
       }
     case .muted(let isMuted):
@@ -252,6 +256,7 @@ public final class ShellState {
     case .pitch(let pitch): micPitch = pitch
     // The coordinator opens the bar.
     case .called: break
+    case .onCall(let isOnCall): self.isOnCall = isOnCall
     case .transcript(let update):
       transcript = update
       steadyWords.hear(update)

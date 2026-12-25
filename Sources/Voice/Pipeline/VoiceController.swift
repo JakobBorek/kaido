@@ -42,6 +42,12 @@ public actor VoiceController: VoiceControlling {
   private let own: OwnVoice?
   /// Nil with a source that has no loudspeaker beside it.
   private let echo: EchoGuard?
+  /// Whether the user is on the phone in another app.
+  private let isOnCall: @Sendable () -> Bool
+  private var wasOnCall = false
+  /// The utterance that has the app's name in it.
+  private var addressed: Int?
+  private var calls: Task<Void, Never>?
 
   public init(
     settings: any SettingsStoring, source: (any AudioSource)? = nil,
@@ -50,6 +56,7 @@ public actor VoiceController: VoiceControlling {
     synthesizer: any SpeechSynthesizing = Synthesizer(),
     own: OwnVoice? = nil,
     isCommon: @escaping @MainActor @Sendable (String) -> Bool = { _ in false },
+    isOnCall: (@Sendable () -> Bool)? = nil,
     notice: @escaping @Sendable (String) -> Void = { _ in
       Log.voice.notice("Using installed system speech.")
     }
@@ -65,6 +72,9 @@ public actor VoiceController: VoiceControlling {
     self.own = own
     let lowers: SoundDucker? = settings.current.lowersMusic ? .shared : nil
     echo = source == nil ? EchoGuard(ducker: lowers) : nil
+    // A source of its own is a test or a file, and nobody phones there.
+    let isAlone = source != nil
+    self.isOnCall = isOnCall ?? { !isAlone && OtherApps.now().isOnCall }
     self.notice = notice
   }
 
@@ -74,7 +84,7 @@ public actor VoiceController: VoiceControlling {
 
   public func expect(_ context: SpokenContext) async {
     self.context = context
-    (engine as? ParakeetEngine)?.setDictating(context.isDictating)
+    (engine as? ParakeetEngine)?.setDictating(context.isDictating || context.isExplaining)
   }
 
   public func finishSentence() async { (engine as? ParakeetEngine)?.finishSentence() }
@@ -147,7 +157,7 @@ public actor VoiceController: VoiceControlling {
     if let engine = engine as? ParakeetEngine {
       let settings = settings.current
       engine.hearsOnlyNearVoice = settings.hearsOnlyNearVoice
-      engine.setDictating(context.isDictating)
+      engine.setDictating(context.isDictating || context.isExplaining)
       engine.listenThroughMusic { [echo] in echo?.isActive ?? false }
       engine.ownVoice =
         settings.hearsOnlyOwnVoice
@@ -255,8 +265,9 @@ public actor VoiceController: VoiceControlling {
       let vocabulary = Vocabulary.ofUser(settings.current)
       update.stableText = vocabulary.corrected(update.stableText)
       update.volatileText = vocabulary.corrected(update.volatileText)
+      let isForUs = isAddressed(update)
       update = await understood(update)
-      guard generation == ticket else { return }
+      guard generation == ticket, isForUs else { return }
       if update.isFinal, let end = update.speechEndedAt, update.at >= end {
         // The wait is on purpose. What counts is how late the text is after it.
         let patience =
@@ -267,6 +278,23 @@ public actor VoiceController: VoiceControlling {
       }
       feed.send(.transcript(update))
     }
+  }
+
+  /// On the phone, most of what the user says is for somebody else. What isn't is said with the app's name.
+  private func isAddressed(_ update: TranscriptUpdate) -> Bool {
+    lookForCall()
+    // Dictation was asked for, and is about nothing else.
+    guard wasOnCall, !context.isDictating, addressed != update.utterance else { return true }
+    guard WakePhrase.addresses(update.text) else { return false }
+    addressed = update.utterance
+    return true
+  }
+
+  private func lookForCall() {
+    let now = isOnCall()
+    guard now != wasOnCall else { return }
+    wasOnCall = now
+    feed.send(.onCall(now))
   }
 
   /// Reads the words with the screen in mind. "It prove" with a card open is "Approve", in the box as well.
@@ -324,6 +352,16 @@ public actor VoiceController: VoiceControlling {
     guard value != isListening else { return }
     status.withLock { $0.listening = value }
     feed.send(.listening(value))
+    calls?.cancel()
+    (wasOnCall, addressed) = (false, nil)
+    guard value else { return }
+    // Said on the bar before anybody wonders why it doesn't answer.
+    calls = Task { [weak self] in
+      while !Task.isCancelled {
+        await self?.lookForCall()
+        try? await Task.sleep(for: .seconds(1))
+      }
+    }
   }
 
   private func closeInput() async {

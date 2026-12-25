@@ -19,6 +19,8 @@ actor EngineCore {
   private var isBudgetOpen = false
 
   private let accounts = SerialWork()
+  /// A skill whose text is still to come, and until when.
+  private var awaited: (name: String?, until: MonotonicTime)?
   /// What the user said or typed last, for "no, I said …".
   private var lastWords: String?
   private var quiet: Task<Void, Never>?
@@ -82,6 +84,7 @@ actor EngineCore {
   /// it when it isn't about the memory. When in doubt it isn't, because a correction that gets lost
   /// lets a task go on with the wrong thing. Only the user's own words get here, never the screen's.
   private func remember(_ text: String, during runner: TaskRunner?) async -> String {
+    if await learnSkill(text, during: runner) { return "" }
     if let rest = learnWord(text) { return rest }
     var text = text
     if let request = ModelWish(text), dependencies.safety.containsSecret(text) == nil {
@@ -187,6 +190,43 @@ actor EngineCore {
     }
     dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
     return ""
+  }
+
+  /// "Learn a new skill called …", its text, "forget the … skill". True when that's what the words were.
+  private func learnSkill(_ text: String, during runner: TaskRunner?) async -> Bool {
+    var wish = SkillRequest(text)
+    if let expected = awaited, wish == nil {
+      awaited = nil
+      let isOff = Wording.isStop(text) || Wording.agreement(text) == false
+      // "Open Safari" is no explanation of anything.
+      let isCommand = dependencies.instant.parse(text).map { $0.remainder == nil } ?? false
+      guard clock.now() < expected.until, !isCommand else { return false }
+      if isOff {
+        dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: "Okay, no new skill.")))
+        return true
+      }
+      wish = .learn(name: expected.name, text: text)
+    }
+    guard let wish else { return false }
+    awaited = nil
+    guard dependencies.safety.containsSecret(text) == nil else {
+      dependencies.events.send(
+        .reply(
+          focused ?? TaskID(), Reply(text: "I don't keep passwords, numbers of cards or codes.")))
+      return true
+    }
+    var settings = dependencies.settings.current
+    guard let answer = settings.apply(wish) else { return false }
+    let skills = settings.skills
+    if skills != dependencies.settings.current.skills {
+      dependencies.settings.update { $0.skills = skills }
+      // A running task read its instructions when it began.
+      if case .learn(_, let text) = wish { await runner?.add(text, kind: .detail) }
+    } else if case .learn(let name, "") = wish {
+      awaited = (name, clock.now() + .seconds(180))
+    }
+    dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
+    return true
   }
 
   /// The task that takes the words, or nil for a new one.
@@ -589,6 +629,14 @@ actor EngineCore {
     }
     if update.isFinal, update.text.isEmpty { return await endSpeech() }
     guard !speech.isClosed, !update.text.isEmpty else { return }
+    // A skill is explained in whole sentences. Nothing in it is a command.
+    if speech.started == nil, awaited != nil || SkillRequest.mayBegin(update.text) {
+      guard update.isFinal else { return }
+      if await learnSkill(update.text, during: focused.flatMap { isActive($0) ? runners[$0] : nil })
+      {
+        return await endSpeech()
+      }
+    }
     if update.isFinal, speech.started == nil, Wording.asksToQuit(update.text) {
       speech.isClosed = true
       dependencies.events.send(.quitRequested)

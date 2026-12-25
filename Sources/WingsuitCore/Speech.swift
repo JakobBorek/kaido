@@ -129,6 +129,8 @@ public enum VoiceEvent: Sendable, Hashable {
   case bargeIn
   /// Somebody said "Hey Kaido" while the app wasn't listening to anything else.
   case called
+  /// The user talks to somebody else through another app, so only what has the app's name in it counts.
+  case onCall(Bool)
   case failed(VoiceError)
 }
 
