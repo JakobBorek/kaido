@@ -6,7 +6,7 @@ rm -rf build/site; mkdir -p build/site
 # Only these, by name: other programs leave notes in the folder.
 rsync -a --exclude '.*' site/{index.html,style.css,script.js,vercel.json,assets,updates} build/site/
 python3 - <<'PY'
-import datetime, html, json, pathlib, re, subprocess
+import datetime, hashlib, html, json, pathlib, re, subprocess
 repo = re.search(r'source = URL\(string: "([^"]+)"\)', pathlib.Path("Sources/WingsuitCore/Environment.swift").read_text()).group(1)
 orb = re.search(r'<path d="(M 236\.0[^"]+)"', pathlib.Path("assets/AppIcon.svg").read_text()).group(1)
 releases = sorted(json.loads(pathlib.Path("site/updates/releases.json").read_text())["releases"], key=lambda r: -r["build"])
@@ -25,6 +25,14 @@ for name, value in {
 }.items():
     text = text.replace("{{" + name + "}}", value)
 assert "{{" not in text, "something isn't filled in"
-page.write_text(text)
+# Every file has its content in its address. Browsers keep what they have, and somebody saw a picture of weeks ago.
+site = page.parent
+def stamped(name):
+    return f"{name}?{hashlib.sha256((site / name).read_bytes()).hexdigest()[:10]}"
+def stamp(text):
+    return re.sub(r'(?<=["(/])((?:assets/[\w./-]+|style\.css|script\.js))(?=[")])', lambda m: stamped(m.group(1)), text)
+style = site / "style.css"
+style.write_text(stamp(style.read_text()))
+page.write_text(stamp(text))
 PY
 say "The website is in build/site"
