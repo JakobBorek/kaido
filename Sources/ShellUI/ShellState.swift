@@ -250,6 +250,8 @@ public final class ShellState {
       if isMuted { micLevel = 0 }
     case .level(let level): micLevel = isMuted ? 0 : level
     case .pitch(let pitch): micPitch = pitch
+    // The coordinator opens the bar.
+    case .called: break
     case .transcript(let update):
       transcript = update
       steadyWords.hear(update)

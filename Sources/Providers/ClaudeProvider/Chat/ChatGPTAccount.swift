@@ -29,6 +29,8 @@ public actor ChatGPTAccount: PlanAccount {
   }
 
   typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
+  /// Shared by all tasks, so each finds a line that's already open.
+  nonisolated let lines = ResponsesLines()
   private let file: URL
   private let transport: Transport
   private var record: Record
@@ -279,6 +281,7 @@ public actor ChatGPTAccount: PlanAccount {
   }
 
   public func signOut() async {
+    await lines.close()
     if let refresh = record.refreshToken, let client = record.clientID {
       _ = try? await send(
         ["token": refresh, "token_type_hint": "refresh_token", "client_id": client],

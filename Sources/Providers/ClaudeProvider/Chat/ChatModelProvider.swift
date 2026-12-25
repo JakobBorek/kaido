@@ -12,6 +12,9 @@ public final class ChatModelProvider: ModelProvider {
   private let key: String?
   /// Set when the user's ChatGPT plan pays.
   private let account: ChatGPTAccount?
+  /// Where a line can be kept open. Nil asks with a request each time.
+  private let line: URL?
+  private let isFast: Bool
   private let session: URLSession
   private let retries: ReplyRetries
   private let habits = Mutex(Habits())
@@ -51,17 +54,21 @@ public final class ChatModelProvider: ModelProvider {
   }
 
   /// With the user's ChatGPT plan instead of a key.
-  public convenience init(endpoint: CustomEndpoint, account: ChatGPTAccount) {
-    self.init(endpoint: endpoint, key: nil, account: account)
+  public convenience init(endpoint: CustomEndpoint, account: ChatGPTAccount, isFast: Bool = true) {
+    self.init(
+      endpoint: endpoint, key: nil, account: account,
+      line: URL(string: "wss://api.openai.com/v1/responses"), isFast: isFast)
   }
 
   init(
-    endpoint: CustomEndpoint, key: String?, account: ChatGPTAccount? = nil,
-    retries: ReplyRetries = ReplyRetries()
+    endpoint: CustomEndpoint, key: String?, account: ChatGPTAccount? = nil, line: URL? = nil,
+    isFast: Bool = false, retries: ReplyRetries = ReplyRetries()
   ) {
     self.endpoint = endpoint
     self.key = key
     self.account = account
+    self.line = line
+    self.isFast = isFast
     self.retries = retries
     descriptor = ProviderDescriptor(
       id: ChatMessages.providerID, engine: .custom, displayName: endpoint.name,
@@ -102,6 +109,14 @@ public final class ChatModelProvider: ModelProvider {
     } catch { throw ProviderError.network(error.localizedDescription) }
   }
 
+  /// Opens the line and has the instructions and tools read, while the user is still talking. Costs nothing.
+  public func readAhead(_ request: ModelRequest) async throws -> UsageEvent? {
+    guard let account, let line else { return nil }
+    let asked = body(request, ChatMessages.all(for: request))
+    await account.lines.prepare(asked, at: line, token: try await account.token())
+    return nil
+  }
+
   public func availableModels() async throws -> [ModelInfo] {
     [ModelInfo(id: endpoint.model, displayName: endpoint.model)]
   }
@@ -140,7 +155,8 @@ public final class ChatModelProvider: ModelProvider {
     var failures = 0
     while true {
       try Task.checkCancellation()
-      let body = body(request, messages)
+      let asked = body(request, messages)
+      let body = asked.serialized()
       var reply = ChatReply(model: model(request.modelOverride), turn: request.turn)
       let pictures = Self.pictures(in: messages)
       func spent() -> TokenUsage {
@@ -148,7 +164,7 @@ public final class ChatModelProvider: ModelProvider {
       }
       let failure: ProviderError
       do {
-        try await receive(body) { chunk throws(ProviderError) in
+        try await receive(asked, body) { chunk throws(ProviderError) in
           for event in try reply.ingest(chunk) { deliver(event) }
         }
         for event in reply.end() { deliver(event) }
@@ -181,7 +197,7 @@ public final class ChatModelProvider: ModelProvider {
     }
   }
 
-  private func body(_ request: ModelRequest, _ messages: [JSONValue]) -> Data {
+  private func body(_ request: ModelRequest, _ messages: [JSONValue]) -> JSONValue {
     let habits = habits.withLock { $0 }
     var object: [String: JSONValue] = [
       "model": .string(model(request.modelOverride)), "messages": .array(messages), "stream": true,
@@ -194,7 +210,7 @@ public final class ChatModelProvider: ModelProvider {
     if habits.takesUsage { object["stream_options"] = .object(["include_usage": true]) }
     if habits.takesEffort { object["reasoning_effort"] = .string(request.effort.rawValue) }
     let chat = JSONValue.object(object)
-    return (account == nil ? chat : ResponsesShape.body(chat)).serialized()
+    return account == nil ? chat : ResponsesShape.body(chat, isFast: isFast)
   }
 
   private static func pictures(in messages: [JSONValue]) -> (count: Int, bytes: Int) {
@@ -215,6 +231,28 @@ public final class ChatModelProvider: ModelProvider {
       request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
     }
     return request
+  }
+
+  /// Over the open line if there is one, and otherwise with a request.
+  private func receive(
+    _ asked: JSONValue, _ body: Data, _ take: (JSONValue) throws(ProviderError) -> Void
+  ) async throws {
+    guard let account, let line else { return try await receive(body, take) }
+    do {
+      var reader = ResponsesReader()
+      var isFinished = false
+      for try await event in try await account.lines.ask(asked, at: line, token: account.token()) {
+        if let failure = ResponsesShape.failure(event, status: 200) { throw failure }
+        guard let chunk = reader.chunk(event) else { continue }
+        try take(chunk)
+        if chunk["choices"]?[0]?["finish_reason"]?.stringValue != nil { isFinished = true }
+      }
+      try Task.checkCancellation()
+      guard isFinished else { throw ProviderError.streamInterrupted("The reply ended early.") }
+    } catch is ResponsesLines.Unavailable {
+      Log.provider.notice("no open line, asking with a request")
+      try await receive(body, take)
+    }
   }
 
   private func receive(

@@ -19,8 +19,8 @@ import Testing
   @Test func everyModelSaysHowQuickItIs() {
     #expect(
       onPlan().modelChoices.map(\.label) == [
-        "GPT-6.1 Terra (fastest, 4.0 s)", "GPT-6.2 Sol (smarter, 4.2 s)",
-        "GPT-6.3 Astra (smartest, 5.3 s)",
+        "GPT-6.1 Terra (fastest, 2.9 s)", "GPT-6.2 Sol (smarter, 3.1 s)",
+        "GPT-6.3 Astra (smartest, 4.2 s)",
       ])
     #expect(
       WingsuitSettings().modelChoices.map(\.label) == [

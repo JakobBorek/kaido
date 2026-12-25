@@ -540,3 +540,16 @@ comes where the rocket leaves the screen. Four new lines by the same voice, 2.1 
 **D-114 — A yes to its own question is the approval.** Tried with the real models in the practice window: "Check on my coding agents" was right at once, but after "Yes, but keep a backup" a card asked again, because only words such as "send" or "reply" counted as an
 order (D-047). Now a request that begins with a yes covers one message or answer if what the app said last left a decision open (`Wording.isYes`, `asksForDecision`). A yes that nothing led up to, the second message, buying, deleting, and everything
 after a page tried to give orders still ask.
+
+**D-115 — Half the time per task on the ChatGPT plan.** "It's very slow … reduce input lag to the least." Measured on the same tasks at the same moment, all three causes were ours. (1) Every step was a request of its own: OpenAI says nothing for 0.6 to 1.3 seconds then,
+and got the whole conversation with every picture again. Now a line stays open (`ResponsesLines`, WebSocket mode): it opens with the bar, has the instructions and tools read ahead (`generate: false`), and each step sends only what's new (`previous_response_id`). One more line is always ready for
+the next task; a request is the way out when there's no line. (2) The connection that was warmed up belonged to a provider nobody used: each task made its own. The lines belong to the account now. (3) `service_tier: "priority"` writes three times as fast; it's "Fast mode" in
+Settings, on, and uses more of the plan. Tried without gain: less thinking (`none`), `ultrafast`, `fast` (refused). A short task takes 2.9 seconds on the mean instead of 4.0 to 4.5 with Terra, 3.1 with Sol, 4.2 with Astra; 45 of 45 right.
+
+**D-116 — It always opens at the top centre.** It opened wherever it had been dragged last, which was the left. Now it opens at one place, the top centre unless Settings say left or right, and what's dragged stays only until it's closed. Older saved places are
+forgotten (`homeCorner` is a new key).
+
+**D-117 — "Hey Kaido".** Off until somebody turns it on in Settings, Voice, because the microphone is on all the time then and macOS shows its dot. While the app is closed, unlocked and not muted, `NameWatch` keeps the last four seconds of sound in memory, has Parakeet read the first
+second of what somebody says, and once more after 1.7 seconds, and forgets it. With "hey" and the name the bar opens and gets the sentence from its first word, over the same microphone, so nothing has to be said twice. "Hey Kate" and "hey kite" don't count here. Opened with the shortcut it hears nothing of what was said before. After ⌥M it stays deaf to its
+name until it's opened by hand; muted by itself after ten quiet minutes, it listens for the name again once it's closed. Tried with the
+film's voice: heard after one second, in 67 ms; other sentences leave it closed. Not tried: a loud room, and what it costs on battery.

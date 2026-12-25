@@ -70,7 +70,7 @@ struct SoundFileTests {
   }
 
   /// One channel at 16 kHz, as from the microphone.
-  private static func samples(_ url: URL) throws -> [Float] {
+  static func samples(_ url: URL) throws -> [Float] {
     let file = try AVAudioFile(forReading: url)
     let whole = try #require(
       AVAudioPCMBuffer(

@@ -74,6 +74,7 @@ enum HearingTest {
     var last = MonotonicTime.now()
     for await event in events {
       switch event {
+      case .called: print("called by name")
       case .level(let level):
         loudest = max(loudest, level)
         guard MonotonicTime.now() - last > .milliseconds(400) else { continue }

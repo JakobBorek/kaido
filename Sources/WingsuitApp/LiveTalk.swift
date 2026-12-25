@@ -56,13 +56,17 @@ enum LiveTalk {
     exit(0)
   }
 
+  private static let account = ChatGPTAccount()
+
   /// What the user has chosen in Settings.
   private static func chosen(
     _ settings: WingsuitSettings, _ store: UserDefaultsSettingsStore
   ) -> any ModelProvider {
     if settings.engine == .custom, let endpoint = settings.customEndpoint, endpoint.usesPlan == true
     {
-      return ChatModelProvider(endpoint: endpoint, account: ChatGPTAccount())
+      return ChatModelProvider(
+        endpoint: endpoint, account: account,
+        isFast: ProcessInfo.processInfo.environment["KAIDO_SLOW"] == nil)
     }
     return ClaudeModelProvider(secrets: KeychainStore(), settings: store)
   }

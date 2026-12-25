@@ -17,7 +17,7 @@ import WingsuitCore
     #expect(item.title == "Model: Automatic" && !item.isHidden)
     #expect(
       item.submenu?.items.map(\.title) == [
-        "Automatic", "", "GPT-6.1 Terra (fastest, 4.0 s)", "GPT-6.2 Sol (smarter, 4.2 s)",
+        "Automatic", "", "GPT-6.1 Terra (fastest, 2.9 s)", "GPT-6.2 Sol (smarter, 3.1 s)",
       ])
 
     settings.chosenModel = "gpt-6.2-sol"

@@ -104,6 +104,11 @@ public final class MockVoice: VoiceControlling {
     broadcaster.send(.listening(false))
   }
 
+  public let waitsForName = Locked(false)
+  public func listenForName(_ isOn: Bool) async { waitsForName.value = isOn }
+  /// Somebody says "Hey Kaido".
+  public func call() { broadcaster.send(.called) }
+
   public func setMuted(_ muted: Bool) async {
     self.muted.value = muted
     broadcaster.send(.muted(muted))

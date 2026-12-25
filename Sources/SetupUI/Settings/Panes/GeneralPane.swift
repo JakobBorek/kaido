@@ -4,17 +4,6 @@ import WingsuitCore
 struct GeneralPane: View {
   @Bindable var model: SettingsModel
 
-  /// A corner, or nil for the spot the bar was dragged to.
-  private var position: Binding<BarCorner?> {
-    Binding {
-      model.settings.values.barSpot == nil ? model.settings.values.barCorner : nil
-    } set: { corner in
-      guard let corner else { return }
-      model.settings.set(\.barCorner, to: corner)
-      model.settings.set(\.barSpot, to: nil)
-    }
-  }
-
   var body: some View {
     let settings = model.settings
     Form {
@@ -23,14 +12,13 @@ struct GeneralPane: View {
           ShortcutRecorder(model: model.shortcut)
         }
         ShortcutProblem(model: model.shortcut)
-        Picker(selection: position) {
-          if settings.values.barSpot != nil { Text("Where you put it").tag(BarCorner?.none) }
-          Text("Top left").tag(BarCorner?.some(.topLeft))
-          Text("Top center").tag(BarCorner?.some(.topCenter))
-          Text("Top right").tag(BarCorner?.some(.topRight))
+        Picker(selection: settings.binding(\.homeCorner)) {
+          Text("Top left").tag(BarCorner.topLeft)
+          Text("Top center").tag(BarCorner.topCenter)
+          Text("Top right").tag(BarCorner.topRight)
         } label: {
-          Text("Position on screen")
-          Text("Or drag it anywhere")
+          Text("Opens at")
+          Text("You can drag it anywhere. It opens here again next time")
         }
       }
       Section {

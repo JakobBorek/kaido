@@ -69,7 +69,7 @@ enum ResponsesShape {
     ]
   }
 
-  static func body(_ chat: JSONValue) -> JSONValue {
+  static func body(_ chat: JSONValue, isFast: Bool = false) -> JSONValue {
     var object: [String: JSONValue] = [
       "model": chat["model"] ?? .null, "stream": true, "store": false, "parallel_tool_calls": true,
       "include": .array(["reasoning.encrypted_content"]),
@@ -103,6 +103,8 @@ enum ResponsesShape {
       object["instructions"] = .string(instructions.joined(separator: "\n\n"))
     }
     if let effort = chat["reasoning_effort"] { object["reasoning"] = ["effort": effort] }
+    // Answers sooner and writes three times as fast. It uses the plan up faster.
+    if isFast { object["service_tier"] = "priority" }
     var tools = (chat["tools"]?.arrayValue ?? []).compactMap { tool -> JSONValue? in
       guard var function = tool["function"]?.objectValue else { return nil }
       function["type"] = "function"
@@ -327,6 +329,8 @@ struct ResponsesReader {
 extension ResponsesShape {
   /// What went wrong, in words for the user. Before a reply begins it's the body of an answer, afterwards an event.
   static func failure(_ body: JSONValue?, status: Int) -> ProviderError? {
+    // Over an open line the event says what would have been the status.
+    let status = body?["status"]?.intValue ?? status
     let error = body?["response"]?["error"] ?? body?["error"]
     let code = error?["code"]?.stringValue ?? body?["code"]?.stringValue ?? ""
     switch code {

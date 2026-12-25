@@ -226,7 +226,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           throw ProviderError.missingCredential
         }
         if endpoint.usesPlan == true {
-          return ChatModelProvider(endpoint: endpoint, account: chatGPT)
+          return ChatModelProvider(
+            endpoint: endpoint, account: chatGPT, isFast: settings.current.usesFastPlan)
         }
         return try ChatModelProvider(endpoint: endpoint, secrets: secrets)
       })

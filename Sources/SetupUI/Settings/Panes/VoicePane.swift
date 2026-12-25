@@ -22,6 +22,12 @@ struct VoicePane: View {
         Text("Listen when \(AppIdentity.name) opens")
         Text("You can always switch with ⌘D")
       }
+      Toggle(isOn: settings.binding(\.listensForName)) {
+        Text("Open with “Hey \(AppIdentity.name)”")
+        Text(
+          "The microphone stays on for this, so macOS shows its orange dot. What it hears stays in this Mac’s memory for a few seconds and is never saved or sent. Parakeet only"
+        )
+      }
       Toggle(isOn: settings.binding(\.spokenReplies)) {
         Text("Speak replies")
         Text("Start talking and \(AppIdentity.name) stops to listen")

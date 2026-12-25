@@ -24,7 +24,7 @@ import WingsuitMocks
   }
 
   @Test func everyControlChangesExactlyItsOwnField() {
-    check(\.barCorner, .topRight)
+    check(\.homeCorner, .topRight)
     check(\.showsDockIcon, false)
     check(\.sounds, false)
     check(\.keepsSessionLogs, true)

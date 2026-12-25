@@ -63,6 +63,9 @@ struct Endpoint {
     }
   }
 
+  /// Ready for the next sentence, with the noise of the room as it is.
+  mutating func rest() { (started, lastVoice, onset) = (nil, nil, 0) }
+
   /// Whether the user has said what they wanted to say. Text is recognized at once either way. This
   /// only decides when Wingsuit may start.
   func isComplete(

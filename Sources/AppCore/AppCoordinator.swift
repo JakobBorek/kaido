@@ -40,6 +40,10 @@ public final class AppCoordinator {
   }
   public let state: ShellState
   let dependencies: AgentDependencies
+  private var home = BarCorner.topCenter
+  private var listensForName = false
+  /// Muted by itself after a long silence.
+  private var wentQuiet = false
   let agent: any AgentControlling
   let hotkeys: any HotkeyRegistering
   let learning: any LearningTraining
@@ -131,8 +135,6 @@ public final class AppCoordinator {
     LaunchTrace.reached("session")
     windows.install(actions: actions)
     if openingBar {
-      state.corner = dependencies.settings.current.barCorner
-      state.spot = dependencies.settings.current.barSpot
       openBar()
       LaunchTrace.reached("bar opened")
     }
@@ -162,8 +164,11 @@ public final class AppCoordinator {
   }
 
   func applySettings(_ settings: WingsuitSettings) {
-    state.corner = settings.barCorner
-    state.spot = settings.barSpot
+    // Chosen in Settings, it moves there at once.
+    if settings.homeCorner != home || !state.isVisible {
+      (state.corner, state.spot) = (settings.homeCorner, nil)
+    }
+    home = settings.homeCorner
     state.showsOwnWords = settings.showsOwnWords
     windows.showDockIcon(settings.showsDockIcon)
     if settings.shortcut != registeredShortcut {
@@ -187,6 +192,10 @@ public final class AppCoordinator {
       Task { [learning] in await learning.pause() }
     }
     accessChanged()
+    if settings.listensForName != listensForName, !state.isVisible {
+      listensForName = settings.listensForName
+      setListening(false)
+    }
   }
 
   public func shortcut(at time: MonotonicTime = .now()) {
@@ -228,6 +237,10 @@ public final class AppCoordinator {
 
   private func show(_ mode: InputMode) {
     state.inputMode = budgetBlocksInput ? .typing : mode
+    // Always in the same place, wherever it was dragged the last time.
+    if !state.isVisible {
+      (state.corner, state.spot) = (dependencies.settings.current.homeCorner, nil)
+    }
     windows.showBar()
     guard state.isVisible else { return }
     do { try hotkeys.register(KeyCombo(keyCode: 2, modifiers: .command), for: .toggleVoice) } catch
@@ -270,6 +283,7 @@ public final class AppCoordinator {
     } else {
       interruptions.remove(interruption)
       accessChanged()
+      if dependencies.settings.current.listensForName, !state.isVisible { setListening(false) }
     }
   }
 
@@ -313,7 +327,7 @@ public final class AppCoordinator {
   /// Serialize start and stop. A delayed permission response cannot reopen a hidden mic.
   func setListening(_ enabled: Bool) {
     wantsVoice = enabled
-    if enabled { state.isMuted = false }
+    if enabled { (state.isMuted, wentQuiet) = (false, false) }
     voiceGeneration += 1
     let generation = voiceGeneration
     let previous = voiceWork
@@ -326,7 +340,12 @@ public final class AppCoordinator {
     voiceWork = Task { [weak self] in
       await previous?.value
       guard let self, self.voiceGeneration == generation else { return }
-      guard enabled && self.canListen else { return await voice.stopListening() }
+      guard enabled && self.canListen else {
+        await voice.stopListening()
+        // Off after a long silence isn't "don't listen to me". ⌥M is.
+        if !enabled, self.wentQuiet, voice.isMuted { await voice.setMuted(false) }
+        return await voice.listenForName(self.waitsForName)
+      }
       do {
         if voice.isMuted { await voice.setMuted(false) }
         guard self.voiceGeneration == generation, self.canListen else { return }
@@ -350,6 +369,17 @@ public final class AppCoordinator {
     }
   }
 
+  /// Closed, but there when it's called.
+  var waitsForName: Bool {
+    dependencies.settings.current.listensForName && canWork && !state.isVisible && !wantsVoice
+  }
+
+  /// Somebody said "Hey Kaido".
+  func called() {
+    guard waitsForName else { return }
+    show(.voice)
+  }
+
   var canListen: Bool {
     wantsVoice && isSessionActive && hasMicrophone && state.isVisible && state.inputMode == .voice
       && !budgetBlocksInput
@@ -363,7 +393,10 @@ public final class AppCoordinator {
       while true {
         do { try await Task.sleep(for: quietLimit) } catch { return }
         guard let self, self.canListen, !self.state.isMuted else { return }
-        if self.state.tasks.allSatisfy({ $0.state.isTerminal }) { return self.mute() }
+        if self.state.tasks.allSatisfy({ $0.state.isTerminal }) {
+          self.mute()
+          return self.wentQuiet = true
+        }
       }
     }
   }
@@ -379,6 +412,7 @@ public final class AppCoordinator {
     guard canListen else { return }
     let muted = !state.isMuted
     state.isMuted = muted
+    wentQuiet = false
     dependencies.session.listen(!muted)
     if !muted { heardSomething() }
     let previous = voiceWork

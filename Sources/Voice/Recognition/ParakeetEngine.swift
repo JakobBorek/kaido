@@ -6,7 +6,12 @@ import WingsuitCore
 
 /// Calling prepare directly from setup opts in to installing the pinned speech files.
 /// Ordinary listening uses prepareInstalled, which never makes a network request.
-public actor ParakeetEngine: SpeechEngine {
+/// Quick enough to look at the beginning of every sentence.
+protocol WordReading: Sendable {
+  func words(in samples: [Float]) async -> String?
+}
+
+public actor ParakeetEngine: SpeechEngine, WordReading {
   public nonisolated let info = SpeechEngineInfo(
     kind: .parakeet, displayName: "Parakeet", downloadMegabytes: 635)
   private let assets: SpeechAssets
@@ -109,6 +114,12 @@ public actor ParakeetEngine: SpeechEngine {
     let local = models
     models = nil
     await local?.manager.cleanup()
+  }
+
+  /// The words in a short piece of sound, without a session. Nil when the recognizer isn't there.
+  func words(in samples: [Float]) async -> String? {
+    guard let models, !samples.isEmpty else { return nil }
+    return try? await models.decode(samples).text
   }
 
   public nonisolated func transcribe(

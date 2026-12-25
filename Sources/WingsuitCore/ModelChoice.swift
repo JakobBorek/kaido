@@ -23,10 +23,10 @@ public struct ModelChoice: Sendable, Hashable, Identifiable {
     (families.joined() + ["luna"]).first { id.lowercased().contains($0) }
   }
 
-  /// Seconds for a short task, such as sending a message: the mean of 20 on 25 December 2026 in the practice window, all
+  /// Seconds for a short task, such as sending a message: the mean of 15 on 25 December 2026, in fast mode, in the practice window, all
   /// models at the same moment. What nobody has measured gets words.
   private static let seconds = [
-    "gpt-6.1-terra": "4.0", "gpt-6.2-sol": "4.2", "gpt-6.3-astra": "5.3",
+    "gpt-6.1-terra": "2.9", "gpt-6.2-sol": "3.1", "gpt-6.3-astra": "4.2",
   ]
 
   private static func pace(of id: String) -> String {

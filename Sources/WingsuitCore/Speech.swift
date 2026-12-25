@@ -127,6 +127,8 @@ public enum VoiceEvent: Sendable, Hashable {
   case speaking(Bool)
   /// The user talked over a spoken reply, which has been stopped.
   case bargeIn
+  /// Somebody said "Hey Kaido" while the app wasn't listening to anything else.
+  case called
   case failed(VoiceError)
 }
 
@@ -159,6 +161,9 @@ public protocol VoiceControlling: Sendable {
   func startListening() async throws
   func stopListening() async
 
+  /// Waits for "Hey Kaido" while nothing else is listened to. Everything heard meanwhile stays in memory for a few seconds.
+  func listenForName(_ isOn: Bool) async
+
   /// Keeps the session but drops audio. Nothing is recorded or recognized while muted.
   func setMuted(_ muted: Bool) async
 
@@ -176,4 +181,8 @@ public protocol VoiceControlling: Sendable {
   /// Speaks a reply. Returns at once when spoken replies are off.
   func speak(_ text: String) async
   func stopSpeaking() async
+}
+
+extension VoiceControlling {
+  public func listenForName(_ isOn: Bool) async {}
 }

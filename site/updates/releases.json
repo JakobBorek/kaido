@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "1.3.0",
+      "build": 333,
+      "date": "2026-12-25",
+      "notes": [
+        "Much faster on a ChatGPT plan: short tasks take about 3 seconds instead of 4 to 5.",
+        "Say “Hey Kaido” and it opens, without the shortcut. Turn it on in Settings, Voice.",
+        "It always opens at the top center. Drag it anywhere while it's open."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.3.0/Kaido-1.3.0.zip",
+      "size": 16858514,
+      "sha256": "05f815b9dd36e330323513dbbd160c0cf40fce3d0a7767100edf4f5e4c09fd28",
+      "minimumSystem": "26.0",
+      "dmgSize": 15343143
+    },
+    {
       "version": "1.2.2",
       "build": 326,
       "date": "2026-12-25",

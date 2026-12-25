@@ -56,6 +56,7 @@ extension AppCoordinator {
   }
 
   func receive(_ event: AgentEvent) {
+    if case .voice(.called) = event { return called() }
     if case .voice(let voice) = event {
       switch voice {
       case .listening(true), .muted(false), .speechStarted, .transcript, .speaking: heardSomething()

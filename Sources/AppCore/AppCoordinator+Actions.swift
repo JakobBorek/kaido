@@ -43,12 +43,6 @@ extension AppCoordinator {
       self.state.budgetNotice = nil
       Task { await self.agent.resolveBudgetPause(continuing: continuing) }
     }
-    actions.moved = { [weak self] corner, spot in
-      self?.dependencies.settings.update {
-        $0.barCorner = corner
-        $0.barSpot = spot
-      }
-    }
     actions.correct = { [weak self] in self?.correct($0, into: $1) }
     actions.typeInstead = { [weak self] in self?.typeInstead() }
     actions.draftFocusChanged = { [weak self] hasDraft in

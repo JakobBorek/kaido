@@ -19,6 +19,16 @@ struct SpeedPane: View {
       } footer: {
         Explanation(LocalizedStringKey(modelExplanation))
       }
+      if settings.values.engine == .custom, settings.values.customEndpoint?.usesPlan == true {
+        Section {
+          Toggle(isOn: settings.binding(\.usesFastPlan)) {
+            Text("Fast mode")
+            Text(
+              "\(ChatGPTPlan.name) answers sooner and writes faster. It uses more of your plan’s limit"
+            )
+          }
+        }
+      }
       if settings.values.engine == .claude {
         Section {
           Toggle(isOn: settings.binding(\.drawsWithBetterModel)) {

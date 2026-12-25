@@ -114,10 +114,51 @@ private final class Rig {
     #expect(rig.keys.registered.isEmpty)
   }
 
+  @Test func itOpensWhereItBelongsWhereverItWasDragged() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    #expect(rig.state.corner == .topCenter && rig.state.spot == nil)
+    (rig.state.corner, rig.state.spot) = (.topLeft, BarSpot(x: 0.1, y: 0.7))
+    rig.app.applySettings(rig.dependencies.settings.current)
+    #expect(rig.state.spot != nil, "it stays where it was dragged while it's open")
+    rig.app.minimize()
+    rig.app.openBar()
+    #expect(rig.state.corner == .topCenter && rig.state.spot == nil)
+    await rig.app.shutdown()
+  }
+
+  @Test func heyKaidoOpensItOnlyForWhoWantsThat() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.dependencies.events.send(.voice(.called))
+    // Once what came after it has arrived, it has been heard, too.
+    rig.dependencies.events.send(.voice(.muted(true)))
+    await rig.wait { rig.state.isMuted }
+    rig.dependencies.events.send(.voice(.muted(false)))
+    await rig.wait { !rig.state.isMuted }
+    #expect(!rig.state.isVisible && !rig.voice.waitsForName.value)
+
+    rig.dependencies.settings.update { $0.listensForName = true }
+    await rig.wait { rig.voice.waitsForName.value }
+    rig.dependencies.events.send(.voice(.called))
+    await rig.wait { rig.state.isVisible && rig.voice.isListening }
+    rig.app.minimize()
+    await rig.wait { !rig.voice.isListening && rig.voice.waitsForName.value }
+    // Nobody is listened to behind a locked screen.
+    rig.app.set(.screenLocked, active: true)
+    await rig.wait { !rig.voice.waitsForName.value }
+    rig.app.set(.screenLocked, active: false)
+    await rig.wait { rig.voice.waitsForName.value }
+    rig.dependencies.settings.update { $0.listensForName = false }
+    await rig.wait { !rig.voice.waitsForName.value }
+    await rig.app.shutdown()
+  }
+
   /// The start is slow as soon as anything slips in front of the first window.
   @Test func theBarComesBeforeEverythingItDoesNotNeed() async {
     let rig = Rig()
-    rig.dependencies.settings.update { $0.barCorner = .topRight }
+    rig.dependencies.settings.update { $0.homeCorner = .topRight }
     var shortcuts: [HotkeyAction]?
     var corner: BarCorner?
     rig.windows.shown = {
@@ -162,6 +203,28 @@ private final class Rig {
     await rig.wait { rig.state.tasks.contains { !$0.state.isTerminal } }
     try await Task.sleep(for: .milliseconds(500))
     #expect(!rig.voice.isMuted && !rig.state.isMuted)
+    await rig.app.shutdown()
+  }
+
+  /// Closed after a long silence it can be called again, closed after ⌥M it can't.
+  @Test func onlyMutingByHandKeepsTheNameUnheard() async {
+    let rig = Rig()
+    rig.dependencies.settings.update { $0.listensForName = true }
+    rig.app.quietLimit = .milliseconds(100)
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isMuted }
+    rig.app.minimize()
+    await rig.wait { rig.voice.waitsForName.value && !rig.voice.isMuted }
+
+    rig.app.quietLimit = .seconds(600)
+    rig.app.openBar()
+    await rig.wait { rig.state.isListening }
+    rig.app.mute()
+    await rig.wait { rig.voice.isMuted }
+    rig.app.minimize()
+    await rig.wait { !rig.voice.isListening && rig.voice.waitsForName.value }
+    #expect(rig.voice.isMuted)
     await rig.app.shutdown()
   }
 

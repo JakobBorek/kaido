@@ -48,7 +48,7 @@ fi
 named="$({
   grep -rni 'skydive' Sources assets Support
   grep -rni 'chatgpt' Sources assets Support | grep -vE \
-    '/(PlanAccount|ChatGPTAccount|ResponsesShape|ChatModelProvider|PlanModel|PlanFields|ModelWish|SetupServices|Settings|EnginePane|EndpointModel|AppDelegate|LiveTalk|TaskRunner\+Steering|StepPage|StepButtons)\.swift:'
+    '/(PlanAccount|ChatGPTAccount|ResponsesShape|ChatModelProvider|PlanModel|PlanFields|ModelWish|SetupServices|Settings|EnginePane|SpeedPane|EndpointModel|AppDelegate|LiveTalk|TaskRunner\+Steering|StepPage|StepButtons)\.swift:'
 } 2>/dev/null | cut -c1-160 || true)"
 [[ -z "$named" ]] || fail "names that must not ship:"$'\n'"$named"
 

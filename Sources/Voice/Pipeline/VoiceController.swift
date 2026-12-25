@@ -35,6 +35,8 @@ public actor VoiceController: VoiceControlling {
   private var onset = Interruption()
   private var finalSeen = false
   private var recovering = false
+  private var watch: NameWatch?
+  private var wantsName = false
   private var context = SpokenContext()
   private let isCommon: @MainActor @Sendable (String) -> Bool
   private let own: OwnVoice?
@@ -153,7 +155,13 @@ public actor VoiceController: VoiceControlling {
           settings.voiceProfile.map { (own, $0) }
         } : nil
     }
-    let start = Task { [source] in try await source.start() }
+    // Called by its name, the app hears the sentence from its first word on, over the microphone that's open already.
+    let called = watch
+    watch = nil
+    let start = Task { [source] in
+      if let called { return called.handOver() }
+      return try await source.start()
+    }
     opening = start
     let raw = try await start.value
     let audio = echo?.clean(raw) ?? raw
@@ -333,6 +341,45 @@ public actor VoiceController: VoiceControlling {
     opening = nil
     closing = drain
     await drain.value
+  }
+
+  // MARK: Hey Kaido
+
+  public func listenForName(_ isOn: Bool) async {
+    wantsName = isOn
+    guard isOn else {
+      guard let watch else { return }
+      self.watch = nil
+      watch.stop()
+      // Unless the app itself listens by now.
+      if !requested { await source.stop() }
+      return
+    }
+    guard watch == nil, !requested, !isMuted else { return }
+    await closing?.value
+    try? await prepare()
+    // Only the recognizer on this Mac is quick enough to look at every beginning of a sentence.
+    guard wantsName, watch == nil, !requested, let engine = engine as? any WordReading,
+      let sound = try? await source.start()
+    else { return }
+    guard wantsName, watch == nil, !requested else {
+      // Switched off or locked while the microphone was starting.
+      if watch == nil, !requested { await source.stop() }
+      return
+    }
+    let watch = NameWatch()
+    self.watch = watch
+    watch.start(
+      sound, read: { await engine.words(in: $0) }, called: { [feed] in feed.send(.called) },
+      ended: { [weak self] in await self?.watchEnded(watch) })
+  }
+
+  /// The microphone went away, such as with headphones that were put in their case.
+  private func watchEnded(_ ended: NameWatch) async {
+    guard watch === ended else { return }
+    watch = nil
+    try? await Task.sleep(for: .seconds(2))
+    if wantsName { await listenForName(true) }
   }
 
   public func stopListening() async {

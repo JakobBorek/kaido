@@ -92,6 +92,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   /// ID from `models.lock`. Nil means its default.
   public var localModel: String?
   public var customEndpoint: CustomEndpoint?
+  /// Quicker replies on a ChatGPT plan, for more of its limit.
+  public var usesFastPlan = true
   /// Pictures come from a stronger Claude model than everything else.
   public var drawsWithBetterModel = true
   public var customInstructions = ""
@@ -107,6 +109,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   /// Names and words speech recognition can't know, oldest first.
   public var vocabulary: [VocabularyWord] = []
   public var voiceOnStart = true
+  /// "Hey Kaido" opens it. The microphone is on all the time then, so nobody gets it without asking.
+  public var listensForName = false
   public var spokenReplies = false
   public var speechEngine = SpeechEngineKind.parakeet
   /// Turns what the Mac plays down while the user speaks.
@@ -127,9 +131,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var isLearningEnabled = false
   /// Shows what the user said or dictated above the answer. Off: only what the app does and says.
   public var showsOwnWords = false
-  public var barCorner = BarCorner.topCenter
-  /// Goes before `barCorner`.
-  public var barSpot: BarSpot?
+  /// Where it opens, every time. Dragged away, it stays there until it's closed.
+  public var homeCorner = BarCorner.topCenter
   /// The colour the user asked for in words. Nil means marker red.
   public var annotationColor: AnnotationColor?
   /// Asks the website once a day whether there's a newer version.
@@ -175,6 +178,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     memories = read(.memories, defaults.memories)
     vocabulary = read(.vocabulary, defaults.vocabulary)
     voiceOnStart = read(.voiceOnStart, defaults.voiceOnStart)
+    listensForName = read(.listensForName, defaults.listensForName)
+    usesFastPlan = read(.usesFastPlan, defaults.usesFastPlan)
     spokenReplies = read(.spokenReplies, defaults.spokenReplies)
     speechEngine = read(.speechEngine, defaults.speechEngine)
     lowersMusic = read(.lowersMusic, defaults.lowersMusic)
@@ -188,8 +193,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     keepsSessionLogs = read(.keepsSessionLogs, defaults.keepsSessionLogs)
     isLearningEnabled = read(.isLearningEnabled, defaults.isLearningEnabled)
     showsOwnWords = read(.showsOwnWords, defaults.showsOwnWords)
-    barCorner = read(.barCorner, defaults.barCorner)
-    barSpot = (try? values.decodeIfPresent(BarSpot.self, forKey: .barSpot)) ?? nil
+    homeCorner = read(.homeCorner, defaults.homeCorner)
     annotationColor =
       (try? values.decodeIfPresent(AnnotationColor.self, forKey: .annotationColor)) ?? nil
     checksForUpdates = read(.checksForUpdates, defaults.checksForUpdates)
