@@ -48,8 +48,10 @@ public enum PracticeRun {
   /// Steps that need the user's own click. No test may give it.
   private static let consequential: Set<String> = ["send", "buy", "delete", "empty"]
 
+  /// `provider` is a real model that has to find its own way. Without one, a stand-in knows the steps.
   public static func run(
-    _ tasks: [FixtureTask], watcher: @Sendable () -> any ChangeWatching, picture: URL? = nil
+    _ tasks: [FixtureTask], watcher: @Sendable () -> any ChangeWatching, picture: URL? = nil,
+    provider: (any ModelProvider)? = nil
   ) async -> [Outcome] {
     let controller = FixtureController(automated: true)
     controller.show()
@@ -61,7 +63,7 @@ public enum PracticeRun {
     let remains = Remains()
     var early = 0.0
     for task in tasks {
-      let outcome = await run(task, controller, screen, watcher(), remains)
+      let outcome = await run(task, controller, screen, watcher(), remains, provider)
       print(
         "\(outcome.isRight ? "PASS" : "FAIL") \(outcome.task)"
           + "\(outcome.stoppedAtReview ? " (stopped at the review)" : "")"
@@ -89,14 +91,15 @@ public enum PracticeRun {
 
   private static func run(
     _ task: FixtureTask, _ controller: FixtureController, _ screen: PracticeScreen,
-    _ watcher: any ChangeWatching, _ remains: Remains
+    _ watcher: any ChangeWatching, _ remains: Remains, _ provider: (any ModelProvider)?
   ) async -> Outcome {
     controller.reset(to: task.scenario)
     let model = PracticeModel(task)
     let reviewer = MockReviewer(.cancel)
-    let (parts, sheets) = assemble(
+    var (parts, sheets) = assemble(
       controller, screen, watcher, reviewer, FixtureActuator(controller), MockTakeoverMonitor()
     ) { model.reply(to: $0) }
+    if let provider { parts.provider = { _ in provider } }
     defer { NotificationCenter.default.removeObserver(sheets) }
 
     let events = parts.events.subscribe()
@@ -106,7 +109,7 @@ public enum PracticeRun {
     let start = MonotonicTime.now()
     let log = Task { await collect(events) }
     let limit = Task {
-      try await Task.sleep(for: .seconds(12))
+      try await Task.sleep(for: .seconds(provider == nil ? 12 : 75))
       await engine.stop(nil, cause: .quit)
       log.cancel()
     }

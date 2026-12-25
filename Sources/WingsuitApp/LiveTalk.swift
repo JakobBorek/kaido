@@ -40,13 +40,26 @@ enum LiveTalk {
         settings.engine = .custom
         sentences.removeFirst(2)
       }
+      // `--endpoint http://127.0.0.1:1234/v1 NAME`: a server on this Mac, to try a model before it's offered.
+      var trial: (any ModelProvider)?
+      if sentences.first == "--endpoint", sentences.count > 2, let base = URL(string: sentences[1])
+      {
+        let endpoint = CustomEndpoint(baseURL: base, model: sentences[2], contextTokens: 16_000)
+        settings.customEndpoint = endpoint
+        settings.engine = sentences[2].hasPrefix("small") ? .local : .custom
+        // With "small" in front of the name it's asked the way the app asks its own small models.
+        trial =
+          sentences[2].hasPrefix("small")
+          ? ChatModelProvider(onThisMac: sentences[2], name: sentences[2]) { (base, nil) }
+          : try? ChatModelProvider(endpoint: endpoint, secrets: Borrowed(key: nil, base: base))
+        sentences.removeFirst(3)
+      }
       let provider: (any ModelProvider)? =
-        isAlone
-        ? nil
-        : isPlain ? plainClaude() : chosen(settings, store)
+        trial ?? (isAlone ? nil : isPlain ? plainClaude() : chosen(settings, store))
       // The app's own tools, but only those that stay inside the practice window.
       await PracticeTalk.run(
         isAlone || isPlain ? Array(sentences.dropFirst()) : sentences, provider: provider,
+        backup: settings.onBackupPlan.map { chosen($0, store) },
         watcher: EvidenceWatcher(), settings: settings
       ) { parts in
         AgentTools.all(parts).filter { ["ax_press", "ax_set_value"].contains($0.definition.name) }

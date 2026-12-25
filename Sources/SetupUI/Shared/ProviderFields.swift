@@ -4,13 +4,17 @@ import WingsuitCore
 /// Company, key, model and price. In Settings and in the first launch.
 struct ProviderFields: View {
   @Bindable var endpoint: EndpointModel
+  /// Who it is has been chosen already.
+  var isFixed = false
   @Environment(\.openSetupLink) private var open
 
   var body: some View {
-    Picker("Provider", selection: $endpoint.service) {
-      ForEach(ModelService.all) { Text($0.name).tag(ModelService?.some($0)) }
-      Divider()
-      Text("Another address").tag(ModelService?.none)
+    if !isFixed {
+      Picker("Provider", selection: $endpoint.service) {
+        ForEach(ModelService.all) { Text($0.name).tag(ModelService?.some($0)) }
+        Divider()
+        Text("Another address").tag(ModelService?.none)
+      }
     }
     if endpoint.service == nil {
       TextField("Address", text: $endpoint.address, prompt: Text("localhost:1234"))

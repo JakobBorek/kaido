@@ -537,21 +537,25 @@ actor EngineCore {
     case .pauseAndAsk:
       isBudgetOpen = true
       await dependencies.voice.stopListening()
-      for runner in paidRunners() { await runner.pause(.budget) }
+      for runner in await paidRunners() { await runner.pause(.budget) }
     case .exhausted:
       isBudgetOpen = false
       await dependencies.voice.stopListening()
-      for runner in paidRunners() { await runner.stop(.budgetExhausted) }
+      for runner in await paidRunners() { await runner.stop(.budgetExhausted) }
     }
   }
 
-  private func paidRunners() -> [TaskRunner] {
-    order.compactMap { runners[$0] }.filter { $0.isPaid && isActive($0.id) }
+  private func paidRunners() async -> [TaskRunner] {
+    var paid: [TaskRunner] = []
+    for runner in order.compactMap({ runners[$0] }) where isActive(runner.id) {
+      if await runner.isPaid { paid.append(runner) }
+    }
+    return paid
   }
 
   func resolveBudgetPause(continuing: Bool) async {
     isBudgetOpen = false
-    for runner in paidRunners() {
+    for runner in await paidRunners() {
       if continuing {
         await runner.budgetResolved()
       } else if case .paused(.budget) = await runner.state {

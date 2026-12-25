@@ -60,7 +60,10 @@ import WingsuitMocks
 
   @Test func searchFindsPanesByWhatIsInThem() {
     #expect(SettingsPane.allCases.filter { $0.matches("budget") } == [.usage])
-    #expect(SettingsPane.allCases.filter { $0.matches("api key") } == [.engine])
+    #expect(SettingsPane.allCases.filter { $0.matches("api key") } == [.models])
+    #expect(SettingsPane.allCases.filter { $0.matches("skills") } == [.teach])
+    #expect(SettingsPane.allCases.filter { $0.matches("updates") } == [.about])
+    #expect(SettingsPane.allCases.filter { $0.matches("action speed") } == [.general])
     #expect(SettingsPane.allCases.filter { $0.matches("DOCK") } == [.general])
     #expect(SettingsPane.allCases.filter { $0.matches("qqq") }.isEmpty)
     #expect(SettingsPane.allCases.allSatisfy { $0.matches($0.title) })
@@ -69,9 +72,7 @@ import WingsuitMocks
   @Test func theSidebarHasTheSectionsOfTheDesign() {
     #expect(
       SettingsPane.allCases.map(\.title) == [
-        "General", "Engine", "Speed", "Voice", "Skills", "Writing Style", "Usage", "Learning",
-        "Privacy",
-        "Shortcuts", "Updates", "About", "Developer",
+        "AI Models", "Teach Kaido", "Voice", "General", "Usage", "Privacy", "About", "Developer",
       ])
   }
 
@@ -101,7 +102,7 @@ import WingsuitMocks
   }
 
   @Test func everyCreditHasALicenseAndALink() {
-    #expect(Credit.all.count == 8)
+    #expect(Credit.all.count == 6)
     #expect(Credit.all.allSatisfy { !$0.license.isEmpty && $0.url.scheme == "https" })
   }
 }

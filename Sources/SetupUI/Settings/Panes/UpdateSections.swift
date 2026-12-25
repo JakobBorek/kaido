@@ -1,13 +1,15 @@
 import SwiftUI
 import WingsuitCore
 
-struct UpdatesPane: View {
+/// The version, the newest one, and all others.
+struct UpdateSections: View {
   let model: UpdatesModel
   let settings: SettingsMirror
   @State private var goingBack: Release?
+  @State private var showsAll = false
 
   var body: some View {
-    Form {
+    Group {
       Section {
         SettingRow(title, detail: detail) {
           if case .installing(_, let progress) = model.phase {
@@ -31,8 +33,10 @@ struct UpdatesPane: View {
         )
       }
       if !model.releases.isEmpty {
-        Section("All versions") {
-          ForEach(model.releases) { release in row(release) }
+        Section {
+          DisclosureGroup("All versions", isExpanded: $showsAll) {
+            ForEach(model.releases) { release in row(release) }
+          }
         }
       }
     }

@@ -14,8 +14,9 @@ import WingsuitMocks
 public enum PracticeTalk {
   /// Without a provider a stand-in only says that it was asked, which shows what needs no model.
   public static func run(
-    _ sentences: [String], provider: (any ModelProvider)?, watcher: any ChangeWatching,
-    settings: WingsuitSettings, tools: (AgentDependencies) -> [any AgentTool]
+    _ sentences: [String], provider: (any ModelProvider)?, backup: (any ModelProvider)? = nil,
+    watcher: any ChangeWatching, settings: WingsuitSettings,
+    tools: (AgentDependencies) -> [any AgentTool]
   ) async {
     let controller = FixtureController(automated: true)
     controller.show()
@@ -31,7 +32,7 @@ public enum PracticeTalk {
       settings: settings
     ) { _ in .done("I asked the model.") }
     defer { NotificationCenter.default.removeObserver(sheets) }
-    if let provider { parts.provider = { _ in provider } }
+    if let provider { parts.provider = { $0 == .custom ? backup ?? provider : provider } }
     parts.tools = tools(parts)
     let engine = AgentEngine(dependencies: parts)
     let events = parts.events.subscribe()

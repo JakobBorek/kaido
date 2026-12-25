@@ -46,20 +46,15 @@ struct SettingsView: View {
 
   @ViewBuilder private var detail: some View {
     switch model.pane {
-    case .general: GeneralPane(model: model)
-    case .engine: EnginePane(model: model)
-    case .speed: SpeedPane(settings: model.settings)
+    case .models: ModelsPane(model: model)
+    case .teach: TeachPane(model: model)
     case .voice: VoicePane(model: model)
-    case .skills: SkillsPane(settings: model.settings, isSecret: model.services.isSecret)
-    case .style: StylePane(model: model.style, settings: model.settings)
+    case .general: GeneralPane(model: model)
+    case .usage: UsagePane(usage: model.usage, isPaid: model.settings.values.isPaid)
+    case .privacy: PrivacyPane(model: model)
+    case .about: AboutPane(model: model)
     case .developer:
       DeveloperPane(model: model.developer) { model.services.open(model.logs.location) }
-    case .usage: UsagePane(usage: model.usage, isPaid: model.settings.values.isPaid)
-    case .learning: LearningPane(learning: model.learning, settings: model.settings)
-    case .privacy: PrivacyPane(model: model)
-    case .shortcuts: ShortcutsPane(shortcut: model.shortcut)
-    case .updates: UpdatesPane(model: model.updates, settings: model.settings)
-    case .about: AboutPane(settings: model.settings)
     }
   }
 }

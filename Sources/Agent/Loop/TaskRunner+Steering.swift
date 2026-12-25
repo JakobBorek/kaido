@@ -358,6 +358,16 @@ extension TaskRunner {
     case .modelUnavailable where isPicture && modelOverride == ModelDefaults.drawing:
       // Not every key has every model. That mustn't cost the user their picture.
       return offerOtherModel(after: nil)
+    case .billing(let message) where engine == .claude:
+      Log.agent.error("Claude's account can't pay: \(message, privacy: .public)")
+      if let settings = dependencies.settings.current.onBackupPlan, environment.outage.hasBackup {
+        return goOnWithPlan(settings)
+      }
+    case .missingCredential where isOnBackup, .invalidCredential where isOnBackup:
+      environment.outage.backupFailed()
+      let message = ProblemWords.describe(.billing(""))
+      events.send(.problem(id, message))
+      return pause(.connection(message))
     default: break
     }
     let message = ProblemWords.describe(error)
@@ -445,12 +455,20 @@ extension AXEvent {
 
 /// Provider errors in plain words, with what to do about them.
 enum ProblemWords {
+  static let backup =
+    "Claude’s account can’t pay for this right now, so \(ChatGPTPlan.name) does it."
+
   static func describe(_ error: ProviderError) -> String {
     switch error {
     case .missingCredential: "Add your API key or sign in, in Settings, then press Continue."
     case .invalidCredential:
       "Your API key or sign-in doesn't work. Check it in Settings, then press Continue."
     case .billing(let message) where message.contains(ChatGPTPlan.name): message
+    case .billing(let message) where message.lowercased().contains("usage limits"):
+      "Your API account has reached the spending limit that's set for it. Raise it on their website"
+        + (message.firstMatch(of: /regain access on (\d{4}-\d{2}-\d{2})/).map {
+          ", or wait until \($0.1)."
+        } ?? ".")
     case .billing:
       "Your account with the model's provider has no credit left. Add some on their website."
     case .rateLimited: "Too many requests from your account. Try again shortly."

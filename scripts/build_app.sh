@@ -33,6 +33,7 @@ done
 cp assets/AppIcon.icns assets/MenuBarIcon.png assets/MenuBarIcon@2x.png "$app/Contents/Resources/"
 [[ -f config/models.lock ]] && cp config/models.lock "$app/Contents/Resources/"
 [[ -d Support/Trainer ]] && cp -R Support/Trainer "$app/Contents/Resources/Trainer"
+cp -R Support/Licenses "$app/Contents/Resources/Licenses"
 # Local model runtimes, staged by the LocalProvider scripts.
 if [[ -d build/runtime ]]; then
   cp -R build/runtime/. "$app/Contents/Helpers/"

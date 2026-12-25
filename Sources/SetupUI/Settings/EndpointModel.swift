@@ -76,8 +76,10 @@ final class EndpointModel {
   var outputPrice = ""
   private(set) var check = Check.idle
   private(set) var problem: SetupProblem?
-  /// The host the saved key belongs to.
+  /// The saved keys, each with the host it belongs to.
   private var stored: String?
+  /// The provider these fields are about. Nil while a new one is added.
+  private var original: URL?
 
   @ObservationIgnored private let settings: SettingsMirror
   @ObservationIgnored private let secrets: any SecretStoring
@@ -89,6 +91,7 @@ final class EndpointModel {
     self.secrets = secrets
     self.tester = tester
     let saved = Self.own(settings)
+    original = saved?.baseURL
     service = saved.map { ModelService.at($0.baseURL) } ?? ModelService.all.first
     address = saved?.baseURL.absoluteString ?? service?.baseURL.absoluteString ?? ""
     modelName = saved?.model ?? ""
@@ -96,9 +99,35 @@ final class EndpointModel {
   }
 
   var isConfigured: Bool { saved != nil }
+  /// Where the saved provider is.
+  var savedURL: URL? { saved?.baseURL }
+
+  /// Fills the fields with a provider the user has, to change it.
+  func edit(_ provider: CustomEndpoint) {
+    original = provider.baseURL
+    service = ModelService.at(provider.baseURL)
+    address = provider.baseURL.absoluteString
+    modelName = provider.model
+    finishOpening(provider.price)
+  }
+
+  /// Empties them for a new one. Without a service the user types the address.
+  func add(_ service: ModelService?, address: String = "") {
+    original = nil
+    self.service = service
+    self.address = service?.baseURL.absoluteString ?? address
+    modelName = ""
+    finishOpening(nil)
+  }
+
+  private func finishOpening(_ price: ModelPrice?) {
+    generation += 1
+    (keyDraft, check, problem) = ("", .idle, nil)
+    show(price)
+  }
 
   /// What was saved here. A ChatGPT plan has fields of its own.
-  private var saved: CustomEndpoint? { Self.own(settings) }
+  private var saved: CustomEndpoint? { original.flatMap(settings.values.provider(at:)) }
   private static func own(_ settings: SettingsMirror) -> CustomEndpoint? {
     settings.values.customEndpoint.flatMap { $0.usesPlan == true ? nil : $0 }
   }
@@ -184,7 +213,7 @@ final class EndpointModel {
       problem = nil
     }
     guard problem == nil else { return false }
-    let packed = key.map { BoundKey.pack($0, for: url) }
+    let packed = BoundKey.setting(key, for: url, in: stored)
     if packed != stored {
       let secrets = secrets
       let saved = await Task.detached {
@@ -206,27 +235,39 @@ final class EndpointModel {
     check = found
     problem = nil
     let old = saved
-    settings.set(
-      \.customEndpoint,
-      to: CustomEndpoint(
-        baseURL: url, model: model, price: price,
-        contextTokens: context
-          ?? (old?.baseURL == url && old?.model == model ? old?.contextTokens : nil)))
+    let provider = CustomEndpoint(
+      baseURL: url, model: model, price: price,
+      contextTokens: context
+        ?? (old?.baseURL == url && old?.model == model ? old?.contextTokens : nil))
+    settings.change { [original] settings in
+      let isNew = original == nil
+      // Another address is another provider.
+      if let original, original != url { settings.forget(.provider(original)) }
+      settings.save(provider, using: isNew || settings.customEndpoint == nil)
+    }
+    original = url
     return true
   }
 
   func remove() async {
     let secrets = secrets
-    await Task.detached { try? secrets.delete(.customEndpointKey) }.value
-    stored = nil
+    let place = original ?? url
+    let left = place.flatMap { BoundKey.setting(nil, for: $0, in: stored) }
+    await Task.detached {
+      if let left {
+        try? secrets.save(left, as: .customEndpointKey)
+      } else {
+        try? secrets.delete(.customEndpointKey)
+      }
+    }.value
+    stored = left
     keyDraft = ""
     modelName = ""
     (inputPrice, outputPrice) = ("", "")
     if service == nil { address = "" }
     problem = nil
-    // The store itself: the mirror may not know yet that it was chosen a moment ago.
-    if settings.store.current.engine == .custom { settings.set(\.engine, to: .claude) }
-    settings.set(\.customEndpoint, to: nil)
+    if let place { settings.change { $0.forget(.provider(place)) } }
+    original = nil
   }
 
   // MARK: Prices

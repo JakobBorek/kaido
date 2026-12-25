@@ -17,6 +17,7 @@ struct LoopEnvironment: Sendable {
   let overlay: OverlayPort
   let board = TaskBoard()
   let inputLog = InputLog()
+  let outage = Outage()
   let tools: [String: any AgentTool]
   /// The tools the model hears about, in the catalog's order.
   let catalog: [ToolDefinition]
@@ -47,6 +48,12 @@ struct LoopEnvironment: Sendable {
     catalog = ToolCatalog.all.filter { Self.ownTools.contains($0.name) || tools[$0.name] != nil }
   }
 
+  /// What a task begins with: the user's settings, or with their plan while Claude's account can't pay.
+  var taskSettings: WingsuitSettings {
+    let settings = dependencies.settings.current
+    return outage.isOn(at: clock.now()) ? settings.onBackupPlan ?? settings : settings
+  }
+
   /// Gets the slow things out of the way before they're needed. Failures show up again, with a
   /// message, when a task really needs them.
   func warmUp() async {
@@ -58,7 +65,7 @@ struct LoopEnvironment: Sendable {
   /// Opens the connection to the model, and has it read the instructions before the user has finished their
   /// first sentence.
   func connect() async {
-    let settings = dependencies.settings.current
+    let settings = taskSettings
     guard let provider = try? await dependencies.provider(settings.engine) else { return }
     try? await provider.warmUp()
     guard await dependencies.usage.snapshot().fractionUsed < 1 else { return }
@@ -67,7 +74,16 @@ struct LoopEnvironment: Sendable {
       system: SystemPrompt(base: "", customInstructions: settings.standingInstructions),
       tools: catalog, conversation: Conversation(), speed: settings.modelSpeed, effort: .low,
       modelOverride: ModelDefaults.override(settings, isRoutine: true))
-    if let event = try? await provider.readAhead(request) { await dependencies.usage.record(event) }
+    do {
+      if let event = try await provider.readAhead(request) {
+        await dependencies.usage.record(event)
+      }
+    } catch ProviderError.billing {
+      // Known before the user has finished speaking, so the task needn't find out first.
+      guard settings.onBackupPlan != nil, outage.hasBackup else { return }
+      outage.begin(at: clock.now())
+      await connect()
+    } catch {}
   }
 
   /// The tools that steer the loop, which it runs itself.

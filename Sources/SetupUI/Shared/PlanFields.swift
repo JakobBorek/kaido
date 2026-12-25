@@ -40,13 +40,8 @@ struct PlanSection: View {
     Section {
       if let email = plan.email {
         SettingRow("Signed in", detail: email) {
-          if plan.isInUse {
-            StatusLabel("Using \(ChatGPTPlan.name) plan", .good)
-          } else {
-            Button("Use This Plan") { plan.use() }
-          }
+          EmptyView()
         }
-        if plan.isInUse { ModelPicker(settings: plan.settings) }
         HStack {
           Button("Manage usage") { open(ChatGPTPlan.usagePage) }.buttonStyle(.link)
           Spacer()
@@ -56,8 +51,6 @@ struct PlanSection: View {
         PlanButton(plan: plan)
       }
       if let problem = plan.problem { ProblemView(problem: problem, open: open) }
-    } header: {
-      Text("Use your \(ChatGPTPlan.name) plan")
     } footer: {
       Explanation(
         "No key and no credit to buy: tasks count against the usage limit of your \(ChatGPTPlan.name) plan. You sign in at OpenAI, in your browser. \(AppIdentity.name) never sees your password."

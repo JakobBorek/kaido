@@ -12,83 +12,106 @@ enum SettingsGallery {
     scene("settings-\(pane.rawValue)", pane, services: services(for: pane))
   }
 
-  /// Learning is shown in use, everything else as it is on the first day.
+  /// Everything as it is after a while: signed in, a key, something learned.
   private static func services(for pane: SettingsPane) -> SetupServices {
-    GallerySamples.services { $0.isLearningEnabled = pane == .learning }
+    GallerySamples.services(
+      { settings in
+        settings.isLearningEnabled = pane == .teach
+        settings.customEndpoint = ChatGPTPlan.endpoint(model: "gpt-6.1-terra")
+        settings.engine = .custom
+      }, plan: SamplePlan(email: "alex@example.com"))
   }
 
   nonisolated private static let states: [GalleryScene] = [
-    scene("settings-engine-all", .engine, size: tall) { await $0.key.verify() },
+    scene("settings-models-first", .models, services: firstVersion()),
     scene(
-      "settings-engine-empty", .engine, size: tall,
-      services: GallerySamples.services(key: nil, models: .missing)),
+      "settings-models-many", .models, size: tall,
+      services: GallerySamples.services(
+        { settings in
+          for (address, model) in [
+            ("https://openrouter.ai/api/v1", "z-ai/glm-5.3-flash"),
+            ("http://localhost:1234/v1", "holo-3.1-9b"),
+          ] {
+            settings.save(
+              CustomEndpoint(
+                baseURL: URL(string: address)!, model: model, price: .init(input: 1, output: 2)),
+              using: false)
+          }
+          settings.engine = .local
+        }, plan: SamplePlan(email: "alex@example.com"))),
     scene(
-      "settings-engine-problem", .engine, services: GallerySamples.services(key: nil)
-    ) {
-      $0.key.draft = "sk-ant-test-bad"
-      await $0.key.submit()
-    },
-    scene(
-      "settings-engine-local", .engine, size: tall,
+      "settings-models-local", .models, size: tall,
       services: GallerySamples.services({ $0.engine = .local }, models: .downloading)
     ) { model in
+      model.openSource = .source(.local)
       model.downloads.model(id: nil).map(model.downloads.download)
-      model.endpoint.service = nil
-      model.endpoint.address = "localhost:1234"
-      await model.endpoint.test()
     },
     scene(
-      "settings-engine-provider", .engine, size: tall,
-      services: firstVersion { $0.engine = .custom }
-    ) { model in
-      model.endpoint.keyDraft = "sk-test"
-      await model.endpoint.test()
-      model.endpoint.modelName = "gpt-6.2-sol"
-      _ = await model.endpoint.save()
-    },
-    scene(
-      "settings-engine-plan", .engine, size: tall,
-      services: GallerySamples.services(plan: SamplePlan(email: "alex@example.com"))
-    ) { model in
-      model.plan.use()
-      await model.plan.load()
-    },
-    scene(
-      "settings-speed-plan", .speed,
+      "settings-models-plan", .models, size: tall,
       services: GallerySamples.services(plan: SamplePlan(email: "alex@example.com"))
     ) { model in
       model.plan.use()
       await model.plan.load()
       model.settings.set(\.chosenModel, to: "gpt-6.1-terra")
+      model.openSource = .source(.plan)
     },
     scene(
-      "settings-usage-daily", .usage, services: firstVersion { $0.dailyLimitUSD = 5 }),
+      "settings-models-plan-out", .models, services: GallerySamples.services()
+    ) { $0.openSource = .source(.plan) },
     scene(
-      "settings-engine-later", .engine,
-      services: firstVersion { $0.engine = .local }),
+      "settings-models-claude", .models, size: tall,
+      services: GallerySamples.services(
+        { $0.customEndpoint = ChatGPTPlan.endpoint(model: "gpt-6.1-terra") },
+        plan: SamplePlan(email: "alex@example.com"))
+    ) { model in
+      await model.plan.load()
+      await model.key.verify()
+      model.openSource = .source(.claude)
+    },
     scene(
-      "settings-shortcuts-conflict", .shortcuts,
+      "settings-models-key-problem", .models, services: GallerySamples.services(key: nil)
+    ) { model in
+      model.openSource = .source(.claude)
+      model.key.draft = "sk-ant-test-bad"
+      await model.key.submit()
+    },
+    scene("settings-models-add", .models, size: tall) { $0.openSource = .adding },
+    scene(
+      "settings-models-provider", .models, size: tall,
+      services: GallerySamples.services {
+        $0.save(
+          CustomEndpoint(
+            baseURL: URL(string: "https://openrouter.ai/api/v1")!, model: "z-ai/glm-5.3-flash",
+            price: .init(input: 0.3, output: 1.2)), using: false)
+      }
+    ) { $0.openSource = .source(.provider(URL(string: "https://openrouter.ai/api/v1")!)) },
+    scene(
+      "settings-teach-taught", .teach, size: tall,
+      services: GallerySamples.services { settings in
+        settings.customInstructions = "Write emails in a friendly tone."
+        for skill in samples { _ = settings.apply(.learn(name: skill.name, text: skill.text)) }
+      }),
+    scene(
+      "settings-teach-training", .teach, size: tall, services: training()),
+    scene("settings-teach-later", .teach, services: firstVersion()),
+    scene("settings-general-all", .general, size: tall),
+    scene(
+      "settings-general-conflict", .general,
       services: GallerySamples.services(
         { $0.shortcut = .controlSpace },
         conflicts: [.controlSpace: "Select the previous input source"])),
-    scene("settings-shortcuts-recording", .shortcuts) {
+    scene("settings-general-recording", .general) {
       $0.shortcut.startRecording()
       $0.shortcut.hold([.control, .option])
     },
-    scene("settings-usage-all", .usage, size: tall),
     scene(
-      "settings-usage-empty", .usage, size: tall,
-      services: unused()),
+      "settings-usage-daily", .usage, services: firstVersion { $0.dailyLimitUSD = 5 }),
+    scene("settings-usage-all", .usage, size: tall),
+    scene("settings-usage-empty", .usage, size: tall, services: unused()),
     scene("settings-usage-problem", .usage) {
       $0.usage.budgetText = "a lot"
       $0.usage.commitBudget()
     },
-    scene(
-      "settings-learning-training", .learning, size: tall,
-      services: training()),
-    scene(
-      "settings-learning-later", .learning,
-      services: firstVersion()),
     scene(
       "settings-privacy-all", .privacy, size: tall,
       services: GallerySamples.services(
@@ -98,22 +121,6 @@ enum SettingsGallery {
     scene("settings-voice-learning", .voice, size: tall) { model in
       model.voice.start()
       try? await Task.sleep(for: .milliseconds(200))
-    },
-    scene("settings-engine-first", .engine, services: firstVersion()),
-    scene(
-      "settings-skills-taught", .skills, size: tall,
-      services: GallerySamples.services { settings in
-        for skill in samples { _ = settings.apply(.learn(name: skill.name, text: skill.text)) }
-      }),
-    scene("settings-style-learned", .style, size: tall) { model in
-      for text in [
-        "hey Mia!! dinner was SO good, thank you. next time i'm cooking",
-        "Hi Tom, got the slides, they look great. Two small things on page 4, see below.",
-      ] {
-        model.style.draft = text
-        model.style.add()
-      }
-      await model.style.learn()
     },
     scene(
       "settings-developer-live", .developer, size: tall,
@@ -165,6 +172,17 @@ enum SettingsGallery {
     },
     GalleryScene(id: "settings-skill-new") {
       sheet(SkillEditor(settings: instructions, skill: Skill(name: "", text: "")))
+    },
+    GalleryScene(id: "settings-style-edit") {
+      let model = SettingsModel(services: GallerySamples.services())
+      for text in [
+        "hey Mia!! dinner was SO good, thank you. next time i'm cooking",
+        "Hi Tom, got the slides, they look great. Two small things on page 4, see below.",
+      ] {
+        model.style.draft = text
+        model.style.add()
+      }
+      return sheet(StyleEditor(model: model.style))
     },
     GalleryScene(id: "settings-learning-consent") { sheet(LearningConsent {}) },
   ]

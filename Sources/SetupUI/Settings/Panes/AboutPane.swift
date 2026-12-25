@@ -3,10 +3,11 @@ import SwiftUI
 import WingsuitCore
 
 struct AboutPane: View {
-  let settings: SettingsMirror
+  let model: SettingsModel
   @Environment(\.openSetupLink) private var open
 
   var body: some View {
+    let settings = model.settings
     Form {
       Section {
         HStack(spacing: DesignTokens.Space.l) {
@@ -22,6 +23,7 @@ struct AboutPane: View {
           "\(AppIdentity.name) is an independent, original design. It was written from scratch, with no code, artwork or data taken from other assistants. It’s open source under the MIT License."
         )
       }
+      if model.updates.isAvailable { UpdateSections(model: model.updates, settings: settings) }
       Section {
         SettingRow("Remix it", detail: "Read the source, follow it, or build your own version") {
           Button("Open on GitHub") { open(AppIdentity.source) }
@@ -91,10 +93,8 @@ struct Credit: Identifiable {
       "FluidAudio", "Runs speech recognition", "Apache 2.0",
       "https://github.com/FluidInference/FluidAudio"),
     Credit(
-      "GUI-Owl 1.5", "Local model", "MIT", "https://github.com/X-PLUG/MobileAgent"),
-    Credit(
-      "UI-TARS 1.5", "Local model", "Apache 2.0", "https://github.com/bytedance/UI-TARS"),
+      "Holo 3.1", "Model on this Mac", "Apache 2.0",
+      "https://huggingface.co/Hcompany/Holo-3.1-4B"),
     Credit("llama.cpp", "Runs local models", "MIT", "https://github.com/ggml-org/llama.cpp"),
-    Credit("MLX", "Runs and trains local models", "MIT", "https://github.com/ml-explore/mlx"),
   ].compactMap(\.self)
 }

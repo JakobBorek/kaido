@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "holo-3.1-4b",
+      "displayName": "Holo 3.1 4B",
+      "role": "action",
+      "runtime": "llamaCpp",
+      "actionFormat": "tools",
+      "repository": "mradermacher/Holo-3.1-4B-GGUF",
+      "revision": "72283b3ae666b79a6408dfa69d8b38643dac7fa8",
+      "license": "APACHE-2.0",
+      "files": [
+        {
+          "path": "Holo-3.1-4B.Q4_K_M.gguf",
+          "url": "https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF/resolve/72283b3ae666b79a6408dfa69d8b38643dac7fa8/Holo-3.1-4B.Q4_K_M.gguf",
+          "sha256": "cfdd26e8e9ee34de0c052ea68fb5c61dd8f34986fa3e1b631e2bab6ab1b44ac9",
+          "bytes": 3066386464
+        },
+        {
+          "path": "Holo-3.1-4B.mmproj-Q8_0.gguf",
+          "url": "https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF/resolve/72283b3ae666b79a6408dfa69d8b38643dac7fa8/Holo-3.1-4B.mmproj-Q8_0.gguf",
+          "sha256": "5118fd0455a94250a52ef741d5c3c836a6187e0ca18f851caf4abd746769aeac",
+          "bytes": 366895424
+        }
+      ],
+      "residentMegabytes": 4200,
+      "isDefault": true,
+      "about": "Made for using a computer. Good at short, clear tasks in the app that's open"
+    }
+  ]
+}

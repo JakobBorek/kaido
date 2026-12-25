@@ -9,6 +9,7 @@ struct GeneralPane: View {
     Form {
       Section {
         SettingRow("Open \(AppIdentity.name)", detail: "Works in every app") {
+          ShortcutReset(shortcut: model.shortcut)
           ShortcutRecorder(model: model.shortcut)
         }
         ShortcutProblem(model: model.shortcut)
@@ -36,9 +37,15 @@ struct GeneralPane: View {
         }
       }
       Section {
-        SettingRow("Custom instructions", detail: instructions) {
-          Button("Edit…") { model.isEditingInstructions = true }
+        Picker(selection: settings.binding(\.actionSpeed)) {
+          Text("Slow").tag(ActionSpeed.deliberate)
+          Text("Medium").tag(ActionSpeed.balanced)
+          Text("Fast").tag(ActionSpeed.fast)
+        } label: {
+          Text("Clicks and typing")
+          Text(speed)
         }
+        .pickerStyle(.segmented)
       }
       Section {
         Toggle("Show in the Dock", isOn: settings.binding(\.showsDockIcon))
@@ -49,13 +56,7 @@ struct GeneralPane: View {
             "\(AppIdentity.name) stays in the menu bar. You can open Settings and quit from there.")
         }
       }
-      Section {
-        Toggle(isOn: settings.binding(\.keepsSessionLogs)) {
-          Text("Keep session logs")
-          Text("Also saves screenshots of what \(AppIdentity.name) saw. Deleted after 7 days.")
-        }
-      }
-      MemoriesSection(settings: model.settings, isSecret: model.services.isSecret)
+      ShortcutSections()
       if let runSetup = model.runSetup {
         Section {
           SettingRow("Setup", detail: "Go through the first steps again") {
@@ -66,12 +67,11 @@ struct GeneralPane: View {
     }
   }
 
-  private var instructions: String {
-    let text = model.settings.values.customInstructions
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let first = text.split(whereSeparator: \.isNewline).first else {
-      return "Tell \(AppIdentity.name) how you like things done"
+  private var speed: String {
+    switch model.settings.values.actionSpeed {
+    case .deliberate: "Easy to follow. Good for watching how something is done"
+    case .balanced: "Quick, and you can still see what happens"
+    case .fast: "Barely any movement"
     }
-    return first.count > 80 ? first.prefix(80) + "…" : String(first)
   }
 }

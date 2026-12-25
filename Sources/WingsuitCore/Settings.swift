@@ -61,7 +61,10 @@ public struct CustomEndpoint: Sendable, Hashable, Codable {
   public var name: String {
     usesPlan == true
       ? ChatGPTPlan.name
-      : ModelService.at(baseURL)?.name ?? (isLoopback ? "Server on this Mac" : baseURL.host() ?? "")
+      : ModelService.at(baseURL)?.name
+        ?? (isLoopback
+          ? ModelService.onThisMac.first { URL(string: $0.address)?.port == baseURL.port }?.name
+            ?? "Server on this Mac" : baseURL.host() ?? "")
   }
 
   /// This Mac: `localhost`, `127.0.0.0/8` or `::1`, over http or https. Checks the
@@ -91,9 +94,17 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var claudeModel: String?
   /// ID from `models.lock`. Nil means its default.
   public var localModel: String?
-  public var customEndpoint: CustomEndpoint?
+  /// The provider in use while `engine` is `.custom`: the ChatGPT plan or one of `providers`. Whatever is chosen here is remembered,
+  /// so switching away and back loses nothing.
+  public var customEndpoint: CustomEndpoint? { didSet { remember(customEndpoint) } }
+  /// Every other company or server the user has added.
+  public internal(set) var providers: [CustomEndpoint] = []
+  /// The user's plan with its models, also while something else is in use.
+  public internal(set) var planEndpoint: CustomEndpoint?
   /// Quicker replies on a ChatGPT plan, for more of its limit.
   public var usesFastPlan = true
+  /// While Claude's account can't pay, tasks go to the ChatGPT plan the user is signed in with.
+  public var usesPlanAsBackup = true
   /// Pictures come from a stronger Claude model than everything else.
   public var drawsWithBetterModel = true
   public var customInstructions = ""
@@ -155,6 +166,26 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     }
   }
 
+  /// The same settings with the plan in Claude's place. Nil when there's no plan to use.
+  public var onBackupPlan: WingsuitSettings? {
+    guard engine == .claude, usesPlanAsBackup, let planEndpoint else { return nil }
+    var settings = self
+    settings.customEndpoint = planEndpoint
+    settings.engine = .custom
+    return settings
+  }
+
+  mutating func remember(_ endpoint: CustomEndpoint?) {
+    guard let endpoint else { return }
+    if endpoint.usesPlan == true {
+      planEndpoint = endpoint
+    } else if let index = providers.firstIndex(where: { $0.baseURL == endpoint.baseURL }) {
+      providers[index] = endpoint
+    } else {
+      providers.append(endpoint)
+    }
+  }
+
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     let defaults = WingsuitSettings()
@@ -170,6 +201,10 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     localModel = (try? values.decodeIfPresent(String.self, forKey: .localModel)) ?? nil
     customEndpoint =
       (try? values.decodeIfPresent(CustomEndpoint.self, forKey: .customEndpoint)) ?? nil
+    providers = read(.providers, defaults.providers)
+    planEndpoint = (try? values.decodeIfPresent(CustomEndpoint.self, forKey: .planEndpoint)) ?? nil
+    // Saved before there could be several.
+    remember(customEndpoint)
     customInstructions = read(.customInstructions, defaults.customInstructions)
     writingStyle = read(.writingStyle, defaults.writingStyle)
     manner = read(.manner, defaults.manner)
@@ -182,6 +217,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     voiceOnStart = read(.voiceOnStart, defaults.voiceOnStart)
     listensForName = read(.listensForName, defaults.listensForName)
     usesFastPlan = read(.usesFastPlan, defaults.usesFastPlan)
+    usesPlanAsBackup = read(.usesPlanAsBackup, defaults.usesPlanAsBackup)
     spokenReplies = read(.spokenReplies, defaults.spokenReplies)
     speechEngine = read(.speechEngine, defaults.speechEngine)
     lowersMusic = read(.lowersMusic, defaults.lowersMusic)

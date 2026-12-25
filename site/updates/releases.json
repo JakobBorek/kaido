@@ -1,6 +1,22 @@
 {
   "releases": [
     {
+      "version": "1.5.0",
+      "build": 363,
+      "date": "2026-12-25",
+      "notes": [
+        "New Settings: everything in one place, on seven pages instead of twelve. Pick what Kaido thinks with from one list, and add your own provider in two steps.",
+        "An AI on your Mac: download Holo, made for using a computer, and Kaido works without the internet and without a key. Still an experiment, it makes more mistakes than the large models.",
+        "If your Claude account has run out, Kaido goes on with your plan instead of stopping, and says so once.",
+        "Kaido tells a spending limit apart from an empty account, so you know what to change."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.5.0/Kaido-1.5.0.zip",
+      "size": 24423330,
+      "sha256": "2b5ea56d0655e001c77b4210c540ea86508ceebcd7395c68e8330a90f227844c",
+      "minimumSystem": "26.0",
+      "dmgSize": 20186111
+    },
+    {
       "version": "1.4.0",
       "build": 338,
       "date": "2026-12-25",

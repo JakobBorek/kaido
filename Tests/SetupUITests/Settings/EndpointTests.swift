@@ -135,6 +135,43 @@ import WingsuitMocks
       BoundKey.key(in: "old", for: here) == "old" && BoundKey.key(in: "old", for: openAI) == nil)
   }
 
+  /// Several at once, each with its own key, and the ChatGPT plan isn't lost over it.
+  @Test func providersStandSideBySide() async throws {
+    store.update { $0.customEndpoint = ChatGPTPlan.endpoint(model: "gpt-6.1-terra") }
+    let model = model()
+    for (id, name) in [("openai", "gpt-6-luna"), ("google", "gemini-helium")] {
+      model.add(ModelService.all.first { $0.id == id })
+      model.keyDraft = "sk-\(id)"
+      model.modelName = name
+      #expect(await model.save())
+    }
+    let openAI = try #require(ModelService.all.first { $0.id == "openai" }?.baseURL)
+    let google = try #require(ModelService.all.first { $0.id == "google" }?.baseURL)
+    #expect(store.current.providers.map(\.baseURL) == [openAI, google])
+    #expect(
+      store.current.sources == [.local, .plan, .claude, .provider(openAI), .provider(google)])
+    var stored = try secrets.read(.customEndpointKey)
+    #expect(BoundKey.key(in: stored, for: openAI) == "sk-openai")
+    #expect(BoundKey.key(in: stored, for: google) == "sk-google")
+
+    // Changing the one that isn't in use doesn't switch to it.
+    store.update { $0.use(.provider(google)) }
+    model.edit(try #require(store.current.provider(at: openAI)))
+    #expect(model.hasKey && model.modelName == "gpt-6-luna" && !model.hasChanges)
+    model.modelName = "gpt-6.1-sol"
+    #expect(await model.save())
+    #expect(store.current.source == .provider(google))
+    #expect(store.current.provider(at: openAI)?.model == "gpt-6.1-sol")
+
+    await model.remove()
+    stored = try secrets.read(.customEndpointKey)
+    #expect(BoundKey.key(in: stored, for: openAI) == nil)
+    #expect(BoundKey.key(in: stored, for: google) == "sk-google")
+    #expect(store.current.providers.map(\.baseURL) == [google])
+    store.update { $0.use(.plan) }
+    #expect(store.current.source == .plan && store.current.customEndpoint?.model == "gpt-6.1-terra")
+  }
+
   @Test(arguments: [
     EndpointError.unreachable, .unauthorized, .unexpectedReply(status: 404), .notAllowed,
   ])

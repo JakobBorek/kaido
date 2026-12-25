@@ -52,6 +52,14 @@ struct ShellStateTests {
   }
 
   /// "It just shows my old response, even though I said something new."
+  @Test func anAnswerIsNewerThanTheProblemBeforeIt() {
+    let state = ShellState()
+    state.apply(.problem(nil, "Something else does it for now."))
+    #expect(state.problem != nil)
+    state.apply(.reply(TaskID(), Reply(text: "It's sunny.")))
+    #expect(state.problem == nil && state.reply?.text == "It's sunny.")
+  }
+
   @Test func anOldAnswerGoesWhenSomethingNewIsDone() {
     var task = TaskSnapshot(title: "A", request: "A", state: .thinking)
     state.apply(.taskAdded(task))

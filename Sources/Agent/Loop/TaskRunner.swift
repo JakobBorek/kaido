@@ -75,9 +75,11 @@ actor TaskRunner {
   let request: String
   let title: String
   let system: SystemPrompt
-  let engine: EngineKind
+  private(set) var engine: EngineKind
   /// Whether it counts against the spending limits.
-  let isPaid: Bool
+  private(set) var isPaid: Bool
+  /// Claude was chosen, and the plan does it for now.
+  private(set) var isOnBackup: Bool
   /// The last thing it did was typing, so more text belongs behind it.
   var hasTyped = false
   let speed: ModelSpeed
@@ -192,12 +194,13 @@ actor TaskRunner {
     elementList = ElementList(environment, task: brief.request)
     episode = EpisodeWriter(
       recorder: environment.dependencies.recorder, encoder: environment.dependencies.encoder)
-    let settings = environment.dependencies.settings.current
+    let settings = environment.taskSettings
     request = brief.request
     title = Wording.title(of: brief.request)
     system = SystemPrompt(base: "", customInstructions: settings.standingInstructions)
     engine = settings.engine
     isPaid = settings.isPaid
+    isOnBackup = settings.engine != environment.dependencies.settings.current.engine
     speed = settings.modelSpeed
     // Most requests are a few plain steps, and there the user is waiting for every reply.
     let isRoutine =
@@ -235,10 +238,30 @@ actor TaskRunner {
 
   /// Begins. Everything after this happens on its own.
   func start() {
+    if isOnBackup { tellBackup() }
     environment.relay.add(id, gate: gate) { [weak self] input in
       Task { await self?.userTookOver(input) }
     }
     goOn()
+  }
+
+  /// Claude's account can't pay, so the user's plan goes on from here.
+  func goOnWithPlan(_ settings: WingsuitSettings) {
+    environment.outage.begin(at: clock.now())
+    (engine, isPaid, isOnBackup) = (settings.engine, settings.isPaid, true)
+    modelOverride =
+      (isPicture ? ModelDefaults.forPicture(settings) : nil)
+      ?? ModelDefaults.override(settings, isRoutine: isRoutine)
+    provider = nil
+    tellBackup()
+    // What was said belongs to the model it came from.
+    if turn > 0 { startOver() }
+    goOn()
+  }
+
+  private func tellBackup() {
+    guard environment.outage.shouldTell() else { return }
+    events.send(.problem(id, ProblemWords.backup))
   }
 
   // MARK: State

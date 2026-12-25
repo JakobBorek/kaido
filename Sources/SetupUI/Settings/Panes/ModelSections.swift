@@ -1,0 +1,183 @@
+import SwiftUI
+import WingsuitCore
+
+struct ClaudeKeySection: View {
+  @Bindable var key: KeyEntryModel
+  @State private var asksToRemove = false
+  @Environment(\.openSetupLink) private var open
+
+  var body: some View {
+    Section {
+      if case .saved(let masked) = key.stored, !key.isReplacing {
+        SettingRow("API key") {
+          HStack(spacing: DesignTokens.Space.m) {
+            Text(masked).monospaced().foregroundStyle(.secondary).textSelection(.disabled)
+              .environment(\.layoutDirection, .leftToRight)
+              .accessibilityLabel("Saved, ends in \(masked.suffix(4))")
+            state
+          }
+        }
+        HStack {
+          Button("Check") { Task { await key.verify() } }
+          Spacer()
+          Button("Replace…") { key.startReplacing() }
+          Button("Remove…", role: .destructive) { asksToRemove = true }
+        }
+        .disabled(key.activity != .idle)
+      } else if key.showsField {
+        LabeledContent(key.isReplacing ? "New API key" : "API key") {
+          KeyField(model: key, submitTitle: "Save", submit: submit).frame(maxWidth: 300)
+        }
+        if let problem = key.problem { ProblemView(problem: problem, open: open) }
+        // The problem brings its own link.
+        if key.problem?.link == nil || key.isReplacing {
+          HStack {
+            if key.problem?.link == nil {
+              Button("Get a Key") { SetupLinks.keys.map(open) }.buttonStyle(.link)
+            }
+            Spacer()
+            if key.isReplacing { Button("Cancel") { key.cancel() } }
+          }
+        }
+      } else {
+        SettingRow("API key") { ProgressView().controlSize(.small) }
+      }
+      if !key.showsField, let problem = key.problem { ProblemView(problem: problem, open: open) }
+    } footer: {
+      Explanation("Your key is stored in the macOS Keychain and nowhere else.")
+    }
+    .confirmationDialog("Remove the API key?", isPresented: $asksToRemove) {
+      Button("Remove Key", role: .destructive) { Task { await key.remove() } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("\(AppIdentity.name) can’t use Claude until you add a key again.")
+    }
+  }
+
+  @ViewBuilder private var state: some View {
+    if key.activity == .checking {
+      ProgressView().controlSize(.small).accessibilityLabel("Checking the key")
+    } else if key.isVerified {
+      StatusLabel("Works", .good)
+    } else {
+      StatusLabel("Saved", .good)
+    }
+  }
+
+  private func submit() { Task { await key.submit() } }
+}
+
+struct LocalModelsSection: View {
+  var downloads: ModelDownloads
+  var settings: SettingsMirror
+
+  var body: some View {
+    Section {
+      ForEach(downloads.models) { model in
+        ModelRow(
+          model: model, downloads: downloads,
+          isChosen: downloads.model(id: settings.values.localModel)?.id == model.id,
+          isInUse: settings.values.engine == .local,
+          choose: { settings.set(\.localModel, to: model.id) })
+      }
+    } header: {
+      Text("Models")
+    } footer: {
+      Explanation(
+        "Still an experiment: it’s quick and private, but makes more mistakes than the large models. For anything long or important choose \(ChatGPTPlan.name) or Claude. After ten quiet minutes the memory is free again."
+      )
+    }
+  }
+}
+
+private struct ModelRow: View {
+  var model: LocalModelSpec
+  var downloads: ModelDownloads
+  var isChosen: Bool
+  /// Wingsuit thinks with a local model at the moment.
+  var isInUse: Bool
+  var choose: () -> Void
+  @State private var asksToDelete = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: DesignTokens.Space.s) {
+      LabeledContent {
+        controls
+      } label: {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: DesignTokens.Space.s) { name }
+          VStack(alignment: .leading, spacing: 2) { name }
+        }
+        Text(facts)
+      }
+      if case .downloading(let progress) = downloads.state(of: model) {
+        DownloadBar(progress: progress)
+      }
+      if let problem = downloads.problems[model.id] { ProblemView(problem: problem) }
+    }
+    .confirmationDialog("Delete \(model.displayName)?", isPresented: $asksToDelete) {
+      Button("Delete Model", role: .destructive) { Task { await downloads.remove(model) } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This frees \(ByteText.size(model.downloadBytes)). You can download it again later.")
+    }
+  }
+
+  @ViewBuilder private var name: some View {
+    Text(model.displayName)
+    if model.isDefault {
+      Text("Recommended").setupFont(.caption).foregroundStyle(.secondary)
+        .lineLimit(1).fixedSize()
+        .padding(.horizontal, 6).padding(.vertical, 1)
+        .background(.quaternary, in: .capsule)
+    }
+  }
+
+  private var facts: String {
+    let memory = Int64(model.residentMegabytes) * 1_000_000
+    let size = ByteText.size(model.downloadBytes)
+    let needs = memory > 0 ? "\(size) · uses \(ByteText.size(memory)) of memory" : size
+    return [model.about, needs].compactMap(\.self).joined(separator: "\n")
+  }
+
+  @ViewBuilder private var controls: some View {
+    switch downloads.state(of: model) {
+    case .unknown: ProgressView().controlSize(.small)
+    case .notInstalled: Button("Download") { downloads.download(model) }
+    case .paused:
+      Button("Resume") { downloads.download(model) }
+      deleteButton
+    case .downloading: Button("Pause") { downloads.pause(model) }
+    case .installed:
+      if isChosen {
+        StatusLabel(isInUse ? "In use" : "Ready", .good)
+      } else {
+        Button("Use", action: choose)
+      }
+      deleteButton
+    case .removing: ProgressView().controlSize(.small).accessibilityLabel("Deleting")
+    }
+  }
+
+  private var deleteButton: some View {
+    Button("Delete…", role: .destructive) { asksToDelete = true }
+  }
+}
+
+/// How far a download is, with the time left.
+struct DownloadBar: View {
+  var progress: DownloadProgress
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
+      if progress.phase == .verifying {
+        ProgressView().progressViewStyle(.linear)
+      } else {
+        ProgressView(value: progress.fraction)
+      }
+      Text(ByteText.progress(progress)).setupFont(.caption).foregroundStyle(.secondary)
+        .monospacedDigit()
+    }
+    .accessibilityElement(children: .combine)
+  }
+}

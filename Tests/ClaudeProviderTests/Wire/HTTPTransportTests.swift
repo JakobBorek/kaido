@@ -447,9 +447,12 @@ struct HTTPTransportTests {
     _ = await transport.stream(request).collect()
     _ = await transport.stream(request).collect()
     #expect(server.connections == 1)
+    // A reply is handed over before its connection has come to rest. The Mac doesn't fall asleep in between.
+    try await Task.sleep(for: .milliseconds(250))
     asleep.withLock { $0 = .seconds(600) }
     try await transport.warmUp()
     #expect(server.connections == 2)
+    try await Task.sleep(for: .milliseconds(250))
     let (_, error) = await transport.stream(request).collect()
     #expect(error == nil)
     #expect(server.connections == 2)

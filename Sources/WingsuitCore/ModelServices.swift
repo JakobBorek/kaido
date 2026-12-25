@@ -37,6 +37,11 @@ public struct ModelService: Sendable, Hashable, Identifiable {
       "https://groq.com/pricing"),
   ]
 
+  /// Programs that run models on this Mac, where they answer unless the user has changed it.
+  public static let onThisMac: [(name: String, address: String)] = [
+    ("LM Studio", "http://localhost:1234/v1"), ("Ollama", "http://localhost:11434/v1"),
+  ]
+
   public static func at(_ url: URL) -> ModelService? {
     all.first { $0.baseURL.host() == url.host()?.lowercased() }
   }
@@ -92,18 +97,30 @@ public struct OfferedModel: Sendable, Hashable, Identifiable {
   }
 }
 
-/// The one saved key of another service, together with the host it's for. Whatever the settings say later, it's
-/// never sent to anyone else.
+/// The keys of other services, each together with the host it's for. Whatever the settings say later, a key is never sent to anyone
+/// else. All of them are one item in the Keychain, so macOS asks for it only once.
 public enum BoundKey {
   public static func pack(_ key: String, for url: URL) -> String {
     "\(url.host()?.lowercased() ?? "") \(key)"
   }
 
+  /// `stored` with the key for this service added or changed. Nil takes it out, and nothing is left when it was the only one.
+  public static func setting(_ key: String?, for url: URL, in stored: String?) -> String? {
+    let host = url.host()?.lowercased() ?? ""
+    var lines = (stored ?? "").split(separator: "\n").map(String.init)
+      .filter { $0.contains(" ") && !$0.hasPrefix(host + " ") }
+    if let key { lines.append(pack(key, for: url)) }
+    return lines.isEmpty ? nil : lines.joined(separator: "\n")
+  }
+
   public static func key(in stored: String?, for url: URL) -> String? {
     guard let stored, let host = url.host()?.lowercased() else { return nil }
-    let parts = stored.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
     // Saved before there were other services: only for a server on this Mac.
-    guard parts.count == 2 else { return CustomEndpoint.isLoopback(url) ? stored : nil }
-    return parts[0] == host && !parts[1].isEmpty ? String(parts[1]) : nil
+    guard stored.contains(" ") else { return CustomEndpoint.isLoopback(url) ? stored : nil }
+    for line in stored.split(separator: "\n") {
+      let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+      if parts.count == 2, parts[0] == host, !parts[1].isEmpty { return String(parts[1]) }
+    }
+    return nil
   }
 }

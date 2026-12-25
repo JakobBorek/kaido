@@ -2,6 +2,7 @@ import AppKit
 import BenchKit
 import FixtureKit
 import Foundation
+import LocalProvider
 import PracticeKit
 import Watcher
 import WingsuitCore
@@ -20,6 +21,24 @@ func reason(for metric: LatencyMetric) -> String {
   case .partialToAction, .speculationDecision: "Speech prediction comparison pending"
   default: "No registered suite"
   }
+}
+
+/// A model on this Mac instead of the stand-in: WINGSUIT_LOCAL_MODEL is an ID from config/models.lock,
+/// WINGSUIT_LOCAL_FILES the folder with its files.
+func localModel() async throws -> (provider: LocalModelProvider, runtime: LlamaServerRuntime)? {
+  let environment = ProcessInfo.processInfo.environment
+  guard let id = environment["WINGSUIT_LOCAL_MODEL"],
+    let files = environment["WINGSUIT_LOCAL_FILES"]
+  else { return nil }
+  let here = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+  let lock = try JSONDecoder().decode(
+    ModelsLock.self, from: Data(contentsOf: here.appending(path: "config/models.lock")))
+  guard let model = lock.model(id: id) else { throw ProviderError.modelUnavailable(id) }
+  let runtime = LlamaServerRuntime(binary: here.appending(path: "build/runtime/llama-server"))
+  let provider = LocalModelProvider(
+    runtime: runtime, model: model, folder: URL(fileURLWithPath: files))
+  try await provider.warmUp()
+  return (provider, runtime)
 }
 
 let watcher = WatcherComparison.Candidate(name: "Watcher") { EvidenceWatcher() }
@@ -73,8 +92,18 @@ let command = CommandLine.arguments.dropFirst().first ?? "latency"
       wanted.isEmpty
       ? FixtureTask.all : wanted.compactMap { id in FixtureTask.all.first { $0.id == id } }
     let folder = ProcessInfo.processInfo.environment["WINGSUIT_PRACTICE_PICTURES"]
+    let local: (provider: LocalModelProvider, runtime: LlamaServerRuntime)?
+    do { local = try await localModel() } catch {
+      print("The local model doesn't start: \(error)")
+      exit(1)
+    }
     let outcomes = await PracticeRun.run(
-      tasks, watcher: { EvidenceWatcher() }, picture: folder.map { URL(fileURLWithPath: $0) })
+      tasks, watcher: { EvidenceWatcher() }, picture: folder.map { URL(fileURLWithPath: $0) },
+      provider: local?.provider)
+    if let local {
+      print("Memory of the local model: \(await local.runtime.residentMegabytes() ?? 0) MB")
+      await local.runtime.unload()
+    }
     let right = outcomes.filter(\.isRight).count
     print("Practice tasks through the engine: \(right)/\(tasks.count)")
     if right < tasks.count || tasks.isEmpty { exit(1) }

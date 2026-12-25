@@ -1,11 +1,18 @@
 import Observation
 import WingsuitCore
 
+enum ModelsRoute: Hashable {
+  case source(AISource)
+  case adding
+}
+
 /// Everything behind the Settings window. Each pane reads its own part.
 @MainActor
 @Observable
 final class SettingsModel {
-  var pane = SettingsPane.general
+  var pane = SettingsPane.models { didSet { if pane != oldValue { openSource = nil } } }
+  /// Which page of AI Models is open. Nil is the list.
+  var openSource: ModelsRoute?
   var search = ""
   var isEditingInstructions = false
 
@@ -57,7 +64,7 @@ final class SettingsModel {
 
   var visiblePanes: [SettingsPane] {
     SettingsPane.allCases.filter {
-      (search.isEmpty || $0.matches(search)) && ($0 != .updates || updates.isAvailable)
+      (search.isEmpty || $0.matches(search))
         && ($0 != .developer || settings.values.isDeveloperMode)
     }
   }
@@ -75,6 +82,7 @@ final class SettingsModel {
     plan.cancel()
     key.cancel()
     endpoint.keyDraft = ""
+    openSource = nil
     shortcut.cancelRecording()
     usage.resetBudgetText()
   }

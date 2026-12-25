@@ -36,6 +36,11 @@ final class SettingsMirror {
     refresh()
   }
 
+  func change(_ change: @Sendable (inout WingsuitSettings) -> Void) {
+    store.update(change)
+    refresh()
+  }
+
   func binding<Value: Sendable>(
     _ field: WritableKeyPath<WingsuitSettings, Value> & Sendable
   ) -> Binding<Value> {

@@ -9,17 +9,15 @@ struct PrivacyPane: View {
   var body: some View {
     Form {
       Section("What leaves this Mac") {
-        fact(
-          "cloud", "With Claude",
-          "While a task runs, screenshots, text on the screen and what you ask go to Anthropic’s API. Without a task, none of that is sent.",
-          isActive: model.settings.values.engine == .claude)
-        fact(
-          "building.2", "With your own provider",
-          "The same goes to the provider you chose, and to nobody else. With a server on this Mac, nothing leaves it.",
-          isActive: model.settings.values.engine == .custom)
+        fact(leaves.symbol, leaves.title, leaves.text)
         fact(
           "waveform", "Your voice",
           "Speech becomes text on this Mac. Audio is never saved or sent.")
+      }
+      Section("Permissions") {
+        ForEach(PermissionKind.allCases, id: \.self) { kind in
+          PermissionRow(kind: kind, model: model.permissions)
+        }
       }
       Section {
         LabeledContent {
@@ -30,9 +28,9 @@ struct PrivacyPane: View {
           Text("Logs")
           Text(logSize)
         }
-        LabeledContent("Keep session logs") {
-          Text(model.settings.values.keepsSessionLogs ? "On" : "Off").foregroundStyle(.secondary)
-          Button("Change…") { model.pane = .general }.buttonStyle(.link)
+        Toggle(isOn: model.settings.binding(\.keepsSessionLogs)) {
+          Text("Keep session logs")
+          Text("Also saves screenshots of what \(AppIdentity.name) saw. Deleted after 7 days")
         }
         if let problem = model.logs.problem {
           ProblemView(problem: SetupProblem(message: problem))
@@ -41,11 +39,6 @@ struct PrivacyPane: View {
         Explanation(
           "\(AppIdentity.name) keeps a text list of what it did for 7 days. Passwords and keys are left out. Pictures are saved only when session logs are on."
         )
-      }
-      Section("Permissions") {
-        ForEach(PermissionKind.allCases, id: \.self) { kind in
-          PermissionRow(kind: kind, model: model.permissions)
-        }
       }
     }
     .task { await model.logs.refresh() }
@@ -65,17 +58,33 @@ struct PrivacyPane: View {
     return "\(files), \(ByteText.size(contents.bytes))"
   }
 
-  private func fact(
-    _ symbol: String, _ title: String, _ text: String, isActive: Bool = false
-  ) -> some View {
+  /// Only about what's in use now. The rest would be noise.
+  private var leaves: (symbol: String, title: String, text: String) {
+    func away(_ whom: String) -> String {
+      "While a task runs, screenshots, text on the screen and what you ask go to \(whom), and to nobody else. Without a task, nothing is sent."
+    }
+    let values = model.settings.values
+    switch values.source {
+    case .local:
+      return (
+        "lock.laptopcomputer", "Nothing", "The model runs on this Mac, also without internet."
+      )
+    case .plan: return ("cloud", "With \(ChatGPTPlan.name)", away("OpenAI"))
+    case .claude: return ("cloud", "With Claude", away("Anthropic"))
+    case .provider(let url):
+      let name = values.provider(at: url)?.name ?? "your provider"
+      return CustomEndpoint.isLoopback(url)
+        ? ("lock.laptopcomputer", "Nothing", "\(name) runs on this Mac.")
+        : ("cloud", "With \(name)", away(name))
+    }
+  }
+
+  private func fact(_ symbol: String, _ title: String, _ text: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Space.m) {
       Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
-        HStack {
-          Text(title)
-          if isActive { StatusLabel("In use", .good).setupFont(.callout) }
-        }
+        Text(title)
         Text(text).setupFont(.callout).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }

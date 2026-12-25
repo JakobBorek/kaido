@@ -88,7 +88,9 @@ let modules: [Module] = [
     uses: ["WingsuitMocks", "ClaudeProvider", "Agent", "Safety", "Perception"]),
   Module(
     name: "wingsuit-bench", path: "Sources/Bench", isExecutable: true,
-    uses: ["BenchKit", "PracticeKit", "FixtureKit", "SnapshotKit", "WingsuitMocks"] + benchUses,
+    uses: [
+      "BenchKit", "PracticeKit", "FixtureKit", "SnapshotKit", "WingsuitMocks", "LocalProvider",
+    ] + benchUses.filter { $0 != "LocalProvider" },
     hasTests: false),
   // How the app behaves as a whole, against protocols. It knows ShellState but no other module.
   Module(
@@ -99,7 +101,7 @@ let modules: [Module] = [
     uses: [
       "ShellUI", "Actuation", "InstantLayer", "Perception", "ClaudeProvider", "Agent", "Safety",
       "AppCore", "FixtureKit", "Watcher", "PracticeKit", "SetupUI", "Voice", "AgentTools",
-      "OverlayA", "SpeculationA", "Learning",
+      "OverlayA", "SpeculationA", "Learning", "LocalProvider",
     ], hasTests: false),
 ]
 

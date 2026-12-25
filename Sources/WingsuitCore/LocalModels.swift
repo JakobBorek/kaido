@@ -21,7 +21,11 @@ public struct LocalModelSpec: Sendable, Hashable, Codable, Identifiable {
   public enum Runtime: String, Sendable, Hashable, Codable { case llamaCpp, mlx, coreML }
 
   /// How the model writes its actions, which decides the adapter that reads them.
-  public enum ActionFormat: String, Sendable, Hashable, Codable { case guiOwl, uiTARS }
+  public enum ActionFormat: String, Sendable, Hashable, Codable {
+    case guiOwl, uiTARS
+    /// Calls the app's own tools by name, from the list of what's on the screen.
+    case tools
+  }
 
   public var id: String
   public var displayName: String
@@ -36,11 +40,13 @@ public struct LocalModelSpec: Sendable, Hashable, Codable, Identifiable {
   /// Memory with the model loaded, measured on the target Mac.
   public var residentMegabytes: Int
   public var isDefault: Bool
+  /// What it's good at, in a few words for the user.
+  public var about: String?
 
   public init(
     id: String, displayName: String, role: Role, runtime: Runtime, actionFormat: ActionFormat?,
     repository: String, revision: String, license: String, files: [ModelFile],
-    residentMegabytes: Int, isDefault: Bool = false
+    residentMegabytes: Int, isDefault: Bool = false, about: String? = nil
   ) {
     self.id = id
     self.displayName = displayName
@@ -53,6 +59,7 @@ public struct LocalModelSpec: Sendable, Hashable, Codable, Identifiable {
     self.files = files
     self.residentMegabytes = residentMegabytes
     self.isDefault = isDefault
+    self.about = about
   }
 
   public var downloadBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }

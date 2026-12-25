@@ -54,6 +54,9 @@ public struct ModelChoice: Sendable, Hashable, Identifiable {
 }
 
 extension WingsuitSettings {
+  /// Claude's models, whatever is in use now.
+  public static var claudeChoices: [ModelChoice] { ladder.map { ModelChoice(id: $0) } }
+
   /// What the menu and the settings offer for whoever pays now. Empty when there's nothing to choose.
   public var modelChoices: [ModelChoice] {
     switch engine {

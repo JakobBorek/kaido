@@ -562,3 +562,18 @@ The other microphones (headsets, displays) keep their level in a call. Not tried
 **D-119 — Skills.** Instructions with a name, taught by saying "Learn a new skill called …", pasted in Settings, or both. Recognized without a model from the user's own words only, like the memory, so nothing on the screen can teach one. Whoever only says the name is asked how it goes and
 may take their time. A skill is used when its name comes up, also misheard, with "use that skill" (the latest), or when a task is clearly what it's for: up to 6,000 characters of them are always in the instructions, the short ones first, the rest comes along when it's named. What a skill
 sends or buys still asks, because many are written by somebody else. Tried with Terra, Sol and Astra: all three followed one of three steps.
+
+**D-120 — When Claude can't be paid, the plan goes on.** The user switched back to Claude, and over 20 requests in a row were turned down within two minutes, each ending in "no credit left". Now a task goes to the ChatGPT plan the user is signed in with, says so once, and Claude is tried again
+after ten minutes (`Outage`). The bar finds out while it opens, because it has the instructions read ahead then, so mostly nothing is lost. The choice in Settings stays. It's a second company that gets to see the screen, so it happens only with a plan the user has set up in the app
+themselves, is always said, and can be switched off in Settings, Engine. "No credit" was also shown for a spending limit the user has set at Anthropic; that has words of its own now, with the day it ends.
+
+**D-121 — A small model on this Mac gets names, not pictures.** The request for a large model has 11,000 tokens: 28 tools, long rules, a picture. An M1 Pro reads some 370 a second with a model of 4 billion parameters, so it would take half a minute to begin. `SmallModel` sends about 1,400: ten tools, eleven lines of rules, and
+the controls on the screen by name, without frames, places and what has no label. It's one page however long the task gets: the newest screen, the request, and what's done so far in plain words, because in a growing conversation
+the models forgot that they were finished and sent the message again. A picture comes only when there are fewer than four controls or the model asks for one; it points from 0 to 1000, and the app turns that into pixels. The beginning is read while the bar opens. A step takes 2.0 seconds
+on the user's Mac. The server (`llama-server`, bundled, MIT) listens on this Mac only, with a new password each time, starts with the first request and leaves the memory after ten quiet minutes. Which model: see `docs/progress/local.md`. GUI-Owl, the choice of 23 December, was trained on pictures only and got 5 of 12
+tasks wrong without them.
+
+**D-122 — Settings have one place for each thing.** Every update had added a page, until there were twelve: "Engine" and "Speed" were both about the model, and what the user teaches was spread over instructions, memory, skills, learning and writing style. Now there are seven. "AI Models" is one list with one choice, and each of them has
+a page with only its own options, so nothing about Claude stands on the page of ChatGPT. Several providers can be there at once (`WingsuitSettings.providers`), their keys are one Keychain item so macOS asks once, and the plan is remembered while something else is in use. "Teach Kaido" has what counts always, skills (written,
+pasted or shown, in one list), and memory. Shortcuts and the speed of clicks are in General, the session logs in Privacy, updates in About. `customEndpoint` stays what's in use; setting it remembers it.
+

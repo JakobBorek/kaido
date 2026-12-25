@@ -70,7 +70,9 @@ final class PlanModel {
 
   func use() {
     if !isChosen {
-      settings.set(\.customEndpoint, to: ChatGPTPlan.endpoint(model: ChatGPTPlan.usualModel))
+      settings.set(
+        \.customEndpoint,
+        to: settings.values.planEndpoint ?? ChatGPTPlan.endpoint(model: ChatGPTPlan.usualModel))
       Task { await offerModels() }
     }
     settings.set(\.engine, to: .custom)
@@ -88,9 +90,7 @@ final class PlanModel {
   func signOut() async {
     await account?.signOut()
     email = nil
-    guard settings.store.current.customEndpoint?.usesPlan == true else { return }
-    if settings.store.current.engine == .custom { settings.set(\.engine, to: .claude) }
-    settings.set(\.customEndpoint, to: nil)
+    settings.change { $0.forget(.plan) }
   }
 
   private static func explain(_ error: any Error) -> SetupProblem {

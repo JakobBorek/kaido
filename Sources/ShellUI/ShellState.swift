@@ -207,6 +207,8 @@ public final class ShellState {
     case .reply(_, let reply):
       self.reply = reply
       answered = spoken
+      // "Somebody else does it for now" must not cover what came of it.
+      problem = nil
     case .question(let id, let text): question = PendingQuestion(task: id, text: text)
     case .reviewOpened(let session):
       if session.outcomeIfResolved == nil && !reviews.contains(where: { $0.id == session.id }) {

@@ -6,6 +6,7 @@ import AppKit
 import ClaudeProvider
 import InstantLayer
 import Learning
+import LocalProvider
 import OverlayA
 import Perception
 import Safety
@@ -30,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var usage: (any UsageTracking)?
   private var safety: (any SafetyChecking)?
   private var log: (any ActionLogging)?
+  /// Nil when the app was built without the local runtime.
+  private lazy var localModels = LocalModels(settings: settings)
   private var chat: ChatWindowController?
   private var coordinator: AppCoordinator?
   private var engine: AgentEngine?
@@ -80,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchTrace.reached("menus")
     // Loading speech recognition takes a moment. The bar is up by now.
     Task(priority: .utility) { [voice = parts.voice] in try? await voice.prepare() }
-    windows.openUpdates = { [weak self] in self?.setup.settings.show(.updates) }
+    windows.openUpdates = { [weak self] in self?.setup.settings.show(.about) }
     lookForModels()
     lookForUpdates(windows)
     if !opensBar, coordinator.isSetUp { openSettings() }
@@ -148,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       permissions: permissions, usage: usage, log: log)
     services.isSecret = { [safety] in safety.containsSecret($0) != nil }
     services.recorder = recorder
+    services.models = localModels?.installer
     services.plan = chatGPT
     services.speechEngines = [parakeet, SystemSpeechEngine()]
     services.voiceLearning = VoiceTeacher(own: ownVoice)
@@ -218,9 +222,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       safety.containsSecret($0) != nil
     }
     self.recorder = recorder
+    var onThisMac: SwitchingProvider.Factory?
+    if let models = localModels {
+      onThisMac = {
+        try await models.provider { model, place in
+          ChatModelProvider(onThisMac: model.id, name: model.displayName, place: place)
+        }
+      }
+    }
     let provider = SwitchingProvider(
       events: events,
       claude: { [secrets, settings] in ClaudeModelProvider(secrets: secrets, settings: settings) },
+      local: onThisMac,
       custom: { [secrets, settings, chatGPT] in
         guard let endpoint = settings.current.customEndpoint else {
           throw ProviderError.missingCredential

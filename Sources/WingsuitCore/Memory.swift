@@ -157,7 +157,7 @@ extension WingsuitSettings {
       // Too easy to say by accident, and gone for good.
       return memories.isEmpty
         ? "I don't remember anything yet."
-        : "I remember \(memories.count == 1 ? "one thing" : "\(memories.count) things"). To delete all of it, open Settings, General."
+        : "I remember \(memories.count == 1 ? "one thing" : "\(memories.count) things"). To delete all of it, open Settings, Teach \(AppIdentity.name)."
     case .list:
       guard !memories.isEmpty else {
         return "Nothing yet. Say “Remember that …” and I'll keep it."

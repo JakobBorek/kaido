@@ -41,6 +41,29 @@ import WingsuitMocks
     }
   }
 
+  @Test(arguments: [
+    ModelsRoute.source(.local), .source(.plan), .source(.claude),
+    .source(.provider(URL(string: "https://openrouter.ai/api/v1")!)), .adding,
+  ])
+  func everyPageOfTheModelsLaysOut(_ route: ModelsRoute) {
+    let store = InMemorySettingsStore()
+    store.update {
+      $0.save(
+        CustomEndpoint(baseURL: URL(string: "https://openrouter.ai/api/v1")!, model: "x"),
+        using: false)
+    }
+    let controller = SettingsController(
+      services: makeServices(settings: store, models: MockModelInstaller()))
+    controller.model.openSource = route
+    for pose in [ViewPose(), ViewPose(typeSize: .accessibility5, direction: .rightToLeft)] {
+      let window = controller.makeWindow(pose: pose)
+      layOut(window)
+      window.close()
+    }
+    controller.model.pane = .voice
+    #expect(controller.model.openSource == nil, "the list is there again next time")
+  }
+
   @Test(arguments: OnboardingStep.allCases)
   func everyStepKeepsTheWindowsSize(_ step: OnboardingStep) async {
     let store = InMemorySettingsStore()
@@ -143,7 +166,7 @@ struct LiveWindowTests {
     window.posesAsActive = true
     window.orderFrontRegardless()
     #expect(await eventually { permissions.listeners.value == 1 })
-    controller.model.pane = .speed
+    controller.model.pane = .teach
     #expect(await eventually { permissions.listeners.value == 0 })
     controller.model.pane = .voice
     #expect(await eventually { permissions.listeners.value == 1 })

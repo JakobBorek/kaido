@@ -129,7 +129,7 @@ extension WingsuitSettings {
     guard engine == .claude else {
       let model = engine == .custom ? customEndpoint?.model : localModel
       return
-        "Your own provider is in charge\(model.map { " with \($0)" } ?? ""). Choose its model in Settings, under AI."
+        "Your own provider is in charge\(model.map { " with \($0)" } ?? ""). Choose its model in Settings, AI Models."
     }
     // Without a choice it's Sonnet for the easy things and Opus for the rest. Better than that is Opus for all.
     let step = claudeModel.map { model in
