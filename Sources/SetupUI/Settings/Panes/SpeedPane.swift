@@ -7,11 +7,15 @@ struct SpeedPane: View {
   var body: some View {
     Form {
       Section {
-        Picker("Model speed", selection: settings.binding(\.modelSpeed)) {
-          Text("Default").tag(ModelSpeed.standard)
-          Text("Fastest").tag(ModelSpeed.fastest)
+        if settings.values.engine == .custom, !settings.values.modelChoices.isEmpty {
+          ModelPicker(settings: settings)
+        } else {
+          Picker("Model speed", selection: settings.binding(\.modelSpeed)) {
+            Text("Default").tag(ModelSpeed.standard)
+            Text("Fastest").tag(ModelSpeed.fastest)
+          }
+          .pickerStyle(.segmented)
         }
-        .pickerStyle(.segmented)
       } footer: {
         Explanation(LocalizedStringKey(modelExplanation))
       }
@@ -46,6 +50,10 @@ struct SpeedPane: View {
   }
 
   private var modelExplanation: String {
+    if settings.values.engine == .custom, !settings.values.modelChoices.isEmpty {
+      return
+        "Automatic is quick for everyday things and takes a smarter model by itself when a task is complex. The seconds are for a short task, such as sending a message. The same list is in the menu bar, under Model."
+    }
     if settings.values.engine != .claude {
       return "Only for Claude. With your own provider, the model you choose decides the speed."
     }

@@ -20,6 +20,7 @@ import WingsuitCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private let settings = UserDefaultsSettingsStore()
   private let secrets = KeychainStore()
+  private let chatGPT = ChatGPTAccount()
   private let permissions = PermissionService()
   private let hotkeys = HotkeyCenter()
   private let takeover = TakeoverMonitor()
@@ -47,7 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let windows = MacWindows(
       onboarding: { [weak self] in self?.showSetup() },
       settings: { [weak self] in self?.setup.settings.show() },
-      chat: { [weak self] in self?.chat?.open($0) },
       history: { [weak self] in self?.chat?.openHistory($0) })
     self.windows = windows
     let parts = dependencies(reviews: windows.reviewPresenter)
@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Loading speech recognition takes a moment. The bar is up by now.
     Task(priority: .utility) { [voice = parts.voice] in try? await voice.prepare() }
     windows.openUpdates = { [weak self] in self?.setup.settings.show(.updates) }
+    lookForModels()
     lookForUpdates(windows)
     if !opensBar, coordinator.isSetUp { openSettings() }
     Log.app.notice("Integrated app started")
@@ -101,6 +102,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     apply(settings.current.appearance)
     Task {
       for await settings in changes { apply(settings.appearance) }
+    }
+  }
+
+  /// New models of the user's plan show up in the menu by themselves.
+  private func lookForModels() {
+    Task { [settings, chatGPT] in
+      guard settings.current.customEndpoint?.usesPlan == true,
+        let models = try? await chatGPT.models()
+      else { return }
+      settings.update { $0.customEndpoint?.offer(models.map(\.id)) }
     }
   }
 
@@ -137,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       permissions: permissions, usage: usage, log: log)
     services.isSecret = { [safety] in safety.containsSecret($0) != nil }
     services.recorder = recorder
+    services.plan = chatGPT
     services.speechEngines = [parakeet, SystemSpeechEngine()]
     services.voiceLearning = VoiceTeacher(own: ownVoice)
     if UpdateFeed.isOn { services.updater = Updater() }
@@ -209,9 +221,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let provider = SwitchingProvider(
       events: events,
       claude: { [secrets, settings] in ClaudeModelProvider(secrets: secrets, settings: settings) },
-      custom: { [secrets, settings] in
+      custom: { [secrets, settings, chatGPT] in
         guard let endpoint = settings.current.customEndpoint else {
           throw ProviderError.missingCredential
+        }
+        if endpoint.usesPlan == true {
+          return ChatModelProvider(endpoint: endpoint, account: chatGPT)
         }
         return try ChatModelProvider(endpoint: endpoint, secrets: secrets)
       })

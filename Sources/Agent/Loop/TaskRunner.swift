@@ -201,8 +201,8 @@ actor TaskRunner {
     speed = settings.modelSpeed
     // Most requests are a few plain steps, and there the user is waiting for every reply.
     let isRoutine =
-      settings.engine == .claude && settings.claudeModel == nil
-      && settings.modelSpeed == .standard && !Wording.isComplex(brief.request)
+      ModelDefaults.isAutomatic(settings) && !Wording.isComplex(brief.request)
+      && !(brief.isPicture && settings.engine == .custom && settings.drawsWithBetterModel)
     self.isRoutine = isRoutine
     let standing = settings.memories.map(\.text) + [settings.customInstructions]
     asksNothing =

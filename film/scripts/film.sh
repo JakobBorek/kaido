@@ -1,12 +1,18 @@
 #!/bin/bash
-# Puts pictures, words and sound together, about a minute: film/out/film.mp4, and web.mp4 for the website.
+# Puts pictures, words and sound together, about a minute: film/out/film.mp4 (for posting) and the website's film.mp4, poster and share picture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-browser=$(find node_modules/.remotion ~/Library/Caches/ms-playwright -name 'chrome-headless-shell' -type f 2>/dev/null | head -1)
+python=~/Library/Caches/kaido-film/kokoro/venv/bin/python
+"$python" scripts/sound.py public/sfx/film.wav
+browser=$(find node_modules/.remotion ~/Library/Caches/ms-playwright -name 'chrome-headless-shell' -type f 2>/dev/null | head -1 || true)
 # The bundle keeps its own copy of the pictures.
 npx remotion bundle src/index.ts --out-dir out/bundle > out/logs/film.log 2>&1
-npx remotion render out/bundle Film out/film.mp4 --codec h264 --crf 16 --concurrency 6 --image-format jpeg --jpeg-quality 95 --overwrite \
+npx remotion render out/bundle Film out/film.mp4 --codec h264 --crf 15 --concurrency 6 --image-format jpeg --jpeg-quality 96 --audio-bitrate 256k --overwrite \
   ${browser:+--browser-executable "$browser"} >> out/logs/film.log 2>&1 || { tail -5 out/logs/film.log; exit 1; }
-ffmpeg -v error -y -i out/film.mp4 -c:v libx264 -preset slow -crf 22 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
-  -c:a aac -b:a 192k -movflags +faststart out/web.mp4
-echo "film finished $(date +%T) $(ffprobe -v error -show_entries format=duration,size -of csv=p=0 out/web.mp4)"
+assets=../site/assets
+ffmpeg -v error -y -i out/film.mp4 -c:v libx264 -preset slow -crf 21 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+  -c:a aac -b:a 192k -movflags +faststart $assets/film.mp4
+# The moment before it takes off.
+ffmpeg -v error -y -i public/mac/launch/0416.jpg -q:v 3 $assets/poster.jpg
+ffmpeg -v error -y -i public/mac/launch/0416.jpg -vf "scale=1200:-1,crop=1200:630:0:14" -q:v 3 $assets/share.jpg
+echo "film finished $(date +%T) $(ffprobe -v error -show_entries format=duration,size -of csv=p=0 $assets/film.mp4)"

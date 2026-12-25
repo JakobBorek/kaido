@@ -19,12 +19,15 @@ struct EnginePane: View {
       } footer: {
         Explanation(LocalizedStringKey(explanation))
       }
-      if settings.values.engine == .custom {
+      if model.plan.isAvailable { PlanSection(plan: model.plan) }
+      if settings.values.engine == .custom, !model.plan.isChosen {
         ProviderSection(endpoint: model.endpoint, settings: settings)
         ClaudeKeySection(key: model.key)
       } else {
         ClaudeKeySection(key: model.key)
-        AdvancedSection(key: model.key, settings: settings)
+        if settings.values.engine != .custom {
+          AdvancedSection(key: model.key, settings: settings)
+        }
         ProviderSection(endpoint: model.endpoint, settings: settings)
       }
       if model.downloads.isAvailable {
@@ -33,6 +36,7 @@ struct EnginePane: View {
     }
     .task { await model.downloads.refresh() }
     .task { await model.endpoint.load() }
+    .task { await model.plan.load() }
   }
 
   /// Only what this version can do, and always the one that's chosen.
@@ -56,6 +60,8 @@ struct EnginePane: View {
       "Claude handles the hardest tasks. While \(AppIdentity.name) works, screenshots and text go to Anthropic’s API, and each task costs a little."
     case .local:
       "A smaller model on this Mac. Free and private, best for short tasks in familiar apps."
+    case .custom where model.plan.isChosen:
+      "While \(AppIdentity.name) works, screenshots and text go to OpenAI, and tasks count against your \(ChatGPTPlan.name) plan."
     case .custom:
       model.settings.values.customEndpoint?.isLoopback == true
         ? "A model server you run yourself on this Mac."
@@ -77,6 +83,8 @@ struct EnginePane: View {
       } else {
         "Download a model below to use this Mac."
       }
+    case .custom where model.plan.isChosen:
+      model.plan.isSignedIn ? nil : "Sign in below to use your \(ChatGPTPlan.name) plan."
     case .custom: model.endpoint.isConfigured ? nil : "Add your provider and key below to use it."
     }
   }
@@ -261,6 +269,7 @@ private struct ProviderSection: View {
   var endpoint: EndpointModel
   var settings: SettingsMirror
   @State private var asksToRemove = false
+  private var isInUse: Bool { settings.values.engine == .custom && endpoint.isConfigured }
 
   var body: some View {
     Section {
@@ -271,10 +280,10 @@ private struct ProviderSection: View {
         if endpoint.isConfigured {
           Button("Remove…", role: .destructive) { asksToRemove = true }
         }
-        Button(settings.values.engine == .custom ? "Save" : "Save and Use") {
+        Button(isInUse ? "Save" : "Save and Use") {
           Task { if await endpoint.save() { settings.set(\.engine, to: .custom) } }
         }
-        .disabled(!endpoint.hasChanges && settings.values.engine == .custom)
+        .disabled(!endpoint.hasChanges && isInUse)
       }
     } header: {
       Text("Your own provider")
@@ -301,7 +310,9 @@ private struct AdvancedSection: View {
       Picker("Claude model", selection: settings.binding(\.claudeModel)) {
         Text("Chosen by model speed").tag(String?.none)
         if !key.models.isEmpty || settings.values.claudeModel != nil { Divider() }
-        ForEach(key.models) { Text($0.displayName).tag(Optional($0.id)) }
+        ForEach(key.models) {
+          Text(ModelChoice(id: $0.id, name: $0.displayName).label).tag(Optional($0.id))
+        }
         if let missing {
           Text(key.models.isEmpty ? missing : "\(missing) (not available)").tag(Optional(missing))
         }

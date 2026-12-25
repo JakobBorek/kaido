@@ -28,7 +28,6 @@ extension AppCoordinator {
     }
     actions.dismissReply = { [weak self] in
       self?.state.reply = nil
-      self?.state.replyTaskID = nil
     }
     actions.openSettings = { [weak self] in self?.windows.openSettings() }
     actions.openHistory = { [weak self] in
@@ -37,13 +36,6 @@ extension AppCoordinator {
         let recent = await self.agent.transcripts()
         guard self.isSessionActive else { return }
         self.windows.openHistory(recent)
-      }
-    }
-    actions.openInChat = { [weak self] id in
-      guard let self else { return }
-      Task {
-        guard let transcript = await self.agent.transcript(of: id), self.canWork else { return }
-        self.windows.openChat(transcript)
       }
     }
     actions.resolveBudget = { [weak self] continuing in

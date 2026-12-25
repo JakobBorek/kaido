@@ -21,7 +21,9 @@ struct StepButtons: View {
   }
 
   @ViewBuilder private var key: some View {
-    if model.choice == .other {
+    if model.choice == .plan {
+      if model.plan.isSignedIn { primary("Continue") { model.next() } } else { later }
+    } else if model.choice == .other {
       if model.endpoint.isConfigured, !model.endpoint.hasChanges {
         primary("Continue") { model.next() }
       } else {

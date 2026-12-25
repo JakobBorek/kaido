@@ -12,7 +12,6 @@ public protocol AppWindows: AnyObject {
   func hideBar()
   func showOnboarding()
   func openSettings()
-  func openChat(_ transcript: ChatTranscript)
   /// Everything done before. The newest first.
   func openHistory(_ recent: [ChatTranscript])
   func openLogFolder()

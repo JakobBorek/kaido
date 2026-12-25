@@ -47,6 +47,21 @@ enum SettingsGallery {
       _ = await model.endpoint.save()
     },
     scene(
+      "settings-engine-plan", .engine, size: tall,
+      services: GallerySamples.services(plan: SamplePlan(email: "alex@example.com"))
+    ) { model in
+      model.plan.use()
+      await model.plan.load()
+    },
+    scene(
+      "settings-speed-plan", .speed,
+      services: GallerySamples.services(plan: SamplePlan(email: "alex@example.com"))
+    ) { model in
+      model.plan.use()
+      await model.plan.load()
+      model.settings.set(\.chosenModel, to: "gpt-6.1-terra")
+    },
+    scene(
       "settings-usage-daily", .usage, services: firstVersion { $0.dailyLimitUSD = 5 }),
     scene(
       "settings-engine-later", .engine,

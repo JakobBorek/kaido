@@ -200,7 +200,6 @@ enum BarGallery {
 
           The first one is **faster**. Should I open the booking page?
           """, isFinal: true)
-      state.replyTaskID = TaskID()
     },
     bar("bar-answer-short") { state in
       state.reply = Reply(text: "Hi! I'm good, thanks. What can I do for you?", isFinal: true)
@@ -237,11 +236,19 @@ enum BarGallery {
     bar("bar-low-left", height: 420) { state in
       state.spot = BarSpot(x: 0.05, y: 0.8)
       state.reply = Reply(text: "The meeting is at 3 pm in the small room.", isFinal: true)
-      state.replyTaskID = TaskID()
     },
     bar("bar-middle-right", height: 420) { state in
       state.spot = BarSpot(x: 0.95, y: 0.4)
       state.tasks = [task("Open Safari", .acting, status: "Opening Safari", step: 3)]
+    },
+    // The word belongs under the middle of the drop, in a corner too.
+    bar("bar-word-left", height: 160) { state in
+      state.corner = .topLeft
+      state.isListening = true
+    },
+    bar("bar-word-right", height: 160) { state in
+      state.corner = .topRight
+      state.isListening = true
     },
     hovered("bar-hover") { _ in },
     hovered("bar-hover-muted") { state in

@@ -7,7 +7,7 @@ it stops.
 [**Download for Mac**](https://github.com/JakobBorek/kaido/releases/latest/download/Kaido.dmg) ·
 [Website and film](https://kaido-assistant.vercel.app)
 
-Needs Apple silicon, macOS 26 or later, and your own key from Claude, OpenAI, Google, OpenRouter, xAI, Mistral or Groq, or
+Needs Apple silicon, macOS 26 or later, and a ChatGPT plan or your own key from Claude, OpenAI, Google, OpenRouter, xAI, Mistral or Groq, or
 a model server on your Mac. You set a budget for the week and a limit for the day, and Kaido stops there.
 
 Kaido isn't registered with Apple. The first time, macOS stops it: open System Settings, Privacy & Security, scroll down
@@ -60,7 +60,7 @@ scripts/talk.sh "Set the level to 60"   # the real model on a practice window, c
 ## What leaves your Mac
 
 While a task runs, screenshots, text on the screen and your request go to the provider you chose. Speech becomes text on
-your Mac. Your key is in the macOS Keychain. Once a day Kaido asks its website whether there's a new version, which you can
+your Mac. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you can read. Once a day Kaido asks its website whether there's a new version, which you can
 switch off. There's no account and no tracking.
 
 ## Help out

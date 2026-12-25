@@ -135,7 +135,7 @@ public final class ClaudeModelProvider: ModelProvider {
   }
 
   public func cost(of usage: TokenUsage, model: String) -> Double {
-    catalog.price(of: model).cost(of: usage)
+    catalog.price(of: model).cost(of: usage) * PriceTable.share(of: usage, model: model)
   }
 
   // MARK: Replies

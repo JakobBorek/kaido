@@ -139,9 +139,9 @@ actor EngineCore {
   private func changeModel(_ wish: ModelWish.Kind) -> String {
     var settings = dependencies.settings.current
     let answer = settings.applyModel(wish)
-    let model = settings.claudeModel
-    if model != dependencies.settings.current.claudeModel {
-      dependencies.settings.update { $0.claudeModel = model }
+    let model = settings.chosenModel
+    if model != dependencies.settings.current.chosenModel {
+      dependencies.settings.update { $0.chosenModel = model }
     }
     return answer
   }

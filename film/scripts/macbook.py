@@ -1,10 +1,10 @@
 """A MacBook-like laptop for the launch film, modelled here, with a recording on its screen.
 
-  Blender -b -P film/scripts/macbook.py -- SHOT OUT_DIR [--still FRAME] [--frames A B] [--samples N] [--half]
+  Blender -b -P film/scripts/macbook.py -- launch OUT_DIR [--still FRAME] [--frames A B] [--samples N] [--half] [--edges] [--blur] [--corners]
 
-Shots are described at the bottom. The screen shows film/out/set/TAKE/%04d.jpg.
+What happens is in launch.py, the rocket in rocket.py. The screen shows film/out/set/launch/%04d.jpg. render.sh makes all of it.
 """
-import math, os, sys
+import json, math, os, random, sys
 import bpy
 import mathutils
 from mathutils import Vector
@@ -46,7 +46,6 @@ WELL = material("well", (0.012, 0.012, 0.014), 0.0, 0.55)
 KEY = material("key", (0.010, 0.010, 0.012), 0.0, 0.5)
 KEY.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0.22
 LEGEND = material("legend", (0.75, 0.77, 0.8), 0.0, 0.5, (0.9, 0.93, 1.0), 0.55)
-GLOW = material("glow", (0.01, 0.06, 0.5), 0.0, 0.6, (0.10, 0.42, 1.0), 0.0)
 BEZEL = material("bezel", (0.001, 0.001, 0.0015), 0.0, 0.22)
 # Black glass. In a bright room the usual reflection would make it grey.
 BEZEL.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0.12
@@ -230,7 +229,13 @@ def srgb(code):
 def backdrop(tree, colors, last):
     """Three soft fields of colour, as the camera sees them: they stay where they are while it moves, and drift a little."""
     new, link = tree.nodes.new, tree.links.new
-    low, high, warm = [(*srgb(c), 1) for c in colors]
+    # One set of colours, or several with the picture from which each counts.
+    stations = colors if isinstance(colors[0], tuple) else [(1, colors)]
+    def paint(socket, which):
+        for f, set_ in stations:
+            socket.default_value = (*srgb(set_[which]), 1)
+            if len(stations) > 1: socket.keyframe_insert("default_value", frame=f)
+    low, high, warm = 0, 1, 2
     place = new("ShaderNodeTexCoord"); parts = new("ShaderNodeSeparateXYZ"); link(place.outputs["Window"], parts.inputs[0])
     def math_(kind, a, b):
         node = new("ShaderNodeMath"); node.operation = kind
@@ -250,7 +255,7 @@ def backdrop(tree, colors, last):
         node = new("ShaderNodeMix"); node.data_type = "RGBA"; link(factor, node.inputs["Factor"])
         for name, v in (("A", a), ("B", b)):
             socket = next(i for i in node.inputs if i.name == name and i.type == "RGBA")
-            if isinstance(v, tuple): socket.default_value = v
+            if isinstance(v, int): paint(socket, v)
             else: link(v, socket)
         return next(o for o in node.outputs if o.type == "RGBA")
     up = new("ShaderNodeMapRange"); up.interpolation_type = "SMOOTHERSTEP"; up.inputs["From Min"].default_value = -0.05; up.inputs["From Max"].default_value = 1.0; link(parts.outputs["Y"], up.inputs["Value"])
@@ -287,7 +292,7 @@ def room(colors, last, light_color):
     shown = number("MULTIPLY", lit_.outputs[0], touch)
     color = backdrop(tree, colors, last); deep = new("ShaderNodeMix"); deep.data_type = "RGBA"; deep.blend_type = "MULTIPLY"; deep.inputs["Factor"].default_value = 1
     sockets = lambda node: [i for i in node.inputs if i.type == "RGBA"]; result = lambda node: next(o for o in node.outputs if o.type == "RGBA")
-    shade = srgb(colors[0]); top = max(shade); link(color, sockets(deep)[0]); sockets(deep)[1].default_value = (*[0.10 + 0.32 * c / top for c in shade], 1)
+    shade = srgb(colors[0][1][0] if isinstance(colors[0], tuple) else colors[0]); top = max(shade); link(color, sockets(deep)[0]); sockets(deep)[1].default_value = (*[0.10 + 0.32 * c / top for c in shade], 1)
     mixed.data_type = "RGBA"; link(shown, mixed.inputs["Factor"]); link(result(deep), sockets(mixed)[0]); link(color, sockets(mixed)[1])
     link(result(mixed), emission.inputs[0]); link(emission.outputs[0], out_.inputs[0])
     mesh = bpy.data.meshes.new("floor"); mesh.from_pydata([(x, y, 0) for x, y in ((-900, -400), (900, -400), (900, 1600), (-900, 1600))], [], [(0, 1, 2, 3)]); mesh.materials.append(m)
@@ -320,29 +325,15 @@ def set_lid(angle, frame=None):
     hinge.rotation_euler = (math.radians(angle), 0, 0)
     if frame is not None: hinge.keyframe_insert("rotation_euler", frame=frame)
 
-def press(name, frames):
-    """Down at each start, up again at each end."""
-    ob = keys[name]; rest = TOP - 0.10
-    for down, up in frames:
-        for f, z in ((down - 3, rest), (down, rest - 0.075), (up, rest - 0.075), (up + 4, rest)): ob.location.z = z; ob.keyframe_insert("location", index=2, frame=f)
-
-sys.path.insert(0, HERE); import timing
-def show(take, brightness=1.0, still=False):
-    """The recording on the laptop. Where it waits for somebody who's still talking, timing.py says which picture is seen."""
+def show(take, count):
+    """The recording on the laptop. Its last picture stays."""
     folder = os.path.join(SET, take); files = sorted(f for f in os.listdir(folder) if f.endswith(".jpg"))
-    emit.inputs["Strength"].default_value = brightness
-    if still: image.image = bpy.data.images.load(os.path.join(folder, files[-1])); return
-    count = LENGTHS[SHOT]; order = os.path.join(SET, "..", "order", f"{SHOT}-{os.getpid()}"); os.makedirs(order, exist_ok=True)
-    for number, source in enumerate(timing.pictures(SHOT, count, len(files)), 1):
-        link = os.path.join(order, f"{number:04d}.jpg")
-        if os.path.lexists(link): os.remove(link)
-        os.symlink(os.path.abspath(os.path.join(folder, files[source - 1])), link)
-    image.image = bpy.data.images.load(os.path.join(order, "0001.jpg")); image.image.source = "SEQUENCE"
-    user = image.image_user; user.frame_duration = count; user.frame_start = 1; user.frame_offset = 0; user.use_auto_refresh = True; user.use_cyclic = False
+    image.image = bpy.data.images.load(os.path.join(folder, files[0])); image.image.source = "SEQUENCE"
+    user = image.image_user; user.frame_duration = len(files); user.frame_start = 1; user.frame_offset = 0; user.use_auto_refresh = True; user.use_cyclic = False
 
 exec(open(os.path.join(HERE, "rocket.py")).read())
-exec(open(os.path.join(HERE, "shots.py")).read())
-end = SHOTS[SHOT]()
+exec(open(os.path.join(HERE, "launch.py")).read())
+end = {"launch": launch}[SHOT]()
 scene.frame_start, scene.frame_end = 1, end
 scene.render.fps = 30
 scene.render.resolution_x, scene.render.resolution_y = 1920, 1080
@@ -352,7 +343,7 @@ e = scene.eevee; e.taa_render_samples = int((opt("--samples") or ["8"])[0]); e.u
 e.ray_tracing_options.resolution_scale = (opt("--rays") or ["2"])[0]; e.ray_tracing_options.trace_max_roughness = 0.6
 e.use_shadows = True
 # Only where something moves fast. It doubles the time.
-scene.render.use_motion_blur = SHOT == "end" and "--still" not in args; scene.render.motion_blur_shutter = 0.4; e.motion_blur_steps = 2
+scene.render.use_motion_blur = "--blur" in args; scene.render.motion_blur_shutter = 0.4; e.motion_blur_steps = 2
 scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
 scene.render.image_settings.file_format = "JPEG"; scene.render.image_settings.quality = 96
 # The shadows of the big soft lights are grainy, which looks like tiny black dots on the metal. Softened over the samples, and with
@@ -377,9 +368,8 @@ else:
     tree.links.new(source.outputs["Image"], clean.inputs["Image"]); tree.links.new(source.outputs["Normal"], clean.inputs["Normal"]); tree.links.new(source.outputs["DiffCol"], clean.inputs["Albedo"])
     tree.links.new(source.outputs["Image"], mask.inputs["Image"]); tree.links.new(mask.outputs["Matte"], over.inputs[0])
     tree.links.new(clean.outputs["Image"], over.inputs[1]); tree.links.new(source.outputs["Image"], over.inputs[2]); tree.links.new(over.outputs[0], final.inputs[0])
-# Where the laptop's screen is in every picture, for smooth.py. Renders nothing.
+# Where the laptop's screen is in every picture, for edges.py. Renders nothing.
 if "--corners" in args:
-    import json
     from bpy_extras.object_utils import world_to_camera_view
     glass, places = bpy.data.objects["screen"], []
     for frame in range(1, end + 1):

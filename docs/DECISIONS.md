@@ -497,3 +497,35 @@ the sentence while the task went on: now it holds still at the second word (`Pau
 was meant, after 15 seconds at the latest. And they were added to the old request, which the model often finished first: now they come with a word that they may
 replace it, and "Kaido, …", "… instead" or "forget that and …" with a whole new request ends the old task at once and begins the new one, which knows what came before
 (`Wording.replacement`). Short words such as "Kaido, the blue one" still go to the old task, because they need it.
+
+**D-106 — A launch film of 22 seconds, one shot.** It replaces D-101 and D-104: the user found every voice made on this Mac a robot, and the band cheap. The idea: somebody
+plays with Kaido, changes her mind, and it gets out of hand. "Text Anna and thank her for dinner", it starts stiffly, "no, no, make it sound like me", it writes that instead;
+a rocket, bigger, bigger, and at "bigger" the drawing comes through the glass as a thing one could touch, lights over the keyboard and flies past the camera. It shows the two
+things only seen here, writing like the user and being interrupted, without a word about them. Studies of launch films say: something happens before second three, no logo first,
+readable without sound. The voice (Gemini 3.8 Flash TTS, "Callirrhoe", with directions) and the music (Lyria 3, its drop at 14.0 s on "fly") come from the user's Lovable account,
+project "Kaido film", for about 4 credits; the chosen takes are in `film/audio`. I can't hear them: takes were chosen by pitch and flow and checked by our recognition. The rocket is
+modelled from the outline of the drawing (`film/scripts/rocket.py`), the recording is one take with the times of the voice (FilmSet, `launch`).
+
+**D-107 — An answer has no buttons.** "Copy, chat and close: nobody gives a shit about that." An answer goes by itself or with a click on it, its text can still be selected, and
+older ones are in the history. Only a problem that's solved in Settings has a button, to get there. Dictation that's stopped in the middle is copied, because the box can't do it any more.
+
+**D-108 — Continue with ChatGPT.** The Claude credit was used up and the user doesn't want to pay by use. OpenAI lets open-source apps on the user's own computer use the ChatGPT plan of
+whoever signs in (https://developers.openai.com/siwc/token-sharing-open-source), without approval and without a secret. `ChatGPTAccount` does the sign-in: browser, PKCE, a listener on 127.0.0.1 that only
+takes an answer with our own `state`, the signature of the ID token checked, one renewal at a time. The tokens are in `chatgpt.json` in the app's folder, readable only by the user, the way OpenAI
+describes it, and not in the Keychain, where macOS would ask for the Mac's password after every update. `ResponsesShape` turns our chat-completions messages into the newer interface this needs, and its events
+back, so the rest of the app knows nothing of it. Our tools go in one namespace, because that's required. In the settings it's a `CustomEndpoint` with `usesPlan`: no key, no price, no spending limit. The default model is GPT-6.1 Terra,
+which OpenAI calls fast and precise at operating a computer. A used-up plan ends the task with a sentence that says so; nothing switches to something that costs money. The button says what OpenAI asks for but has no logo:
+the clean-room rule in `check.sh` still holds, and the name is allowed only in the files about signing in.
+
+**D-109 — Choose the model where you are.** "Choose fastest level … smarter models for more complex tasks … in brackets it should say behind every model how fast they are." The menu bar icon and the
+settings have the same list, the quickest first, with the time behind each name: Terra 4.0 seconds for a short task, Sol 4.2, Astra 5.3. That's the mean of 20 tasks each in the practice window, all models at the same moment. Claude's models have
+words instead, because nobody has measured them this way. "Automatic" is the default: Terra for simple tasks, Sol for complex ones and drawings (`Wording.isComplex`, as with Claude's Sonnet and Opus). Luna isn't in the list: it answers
+quicker, but needs more steps, so it took 5.0 seconds, and it pressed the wrong button or stopped half-way. The choice is part of the settings (`WingsuitSettings.chosenModel`, `CustomEndpoint.offer`), so saying "use a faster model" changes the same thing.
+New models appear at the next start.
+
+**D-110 — One function takes a list of steps.** "Is it slower than api": yes, much. Claude calls several functions in one reply, these models call one and wait, whatever the instructions and `parallel_tool_calls` say, so three settings took
+8 to 12 seconds instead of 3. Now there's `do_in_order` with a list of steps, only in `ResponsesShape`: each step becomes a call of its own as soon as it has arrived, and goes back as part of the list. Three settings take 3.2 to 3.5 seconds, a message
+written and sent 5 to 6 instead of 7 to 8.5. The models also asked where a control is instead of opening its tab, so they're told to look first.
+
+**D-111 — A short word sits under the middle of the drop.** On the left and right of the display everything under the drop starts at its edge, so "Listening" hung off to one side. What fits beside the drop is centred now
+(`UnderTheDrop`); longer texts still start at the drop, because they'd leave the display.

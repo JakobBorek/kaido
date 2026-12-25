@@ -23,6 +23,7 @@ enum OnboardingGallery {
     scene("onboarding-welcome", .welcome),
     scene("onboarding-engine", .engine),
     scene("onboarding-provider", .key, choice: .other),
+    scene("onboarding-plan", .key, choice: .plan),
     scene("onboarding-key", .key, key: nil),
     scene("onboarding-key-problem", .key, key: nil) {
       $0.key.draft = "sk-ant-test-billing"

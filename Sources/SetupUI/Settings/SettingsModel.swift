@@ -15,6 +15,7 @@ final class SettingsModel {
   let key: KeyEntryModel
   let downloads: ModelDownloads
   let endpoint: EndpointModel
+  let plan: PlanModel
   let shortcut: ShortcutModel
   let speech: SpeechModel
   let voice: VoiceLearningModel
@@ -36,6 +37,7 @@ final class SettingsModel {
     self.downloads = downloads ?? ModelDownloads(installer: services.models)
     endpoint = EndpointModel(
       settings: settings, secrets: services.secrets, tester: services.endpoints)
+    plan = PlanModel(account: services.plan, settings: settings, open: services.open)
     shortcut = ShortcutModel(settings: settings, hotkeys: services.hotkeys)
     speech = SpeechModel(settings: settings, engines: services.speechEngines)
     updates = UpdatesModel(settings: settings, updater: services.updater)
@@ -70,6 +72,7 @@ final class SettingsModel {
   /// Leaves nothing half-done behind: no typed key, no recording shortcut.
   func windowClosed() {
     voice.cancel()
+    plan.cancel()
     key.cancel()
     endpoint.keyDraft = ""
     shortcut.cancelRecording()

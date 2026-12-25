@@ -67,4 +67,12 @@ struct PriceTableTests {
     let usage = TokenUsage(input: 10_000, output: 15_000, cacheRead: 40_000)
     #expect(abs(PriceTable.price(of: "claude-opus-5-6").cost(of: usage) - 0.348) < 1e-9)
   }
+
+  @Test func shortPromptsCostAFifthWithHaiku() {
+    let short = TokenUsage(input: 1000, output: 100, cacheRead: 14_000)
+    let long = TokenUsage(input: 1000, output: 100, cacheRead: 140_000)
+    #expect(PriceTable.share(of: short, model: "claude-haiku-5-5") == 0.2)
+    #expect(PriceTable.share(of: long, model: "claude-haiku-5-5") == 1)
+    #expect(PriceTable.share(of: short, model: "claude-opus-5-6") == 1)
+  }
 }

@@ -38,7 +38,10 @@ struct StepPage: View {
     switch step {
     case .welcome: "Welcome to \(AppIdentity.name)"
     case .engine: "What should it think with?"
-    case .key: model.choice == .other ? "Add your provider" : "Add your Claude key"
+    case .key:
+      model.choice == .other
+        ? "Add your provider"
+        : model.choice == .plan ? "Use your \(ChatGPTPlan.name) plan" : "Add your Claude key"
     case .download: "Get the local model"
     case .screenRecording: "Let it see your screen"
     case .accessibility: "Let it click and type"
@@ -54,6 +57,8 @@ struct StepPage: View {
     case .welcome:
       "Say or type what you want done, and \(AppIdentity.name) does it on your Mac while you watch. It asks before anything important."
     case .engine: "You can change this at any time in Settings."
+    case .key where model.choice == .plan:
+      "No key and no credit to buy: tasks count against the usage limit of your plan. You sign in at OpenAI, in your browser."
     case .key where model.choice == .other:
       "You pay your provider directly, with your own key. It stays in the macOS Keychain. The price is for your spending limits."
     case .key:
@@ -85,6 +90,7 @@ struct StepPage: View {
       Form { ProviderFields(endpoint: model.endpoint) }
         .formStyle(.grouped).scrollContentBackground(.hidden)
         .frame(width: 460, height: 350)
+    case .key where model.choice == .plan: PlanStep(plan: model.plan)
     case .key: KeyStep(key: model.key) { model.next() }
     case .download: DownloadStep(model: model)
     case .screenRecording, .accessibility, .microphone:
@@ -117,6 +123,11 @@ private struct EngineChoices: View {
       row(
         .claude, "cloud", "Claude",
         "Best at hard tasks. Screenshots go to Anthropic’s API, and each task costs a little.")
+      if model.plan.isAvailable {
+        row(
+          .plan, "person.crop.circle", ChatGPTPlan.name,
+          "With the plan you already have. No key: tasks count against its usage limit.")
+      }
       row(
         .other, "key", "Another provider",
         "OpenAI, Google, OpenRouter, xAI, Mistral, Groq or your own server, with your key.")
@@ -364,6 +375,13 @@ private struct TryItStep: View {
 /// What was skipped, each with a way back.
 private struct MissingList: View {
   var model: OnboardingModel
+  private var keyTitle: String {
+    switch model.choice {
+    case .plan: "Your \(ChatGPTPlan.name) plan"
+    case .other: "Your provider"
+    default: "Claude API key"
+    }
+  }
 
   var body: some View {
     StepCard {
@@ -372,7 +390,7 @@ private struct MissingList: View {
           HStack {
             Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
               .accessibilityHidden(true)
-            Text(step == .key ? "Claude API key" : step == .download ? "Local model" : step.title)
+            Text(step == .key ? keyTitle : step == .download ? "Local model" : step.title)
             Spacer()
             Button("Set Up") { model.visit(step) }
           }

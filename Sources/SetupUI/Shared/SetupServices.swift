@@ -49,6 +49,8 @@ public struct SetupServices: Sendable {
   public var isSecret: (@Sendable (String) -> Bool)?
   /// The last weeks, oldest first. Without it the Usage pane leaves out the chart.
   public var weeklySpend: (@Sendable () async -> [WeeklySpend])?
+  /// The user's ChatGPT plan. Nil leaves it out.
+  public var plan: (any PlanAccount)?
   public var endpoints: any EndpointTesting = EndpointTester()
   /// Nil means `AppPaths.logs`.
   public var logsFolder: URL?

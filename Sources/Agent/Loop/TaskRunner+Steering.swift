@@ -446,8 +446,10 @@ extension AXEvent {
 enum ProblemWords {
   static func describe(_ error: ProviderError) -> String {
     switch error {
-    case .missingCredential: "Add your API key in Settings, then press Continue."
-    case .invalidCredential: "Your API key doesn't work. Check it in Settings, then press Continue."
+    case .missingCredential: "Add your API key or sign in, in Settings, then press Continue."
+    case .invalidCredential:
+      "Your API key or sign-in doesn't work. Check it in Settings, then press Continue."
+    case .billing(let message) where message.contains(ChatGPTPlan.name): message
     case .billing:
       "Your account with the model's provider has no credit left. Add some on their website."
     case .rateLimited: "Too many requests from your account. Try again shortly."

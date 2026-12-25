@@ -37,7 +37,7 @@ def join(job):
 if __name__ == "__main__":
     only = [(n, int(f)) for n, f in (o.split(":") for o in sys.argv[5:])]
     jobs = []
-    for folder in sorted(p for p in clean.iterdir() if p.is_dir()):
+    for folder in sorted(p for p in clean.iterdir() if p.is_dir() and (corners / f"{p.name}.json").exists()):
         places = json.loads((corners / f"{folder.name}.json").read_text())
         for picture in sorted(folder.glob("*.jpg")):
             number = int(picture.stem)

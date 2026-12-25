@@ -27,10 +27,22 @@ enum LiveTalk {
       let isAlone = sentences.first == withoutModel
       let isPlain = sentences.first == plainInterface
       if isPlain { settings.engine = .custom }
+      var sentences = sentences
+      if sentences.first == "--models" {
+        let models = try? await ChatGPTAccount().models()
+        print((models ?? []).map { "\($0.id) \($0.name ?? "")" }.joined(separator: "\n"))
+        exit(0)
+      }
+      // `--model NAME`: another model of the plan than the one in Settings, to compare them.
+      if sentences.first == "--model", sentences.count > 1 {
+        settings.customEndpoint = ChatGPTPlan.endpoint(model: sentences[1])
+        settings.engine = .custom
+        sentences.removeFirst(2)
+      }
       let provider: (any ModelProvider)? =
         isAlone
         ? nil
-        : isPlain ? plainClaude() : ClaudeModelProvider(secrets: KeychainStore(), settings: store)
+        : isPlain ? plainClaude() : chosen(settings, store)
       // The app's own tools, but only those that stay inside the practice window.
       await PracticeTalk.run(
         isAlone || isPlain ? Array(sentences.dropFirst()) : sentences, provider: provider,
@@ -42,6 +54,17 @@ enum LiveTalk {
     }
     NSApplication.shared.run()
     exit(0)
+  }
+
+  /// What the user has chosen in Settings.
+  private static func chosen(
+    _ settings: WingsuitSettings, _ store: UserDefaultsSettingsStore
+  ) -> any ModelProvider {
+    if settings.engine == .custom, let endpoint = settings.customEndpoint, endpoint.usesPlan == true
+    {
+      return ChatModelProvider(endpoint: endpoint, account: ChatGPTAccount())
+    }
+    return ClaudeModelProvider(secrets: KeychainStore(), settings: store)
   }
 
   /// `--plain-interface`: Claude over the interface other companies offer, with the key that's there anyway. A real

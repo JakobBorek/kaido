@@ -112,7 +112,7 @@ public struct ModelWish: Sendable, Hashable {
 
 extension WingsuitSettings {
   /// From the quickest to the strongest.
-  private static let ladder = [
+  static let ladder = [
     "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2",
   ]
   private static let versions: Set<String> = [
@@ -123,6 +123,9 @@ extension WingsuitSettings {
 
   /// Changes the model the way the user said it, and says what's used from now on.
   public mutating func applyModel(_ wish: ModelWish.Kind) -> String {
+    if engine == .custom, let models = customEndpoint?.planModels, !models.isEmpty {
+      return applyPlanModel(wish, models)
+    }
     guard engine == .claude else {
       let model = engine == .custom ? customEndpoint?.model : localModel
       return
@@ -156,8 +159,36 @@ extension WingsuitSettings {
     }
   }
 
-  /// `claude-opus-5-6` as "Opus 5.6".
+  private mutating func applyPlanModel(_ wish: ModelWish.Kind, _ models: [String]) -> String {
+    let step = chosenModel.flatMap(models.firstIndex(of:))
+    let last = models.count - 1
+    switch wish {
+    case .usual:
+      chosenModel = nil
+      guard let pair = automaticModels else { return "Back to normal." }
+      return "Back to normal: \(pair.quick) for quick things, \(pair.smart) for the rest."
+    case .named:
+      return "You're on your \(ChatGPTPlan.name) plan. Choose one of its models in the menu."
+    case .best: chosenModel = models[last]
+    case .better: chosenModel = models[min((step ?? 0) + 1, last)]
+    case .faster: chosenModel = models[max((step ?? 1) - 1, 0)]
+    }
+    let name = Self.name(of: chosenModel ?? "")
+    switch wish {
+    case .better where step == last: return "\(name) is already the strongest one."
+    case .faster where step == 0: return "\(name) is already the fastest one."
+    default: return "Now using \(name). Say “normal model” to go back."
+    }
+  }
+
+  /// `claude-opus-5-6` as "Opus 5.6", `gpt-6.1-terra` as "GPT-6.1 Terra".
   public static func name(of model: String) -> String {
+    if model.hasPrefix("gpt-") {
+      let parts = model.dropFirst(4).split(separator: "-")
+      return "GPT-"
+        + parts.map { $0.first?.isLetter == true ? $0.capitalized : String($0) }
+        .joined(separator: " ")
+    }
     let parts = model.split(separator: "-").dropFirst()
     guard let family = parts.first else { return model }
     let version = parts.dropFirst().prefix { $0.count <= 2 }.joined(separator: ".")

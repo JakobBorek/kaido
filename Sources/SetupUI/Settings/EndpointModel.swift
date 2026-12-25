@@ -88,14 +88,20 @@ final class EndpointModel {
     self.settings = settings
     self.secrets = secrets
     self.tester = tester
-    let saved = settings.values.customEndpoint
+    let saved = Self.own(settings)
     service = saved.map { ModelService.at($0.baseURL) } ?? ModelService.all.first
     address = saved?.baseURL.absoluteString ?? service?.baseURL.absoluteString ?? ""
     modelName = saved?.model ?? ""
     show(saved?.price)
   }
 
-  var isConfigured: Bool { settings.values.customEndpoint != nil }
+  var isConfigured: Bool { saved != nil }
+
+  /// What was saved here. A ChatGPT plan has fields of its own.
+  private var saved: CustomEndpoint? { Self.own(settings) }
+  private static func own(_ settings: SettingsMirror) -> CustomEndpoint? {
+    settings.values.customEndpoint.flatMap { $0.usesPlan == true ? nil : $0 }
+  }
 
   private var url: URL? { try? EndpointAddress.parse(address).get() }
   var isOnThisMac: Bool { url.map(CustomEndpoint.isLoopback) ?? false }
@@ -104,7 +110,6 @@ final class EndpointModel {
 
   /// Whether the fields differ from what's saved.
   var hasChanges: Bool {
-    let saved = settings.values.customEndpoint
     return address != (saved?.baseURL.absoluteString ?? "") || modelName != (saved?.model ?? "")
       || !keyDraft.isEmpty || typedPrice != saved?.price
   }
@@ -200,7 +205,7 @@ final class EndpointModel {
     // Tidying up the text isn't an edit: the result of the check still holds.
     check = found
     problem = nil
-    let old = settings.values.customEndpoint
+    let old = saved
     settings.set(
       \.customEndpoint,
       to: CustomEndpoint(
@@ -228,7 +233,7 @@ final class EndpointModel {
 
   /// Fills in what's known. The user's own numbers for a saved model stay.
   private func suggestPrice() {
-    if let saved = settings.values.customEndpoint, saved.model == modelName, saved.price != nil {
+    if let saved, saved.model == modelName, saved.price != nil {
       return show(saved.price)
     }
     let listed = foundModels.first { $0.id == modelName }?.price
@@ -255,7 +260,7 @@ final class EndpointModel {
     guard let input = read(inputPrice), let output = read(outputPrice) else { return nil }
     let known =
       foundModels.first { $0.id == modelName }?.price
-      ?? settings.values.customEndpoint.flatMap { $0.model == modelName ? $0.price : nil }
+      ?? saved.flatMap { $0.model == modelName ? $0.price : nil }
       ?? ModelService.suggestedPrice(of: modelName)
     // What's read again costs less, but only as long as the rest of the price is the known one.
     if let known, Self.write(known.input) == Self.write(input),

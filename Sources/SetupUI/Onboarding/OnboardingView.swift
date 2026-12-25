@@ -103,7 +103,8 @@ struct StepRail: View {
       VStack(alignment: .leading, spacing: 2) {
         ForEach(model.steps) { step in
           StepRow(
-            step: step, isCurrent: step == model.step, isDone: isDone(step),
+            step: step, title: model.title(of: step), isCurrent: step == model.step,
+            isDone: isDone(step),
             isMissing: isSkipped(step), canVisit: model.canVisit(step)
           ) { model.visit(step) }
         }
@@ -136,7 +137,7 @@ struct StepRail: View {
     if let kind = step.permission { return model.permissions.isGranted(kind) }
     guard step != model.step else { return false }
     switch step {
-    case .key: return model.key.hasKey
+    case .key: return !model.missing.contains(.key)
     case .download: return model.downloads.isInstalled(model.settings.values.localModel)
     case .tryIt: return model.tryIt.state == .finished
     default: return step.rawValue < model.furthest.rawValue
@@ -150,6 +151,7 @@ struct StepRail: View {
 
 private struct StepRow: View {
   var step: OnboardingStep
+  var title: String
   var isCurrent: Bool
   var isDone: Bool
   var isMissing: Bool
@@ -163,7 +165,7 @@ private struct StepRow: View {
           .foregroundStyle(tint)
           .contentTransition(.symbolEffect(.replace))
           .frame(width: 18)
-        Text(step.title).fontWeight(isCurrent ? .semibold : .regular)
+        Text(title).fontWeight(isCurrent ? .semibold : .regular)
           .foregroundStyle(isCurrent || canVisit ? .primary : .secondary)
           .multilineTextAlignment(.leading)
         Spacer(minLength: 0)
@@ -180,7 +182,7 @@ private struct StepRow: View {
     }
     .buttonStyle(.plain)
     .disabled(!canVisit)
-    .accessibilityLabel(step.title)
+    .accessibilityLabel(title)
     .accessibilityValue(isDone ? "Done" : isMissing ? "Skipped" : isCurrent ? "Current step" : "")
     .accessibilityAddTraits(isCurrent ? .isSelected : [])
   }

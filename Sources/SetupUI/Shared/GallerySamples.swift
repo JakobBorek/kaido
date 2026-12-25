@@ -13,7 +13,7 @@ enum GallerySamples {
       .screenRecording: .granted, .accessibility: .granted, .microphone: .granted,
     ],
     models: SampleModels.Situation = .installed, learning: LearningStatus = status,
-    conflicts: [KeyCombo: String] = [:]
+    conflicts: [KeyCombo: String] = [:], plan: SamplePlan = SamplePlan()
   ) -> SetupServices {
     var settings = WingsuitSettings()
     settings.shortcut = .optionUp
@@ -43,6 +43,7 @@ enum GallerySamples {
     services.learning = SampleTrainer(status: learning)
     services.weeklySpend = { weeks }
     services.endpoints = SampleEndpoints()
+    services.plan = plan
     services.logsFolder = FileManager.default.temporaryDirectory.appending(
       path: "wingsuit-gallery-logs")
     services.open = { _ in }
@@ -286,5 +287,21 @@ struct SampleUpdater: Updating {
   func install(_ release: Release, progress: @escaping @Sendable (Double) -> Void) async throws {
     if let error { throw error }
     installed(release.build)
+  }
+}
+
+struct SamplePlan: PlanAccount {
+  var email: String?
+  func current() async -> String? { email }
+  func signIn(opening open: @escaping @Sendable (URL) -> Void) async throws -> PlanSignIn {
+    PlanSignIn(email: email ?? "alex@example.com", isFirst: false)
+  }
+  func signOut() async {}
+  func models() async throws -> [OfferedModel] {
+    [
+      OfferedModel(id: "gpt-6.1-terra", name: "GPT-6.1 Terra"),
+      OfferedModel(id: "gpt-6.2-sol", name: "GPT-6.2 Sol"),
+      OfferedModel(id: "gpt-6-luna"), OfferedModel(id: "gpt-6.3-astra"),
+    ]
   }
 }

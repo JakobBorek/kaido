@@ -138,6 +138,15 @@ final class FilmSet: GalleryStage {
     }
   }
   private var isSpeaking = false
+  func speak(_ isSpeaking: Bool) { self.isSpeaking = isSpeaking }
+
+  /// It stopped for what's being said.
+  func hold() {
+    guard var next = task else { return }
+    next.state = .paused(.listening)
+    task = next
+    state.tasks = [next]
+  }
 
   /// Word by word, as recognition hands it over.
   func hear(_ sentence: String, pace: Int = 230) async {
@@ -206,10 +215,11 @@ final class FilmSet: GalleryStage {
 
 @MainActor
 enum Take: String, CaseIterable {
-  case dinner, close, export, maths, ship, rocket, shortcut
+  case launch, dinner, close, export, maths, ship, rocket, shortcut
 
   var app: String {
     switch self {
+    case .launch: "Messages"
     case .dinner: "Mail"
     case .export: "Films"
     case .maths: "Preview"
@@ -220,6 +230,11 @@ enum Take: String, CaseIterable {
 
   func prepare(_ set: FilmSet) async -> Any? {
     switch self {
+    case .launch:
+      let talk = Talk()
+      let window = set.put(
+        Chat(talk: talk), CGRect(x: 336, y: 300, width: 840, height: 430), isOpen: false)
+      return (talk, window)
     case .dinner:
       let letter = Letter()
       let window = set.put(
@@ -243,9 +258,92 @@ enum Take: String, CaseIterable {
     return nil
   }
 
+  /// The launch film in one go, with the times of its voice in seconds (film/src/film.json).
+  private func launch(_ set: FilmSet, _ talk: Talk, _ window: SetWindow) async {
+    let start = ContinuousClock.now
+    func at(_ seconds: Double) async {
+      try? await Task.sleep(until: start + .seconds(seconds), tolerance: .milliseconds(2))
+    }
+    func type(_ text: String, from: Double, to: Double) async {
+      talk.isTyping = true
+      for (index, character) in text.enumerated() {
+        await at(from + (to - from) * Double(index) / Double(text.count))
+        talk.text.append(character)
+      }
+    }
+    set.listen()
+    await at(0.25)
+    set.speak(true)
+    await at(1.5)
+    set.work("Writing to Anna")
+    await set.open(window)
+    Task {
+      await at(3.05)
+      set.speak(false)
+    }
+    await type(
+      "Dear Anna, I would like to express my sincere gratitude for the", from: 2.1, to: 4.05)
+    // "No, no": it holds still and listens.
+    set.hold()
+    set.speak(true)
+    await at(5.12)
+    set.speak(false)
+    set.work("Writing the way you do")
+    while !talk.text.isEmpty {
+      talk.text.removeLast(min(7, talk.text.count))
+      await set.pause(14)
+    }
+    await type(
+      "dinner was SO good!! next time I’m cooking, no arguing :)", from: 5.36, to: 6.66)
+    talk.isTyping = false
+    await at(6.75)
+    set.speak(true)
+    await at(7.5)
+    set.work("Sending it")
+    Task { await set.glide(1122, 678, 480) }
+    await at(8.02)
+    set.speak(false)
+    set.overlay.showClick(.left, count: 1)
+    (talk.sent, talk.text) = (talk.text, "")
+    await at(8.45)
+    set.speak(true)
+    set.overlay.setMode(.hidden)
+    await at(9.05)
+    set.work("Drawing a rocket")
+    await set.vanish([window])
+    await at(9.6)
+    let file = FilmOptions.pictures.appending(path: "rocket.svg")
+    guard let svg = try? String(contentsOf: file, encoding: .utf8) else { return }
+    var mark = set.mark(
+      "rocket", .picture, .rect(ScreenRect(x: 673, y: 430, width: 166, height: 290.5)))
+    mark.picture = svg
+    set.overlay.add([mark])
+    await at(9.95)
+    set.speak(false)
+    await at(10.5)
+    set.speak(true)
+    await at(10.8)
+    set.work("Making it bigger")
+    set.overlay.transform([
+      "rocket": DrawingTransform(around: set.point(756, 575), scale: 1.65)
+    ])
+    await at(12.12)
+    // From here on it's a real one, in front of the screen.
+    set.overlay.remove(["rocket"])
+    set.work("Letting it fly")
+    await at(14.0)
+    set.speak(false)
+    set.say("Up it goes.")
+    await at(16.5)
+  }
+
   func play(_ set: FilmSet, _ props: Any?) async {
+    if self == .launch, let (talk, window) = props as? (Talk, SetWindow) {
+      return await launch(set, talk, window)
+    }
     await set.pause(500)
     switch self {
+    case .launch: break
     case .dinner:
       guard let (letter, window) = props as? (Letter, SetWindow) else { return }
       set.listen()

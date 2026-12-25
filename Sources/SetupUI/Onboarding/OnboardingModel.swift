@@ -24,6 +24,7 @@ final class OnboardingModel {
   let key: KeyEntryModel
   /// Another provider than Claude.
   let endpoint: EndpointModel
+  let plan: PlanModel
   let downloads: ModelDownloads
   let permissions: PermissionsModel
   let shortcut: ShortcutModel
@@ -48,6 +49,7 @@ final class OnboardingModel {
     key = KeyEntryModel(secrets: services.secrets, checker: services.credentials)
     endpoint = EndpointModel(
       settings: settings, secrets: services.secrets, tester: services.endpoints)
+    plan = PlanModel(account: services.plan, settings: settings, open: services.open)
     self.downloads = downloads ?? ModelDownloads(installer: services.models)
     permissions = PermissionsModel(services.permissions)
     shortcut = ShortcutModel(settings: settings, hotkeys: services.hotkeys)
@@ -58,6 +60,11 @@ final class OnboardingModel {
     choice.steps.filter { $0 != .microphone || services.hasVoice }
   }
 
+  /// The name in the list on the left.
+  func title(of step: OnboardingStep) -> String {
+    step == .key && choice == .plan ? "Sign In" : step.title
+  }
+
   // MARK: Where to start
 
   /// Finds the step to begin with: the start, where the relaunch interrupted it, or a permission that
@@ -65,6 +72,7 @@ final class OnboardingModel {
   func resume() async {
     await key.load()
     await endpoint.load()
+    await plan.load()
     await downloads.refresh()
     permissions.refresh()
     choice = rememberedChoice()
@@ -94,7 +102,7 @@ final class OnboardingModel {
 
   /// The settings know only one engine, so "both" is recognized by a model that's here or on its way.
   private func rememberedChoice() -> EngineChoice {
-    if settings.values.engine == .custom { return .other }
+    if settings.values.engine == .custom { return plan.isChosen ? .plan : .other }
     if settings.values.engine == .local { return key.hasKey ? .both : .local }
     let hasModel = downloads.models.contains {
       switch downloads.state(of: $0) {
@@ -131,8 +139,12 @@ final class OnboardingModel {
   func choose(_ choice: EngineChoice) {
     guard !choice.usesLocal || downloads.isAvailable else { return }
     self.choice = choice
-    settings.set(
-      \.engine, to: choice == .local ? .local : choice == .other ? .custom : .claude)
+    switch choice {
+    case .plan: if plan.isSignedIn { plan.use() }
+    case .other: settings.set(\.engine, to: .custom)
+    case .local: settings.set(\.engine, to: .local)
+    case .claude, .both: settings.set(\.engine, to: .claude)
+    }
   }
 
   func saveProvider() async {
@@ -160,6 +172,7 @@ final class OnboardingModel {
   /// Leaves nothing half-done behind when the window closes. Downloads go on.
   func windowClosed() {
     key.cancel()
+    plan.cancel()
     shortcut.cancelRecording()
     helping = nil
     tryIt.stop()
@@ -221,6 +234,7 @@ final class OnboardingModel {
       missing.append(.key)
     }
     if choice == .other, !endpoint.isConfigured { missing.append(.key) }
+    if choice == .plan, !plan.isSignedIn { missing.append(.key) }
     if choice == .local, !downloads.isInstalled(settings.values.localModel) {
       missing.append(.download)
     }

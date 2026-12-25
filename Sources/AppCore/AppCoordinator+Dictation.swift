@@ -119,7 +119,7 @@ extension AppCoordinator {
     "PopUpButton", "Link",
   ]
 
-  /// At once, without waiting for anything. What was said by then stays in the box.
+  /// At once, without waiting for anything. What was said by then is copied.
   func endDictation() {
     dictationEnd?.cancel()
     dictationEnd = nil
@@ -129,7 +129,10 @@ extension AppCoordinator {
     state.dictated = ""
     dependencies.session.setDictating(false)
     expect { $0.isDictating = false }
-    if !dictation.isEmpty { state.reply = Reply(text: dictation.text) }
+    if !dictation.isEmpty {
+      copy(dictation.text)
+      state.problem = "Stopped. What you dictated is copied: press **⌘V** where you want it."
+    }
     dictation = Dictation()
     let waiting = waitingForDictation
     waitingForDictation = []

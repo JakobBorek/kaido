@@ -33,7 +33,7 @@ public enum PracticeDemo {
     ) { _ in isClosed.value = true }
     defer { NotificationCenter.default.removeObserver(closing) }
 
-    let windows = MacWindows(onboarding: {}, settings: {}, chat: { _ in })
+    let windows = MacWindows(onboarding: {}, settings: {})
     let models = Locked<[TaskID: PracticeModel]>([:])
     var settings = WingsuitSettings()
     settings.hasCompletedOnboarding = true

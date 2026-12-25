@@ -133,7 +133,7 @@ public enum PracticeTalk {
     var settings = settings
     settings.hasCompletedOnboarding = true
     settings.voiceOnStart = true
-    let windows = MacWindows(onboarding: {}, settings: {}, chat: { _ in })
+    let windows = MacWindows(onboarding: {}, settings: {})
     var parts = AgentDependencies.mock(
       provider: MockProvider(respond: { _ in .done("Heard.") }), settings: settings)
     parts.voice = voice

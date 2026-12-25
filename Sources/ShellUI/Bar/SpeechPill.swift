@@ -12,8 +12,6 @@ struct SpeechPill: View {
   var text: String?
   /// What's happening, until there's an answer.
   var status = ""
-  @State private var isHovering = false
-  @State private var isCopied = false
   /// When the pointer last moved over it.
   @State private var lastMove: MonotonicTime?
   @Environment(\.barMetrics) private var metrics
@@ -53,8 +51,11 @@ struct SpeechPill: View {
         // Gone at once. Fading out while the answer fades in, both lay on top of each other.
         .transition(.asymmetric(insertion: .opacity, removal: .identity))
       }
-      // Always there, only quieter. When they came with the pointer, the box grew and shrank under it.
-      if text != nil, !isLive, !model.showsLine { buttons }
+      // Only where there's something to do. An answer needs no buttons: it goes by itself, or with a click.
+      if !isLive, needsSettings {
+        Button("Open Settings", action: model.actions.openSettings)
+          .buttonStyle(.plain).foregroundStyle(.white.opacity(0.7))
+      }
     }
     // One width for the whole conversation. It grows downwards only, however the words change.
     .frame(maxWidth: words == nil ? nil : .infinity, alignment: .leading)
@@ -70,14 +71,12 @@ struct SpeechPill: View {
     )
     .environment(\.colorScheme, .dark)
     .contentShape(shape)
-    .modifier(LastingHover(isHovering: $isHovering))
-    .onChange(of: text) { isCopied = false }
+    .simultaneousGesture(TapGesture().onEnded { if canClose { model.dismissSpeech() } })
     // A new line makes room softly, without swinging past it.
     .animation(preferences.reduceMotion ? nil : .smooth(duration: 0.22), value: words)
     .animation(preferences.transition, value: text)
     .animation(preferences.transition, value: status)
     .animation(preferences.transition, value: isLive)
-    .animation(.easeOut(duration: 0.15), value: isHovering)
     // Somebody who moves the pointer over it is reading or about to click. A pointer that only lies there isn't.
     .onContinuousHover { phase in
       guard case .active = phase, lastMove.map({ .now() - $0 > .milliseconds(400) }) ?? true else {
@@ -127,20 +126,14 @@ struct SpeechPill: View {
     .accessibilityValue(words)
   }
 
-  private var buttons: some View {
-    HStack(spacing: DesignTokens.Space.m) {
-      Button(isCopied ? "Copied" : "Copy") {
-        NSPasteboard.general.clearContents()
-        isCopied = NSPasteboard.general.setString(text ?? "", forType: .string)
-      }
-      if model.state.problem != nil, model.state.question == nil {
-        Button("Settings", action: model.actions.openSettings)
-      } else if let task = model.state.replyTaskID {
-        Button("Open in chat") { model.actions.openInChat(task) }
-      }
-      if model.state.question == nil { Button("Close") { model.dismissSpeech() } }
-    }
-    .buttonStyle(.plain).foregroundStyle(.white.opacity(isHovering ? 0.95 : 0.5))
+  /// A question waits for its answer, and macOS for its password.
+  private var canClose: Bool {
+    text != nil && model.liveWords == nil && model.state.question == nil
+      && !model.state.isWaitingForKeychain && !model.isWorking
+  }
+
+  private var needsSettings: Bool {
+    model.state.question == nil && model.state.problem?.contains("Settings") == true
   }
 }
 

@@ -80,8 +80,6 @@ public final class ShellState {
 
   // Cards
   public var reply: Reply?
-  /// The task the reply belongs to, for "Open in chat".
-  public var replyTaskID: TaskID?
   public var question: PendingQuestion?
   /// Reviews in the order they came. The first one is on screen.
   public private(set) var reviews: [ReviewSession] = []
@@ -188,7 +186,6 @@ public final class ShellState {
       focusedTaskID = task.id
       // A new task makes the last answer old news.
       reply = nil
-      replyTaskID = nil
       problem = nil
     case .taskChanged(let task):
       guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
@@ -202,9 +199,8 @@ public final class ShellState {
       if focusedTaskID == id { focusedTaskID = nil }
       if question?.task == id { question = nil }
     case .focusChanged(let id): focusedTaskID = id
-    case .reply(let id, let reply):
+    case .reply(_, let reply):
       self.reply = reply
-      replyTaskID = id
       answered = spoken
     case .question(let id, let text): question = PendingQuestion(task: id, text: text)
     case .reviewOpened(let session):
@@ -236,7 +232,7 @@ public final class ShellState {
 
   private func clearOldAnswer() {
     guard spoken > answered, reply != nil else { return }
-    (reply, replyTaskID) = (nil, nil)
+    reply = nil
   }
 
   private func apply(_ event: VoiceEvent) {
@@ -296,7 +292,6 @@ public struct ShellActions {
   public var toggleVoice: () -> Void = {}
   public var toggleMute: () -> Void = {}
   public var focusTask: (TaskID) -> Void = { _ in }
-  public var openInChat: (TaskID) -> Void = { _ in }
   public var dismissReply: () -> Void = {}
   public var resolveBudget: (_ continuing: Bool) -> Void = { _ in }
   public var openSettings: () -> Void = {}

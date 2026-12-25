@@ -91,6 +91,70 @@ struct Compose: View {
   }
 }
 
+/// A chat, with letters big enough for a film.
+@MainActor @Observable
+final class Talk {
+  var text = ""
+  var isTyping = false
+  var sent: String?
+}
+
+struct Chat: View {
+  let talk: Talk
+
+  var body: some View {
+    VStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 12) {
+        Spacer(minLength: 0)
+        bubble("Made it home! Such a nice evening", isOwn: false)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        if let sent = talk.sent {
+          HStack {
+            Spacer(minLength: 60)
+            bubble(sent, isOwn: true)
+          }
+          .transition(.scale(scale: 0.6, anchor: .bottomTrailing).combined(with: .opacity))
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, 30).padding(
+        .bottom, 20)
+      HStack(alignment: .bottom, spacing: 14) {
+        ZStack(alignment: .topLeading) {
+          if talk.text.isEmpty, !talk.isTyping {
+            Text("Message").foregroundStyle(.tertiary)
+          }
+          Text(talk.text) + Text(talk.isTyping ? "|" : "").foregroundStyle(Color.accentColor)
+        }
+        .font(.system(size: 34)).lineSpacing(5)
+        .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
+        .padding(.horizontal, 22).padding(.vertical, 13)
+        .overlay {
+          RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(
+            .quaternary, lineWidth: 1.5)
+        }
+        Image(systemName: "arrow.up").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+          .frame(width: 56, height: 56)
+          .background(talk.text.isEmpty ? Color.gray.opacity(0.4) : .accentColor, in: .circle)
+          .padding(.bottom, 2)
+      }
+      .padding(.horizontal, 24).padding(.bottom, 24)
+    }
+    .background(Color(nsColor: .textBackgroundColor))
+    .navigationTitle(besideTheLights + "Anna")
+    .animation(.spring(duration: 0.34, bounce: 0.28), value: talk.sent)
+    .animation(.smooth(duration: 0.16), value: talk.text.count > 36)
+  }
+
+  private func bubble(_ text: String, isOwn: Bool) -> some View {
+    Text(text).font(.system(size: 31)).lineSpacing(4)
+      .foregroundStyle(isOwn ? .white : .primary)
+      .padding(.horizontal, 22).padding(.vertical, 13)
+      .background(
+        isOwn ? Color.accentColor : Color(nsColor: .quaternaryLabelColor),
+        in: .rect(cornerRadius: 26, style: .continuous))
+  }
+}
+
 /// The title would lie under the three drawn buttons.
 private let besideTheLights = String(repeating: "\u{2003}", count: 5)
 

@@ -59,6 +59,7 @@ private struct BarGroup: View {
                 .modifier(DragsBar(model: model)).transition(emerge).zIndex(2)
             } else if !status.isEmpty {
               StatusLine(text: status)
+                .modifier(UnderTheDrop(side: state.side, drop: metrics.barHeight))
                 .frame(maxWidth: min(width, 340), alignment: alignment)
                 .onTapGesture { model.correctHeard() }
                 .help(state.heard == nil ? status : "Click to correct what I heard")
@@ -116,6 +117,30 @@ private struct BarGroup: View {
       ? .opacity
       : .move(edge: model.state.opensUp ? .bottom : .top).combined(with: .opacity)
         .combined(with: .scale(scale: 0.9, anchor: model.state.opensUp ? .bottom : .top))
+  }
+}
+
+/// Next to the edge of the display everything starts where the drop starts. A word or two would hang off to one side, so what
+/// fits is put in the middle under the drop.
+struct UnderTheDrop: ViewModifier {
+  var side: BarCorner
+  var drop: CGFloat
+
+  func body(content: Content) -> some View {
+    content.visualEffect { [side, drop] view, place in
+      view.offset(x: Self.shift(width: place.size.width, drop: drop, side: side))
+    }
+  }
+
+  nonisolated static func shift(width: CGFloat, drop: CGFloat, side: BarCorner) -> CGFloat {
+    let over = (width - drop) / 2
+    // The gap between the bar and the edge of the display, less a little so it doesn't touch.
+    guard over <= DesignTokens.Size.barMargin - 3 else { return 0 }
+    return switch side {
+    case .topLeft: -over
+    case .topCenter: 0
+    case .topRight: over
+    }
   }
 }
 
@@ -373,7 +398,7 @@ struct StatusLine: View {
         .id(text)
         .transition(.opacity)
     }
-    .padding(.horizontal, DesignTokens.Space.m)
+    .padding(.horizontal, DesignTokens.Space.s)
     .padding(.vertical, DesignTokens.Space.xs + 1)
     .background(
       .black.opacity(preferences.reduceTransparency || preferences.increaseContrast ? 1 : 0.74),

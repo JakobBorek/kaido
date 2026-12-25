@@ -51,7 +51,7 @@ enum OnboardingStep: Int, CaseIterable, Identifiable, Sendable {
 
 /// What the user wants Wingsuit to think with.
 enum EngineChoice: String, CaseIterable, Identifiable, Sendable {
-  case claude, other, local, both
+  case claude, plan, other, local, both
 
   var id: String { rawValue }
   var usesClaude: Bool { self == .claude || self == .both }

@@ -66,7 +66,7 @@ struct ShellStateTests {
       .voice(.transcript(.init(utterance: 2, stableText: "take the first one", isFinal: true))))
     task.step = 2
     state.apply(.taskChanged(task))
-    #expect(state.reply == nil && state.replyTaskID == nil)
+    #expect(state.reply == nil)
     state.apply(.reply(task.id, Reply(text: "Done.")))
     task.state = .finished(summary: "Done.")
     state.apply(.taskChanged(task))

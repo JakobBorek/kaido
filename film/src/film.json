@@ -1,0 +1,14 @@
+{
+  "length": 660,
+  "skies": [["#C9452F", "#FFA98C", "#FFE4AE"], ["#2458D8", "#8CC4FF", "#FFE3CF"], ["#2A3FC4", "#7F9BFF", "#FFB9A6"]],
+  "lines": [
+    { "at": 0.25, "file": "01_text-anna_take2", "say": "Hey Kaido, can you please text Anna and thank her for dinner?" },
+    { "at": 3.72, "file": "02_sound-like-me_take4", "say": "No, no, make it sound like me." },
+    { "at": 6.72, "file": "03_perfect-send-it_take2", "say": "Perfect. Send it." },
+    { "at": 8.55, "file": "04_draw-me-a-rocket_take2", "say": "Now draw me a rocket." },
+    { "at": 10.42, "file": "05_bigger-calm", "say": "Bigger." },
+    { "at": 11.45, "file": "06_bigger-excited_take2", "say": "Bigger!" },
+    { "at": 12.46, "file": "07_let-it-fly_take3", "say": "And let it fly." },
+    { "at": 18.0, "file": "09_kaido-just-say-it_take1", "say": "Kaido. Just say it.", "title": true }
+  ]
+}

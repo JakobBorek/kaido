@@ -10,6 +10,8 @@ public final class ChatModelProvider: ModelProvider {
   public let descriptor: ProviderDescriptor
   private let endpoint: CustomEndpoint
   private let key: String?
+  /// Set when the user's ChatGPT plan pays.
+  private let account: ChatGPTAccount?
   private let session: URLSession
   private let retries: ReplyRetries
   private let habits = Mutex(Habits())
@@ -48,9 +50,18 @@ public final class ChatModelProvider: ModelProvider {
     self.init(endpoint: endpoint, key: key)
   }
 
-  init(endpoint: CustomEndpoint, key: String?, retries: ReplyRetries = ReplyRetries()) {
+  /// With the user's ChatGPT plan instead of a key.
+  public convenience init(endpoint: CustomEndpoint, account: ChatGPTAccount) {
+    self.init(endpoint: endpoint, key: nil, account: account)
+  }
+
+  init(
+    endpoint: CustomEndpoint, key: String?, account: ChatGPTAccount? = nil,
+    retries: ReplyRetries = ReplyRetries()
+  ) {
     self.endpoint = endpoint
     self.key = key
+    self.account = account
     self.retries = retries
     descriptor = ProviderDescriptor(
       id: ChatMessages.providerID, engine: .custom, displayName: endpoint.name,
@@ -79,9 +90,9 @@ public final class ChatModelProvider: ModelProvider {
     guard !isWarm else { return }
     // One service's list of models is a megabyte. It has something shorter to ask for.
     let path = ModelService.at(endpoint.baseURL)?.id == "openrouter" ? "key" : "models"
-    var request = request(path)
-    request.timeoutInterval = 10
     do {
+      var request = try await request(path)
+      request.timeoutInterval = 10
       let (body, response) = try await session.data(for: request)
       warmedAt.withLock { $0 = .now() }
       if (response as? HTTPURLResponse)?.statusCode == 401 { throw ProviderError.invalidCredential }
@@ -95,7 +106,12 @@ public final class ChatModelProvider: ModelProvider {
     [ModelInfo(id: endpoint.model, displayName: endpoint.model)]
   }
 
-  public func model(for speed: ModelSpeed, override: String?) async -> String { endpoint.model }
+  public func model(for speed: ModelSpeed, override: String?) async -> String { model(override) }
+
+  /// A plan has several models, a key was given for one.
+  private func model(_ override: String?) -> String {
+    account == nil ? endpoint.model : override ?? endpoint.model
+  }
 
   public func cost(of usage: TokenUsage, model: String) -> Double {
     endpoint.price?.cost(of: usage) ?? 0
@@ -125,7 +141,7 @@ public final class ChatModelProvider: ModelProvider {
     while true {
       try Task.checkCancellation()
       let body = body(request, messages)
-      var reply = ChatReply(model: endpoint.model, turn: request.turn)
+      var reply = ChatReply(model: model(request.modelOverride), turn: request.turn)
       let pictures = Self.pictures(in: messages)
       func spent() -> TokenUsage {
         reply.usage(sent: body.count - pictures.bytes, pictures: pictures.count)
@@ -168,7 +184,7 @@ public final class ChatModelProvider: ModelProvider {
   private func body(_ request: ModelRequest, _ messages: [JSONValue]) -> Data {
     let habits = habits.withLock { $0 }
     var object: [String: JSONValue] = [
-      "model": .string(endpoint.model), "messages": .array(messages), "stream": true,
+      "model": .string(model(request.modelOverride)), "messages": .array(messages), "stream": true,
     ]
     let tools =
       (request.includesComputerTools ? ComputerFunctions.all : [])
@@ -177,7 +193,8 @@ public final class ChatModelProvider: ModelProvider {
     if !habits.limit.isEmpty { object[habits.limit] = .int(request.maxOutputTokens) }
     if habits.takesUsage { object["stream_options"] = .object(["include_usage": true]) }
     if habits.takesEffort { object["reasoning_effort"] = .string(request.effort.rawValue) }
-    return JSONValue.object(object).serialized()
+    let chat = JSONValue.object(object)
+    return (account == nil ? chat : ResponsesShape.body(chat)).serialized()
   }
 
   private static func pictures(in messages: [JSONValue]) -> (count: Int, bytes: Int) {
@@ -192,16 +209,18 @@ public final class ChatModelProvider: ModelProvider {
     return (count, bytes)
   }
 
-  private func request(_ path: String) -> URLRequest {
+  private func request(_ path: String) async throws -> URLRequest {
     var request = URLRequest(url: endpoint.baseURL.appending(path: path))
-    if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+    if let key = try await account?.token() ?? key {
+      request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+    }
     return request
   }
 
   private func receive(
     _ body: Data, _ take: (JSONValue) throws(ProviderError) -> Void
   ) async throws {
-    var post = request("chat/completions")
+    var post = try await request(account == nil ? "chat/completions" : "responses")
     post.httpMethod = "POST"
     post.httpBody = body
     post.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -217,6 +236,7 @@ public final class ChatModelProvider: ModelProvider {
       throw Self.failure(response, body)
     }
     var isFinished = false
+    var reader = ResponsesReader()
     var line: [UInt8] = []
     for try await byte in bytes {
       guard byte == UInt8(ascii: "\n") else {
@@ -231,7 +251,12 @@ public final class ChatModelProvider: ModelProvider {
       {
         return
       }
-      guard let chunk = try? JSONValue(parsing: data) else { continue }
+      guard var chunk = try? JSONValue(parsing: data) else { continue }
+      if account != nil {
+        if let failure = ResponsesShape.failure(chunk, status: 200) { throw failure }
+        guard let same = reader.chunk(chunk) else { continue }
+        chunk = same
+      }
       try take(chunk)
       if chunk["choices"]?[0]?["finish_reason"]?.stringValue != nil { isFinished = true }
     }
@@ -243,6 +268,7 @@ public final class ChatModelProvider: ModelProvider {
     var value = try? JSONValue(parsing: body)
     // One service wraps its errors in a list.
     if let first = value?[0] { value = first }
+    if let failure = ResponsesShape.failure(value, status: response.statusCode) { return failure }
     let message =
       value?["error"]?["message"]?.stringValue ?? value?["message"]?.stringValue
       ?? value?["error"]?.stringValue ?? ""

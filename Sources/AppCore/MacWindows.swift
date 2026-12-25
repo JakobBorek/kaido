@@ -13,19 +13,16 @@ public final class MacWindows: AppWindows {
   public let dock = DockController()
   private let onboarding: () -> Void
   private let settings: () -> Void
-  private let chat: (ChatTranscript) -> Void
   private let history: ([ChatTranscript]) -> Void
   /// Opens the list of versions.
   public var openUpdates: () -> Void = {}
 
   public init(
     onboarding: @escaping () -> Void, settings: @escaping () -> Void,
-    chat: @escaping (ChatTranscript) -> Void,
     history: @escaping ([ChatTranscript]) -> Void = { _ in }
   ) {
     self.onboarding = onboarding
     self.settings = settings
-    self.chat = chat
     self.history = history
   }
 
@@ -52,7 +49,6 @@ public final class MacWindows: AppWindows {
   public func hideBar() { bar?.hide() }
   public func showOnboarding() { onboarding() }
   public func openSettings() { settings() }
-  public func openChat(_ transcript: ChatTranscript) { chat(transcript) }
   public func openHistory(_ recent: [ChatTranscript]) { history(recent) }
   public func openLogFolder() { NSWorkspace.shared.open(AppPaths.logs) }
   public func showDockIcon(_ visible: Bool) { dock.setVisible(visible) }
@@ -63,8 +59,9 @@ public final class MacWindows: AppWindows {
 }
 
 @MainActor
-public final class StatusItemController: NSObject {
+public final class StatusItemController: NSObject, NSMenuDelegate {
   private weak var app: AppCoordinator?
+  private let models = NSMenuItem(title: "Model", action: nil, keyEquivalent: "")
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
   init(app: AppCoordinator) {
@@ -81,6 +78,9 @@ public final class StatusItemController: NSObject {
     menu.addItem(entry("Open \(AppIdentity.name)", #selector(open)))
     menu.addItem(entry("Stop \(AppIdentity.name)", #selector(stop)))
     menu.addItem(.separator())
+    models.submenu = NSMenu()
+    menu.addItem(models)
+    menu.delegate = self
     menu.addItem(entry("Settings…", #selector(settings), key: ","))
     menu.addItem(entry("Quit \(AppIdentity.name)", #selector(quit), key: "q"))
     item.menu = menu
@@ -89,6 +89,42 @@ public final class StatusItemController: NSObject {
   isolated deinit { NSStatusBar.system.removeStatusItem(item) }
 
   var menu: NSMenu? { item.menu }
+
+  /// The choice depends on who pays, so it's put together when somebody looks.
+  public func menuNeedsUpdate(_ menu: NSMenu) {
+    guard let settings = app?.dependencies.settings.current else { return }
+    Self.fill(models, from: settings)
+    for item in models.submenu?.items ?? [] where !item.isSeparatorItem {
+      (item.target, item.action) = (self, #selector(chooseModel))
+    }
+  }
+
+  static func fill(_ models: NSMenuItem, from settings: WingsuitSettings) {
+    let choices = settings.modelChoices
+    models.isHidden = choices.isEmpty
+    models.submenu?.removeAllItems()
+    guard !choices.isEmpty else { return }
+    let chosen = settings.chosenModel
+    models.title = "Model: " + (chosen.map { WingsuitSettings.name(of: $0) } ?? "Automatic")
+    func add(_ title: String, _ id: String?) -> NSMenuItem {
+      let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+      item.representedObject = id
+      item.state = chosen == id ? .on : .off
+      models.submenu?.addItem(item)
+      return item
+    }
+    let automatic = add("Automatic", nil)
+    if let pair = settings.automaticModels {
+      automatic.subtitle = "\(pair.quick) for simple tasks, \(pair.smart) for complex ones"
+    }
+    models.submenu?.addItem(.separator())
+    for choice in choices { _ = add(choice.label, choice.id) }
+  }
+
+  @objc private func chooseModel(_ item: NSMenuItem) {
+    let id = item.representedObject as? String
+    app?.dependencies.settings.update { $0.chosenModel = id }
+  }
 
   private func entry(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
     let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)

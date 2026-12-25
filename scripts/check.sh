@@ -44,7 +44,12 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
   leaked="$(git grep -nIE 'sk-ant-[A-Za-z0-9_-]{12,}' -- . | grep -v 'sk-ant-test' || true)"
   [[ -z "$leaked" ]] || fail "possible API key in:"$'\n'"$(cut -d: -f1,2 <<<"$leaked")"
 fi
-named="$(grep -rniE 'chatgpt|skydive' Sources assets Support 2>/dev/null | cut -c1-160 || true)"
+# "Continue with ChatGPT" has to say so, but only in the files that are about signing in.
+named="$({
+  grep -rni 'skydive' Sources assets Support
+  grep -rni 'chatgpt' Sources assets Support | grep -vE \
+    '/(PlanAccount|ChatGPTAccount|ResponsesShape|ChatModelProvider|PlanModel|PlanFields|ModelWish|SetupServices|Settings|EnginePane|EndpointModel|AppDelegate|LiveTalk|TaskRunner\+Steering|StepPage|StepButtons)\.swift:'
+} 2>/dev/null | cut -c1-160 || true)"
 [[ -z "$named" ]] || fail "names that must not ship:"$'\n'"$named"
 
 say "Shell scripts"

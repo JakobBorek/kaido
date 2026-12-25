@@ -17,8 +17,20 @@ public enum ModelDefaults {
 
   /// The model a task starts with, or nil for the one that goes with the speed.
   public static func override(_ settings: WingsuitSettings, isRoutine: Bool) -> String? {
+    if settings.engine == .custom {
+      return isRoutine ? nil : settings.customEndpoint?.smarterModel
+    }
     guard settings.engine == .claude else { return nil }
     return settings.claudeModel ?? (isRoutine && settings.modelSpeed == .standard ? routine : nil)
+  }
+
+  /// Whether simple tasks get a quicker model than complex ones.
+  public static func isAutomatic(_ settings: WingsuitSettings) -> Bool {
+    switch settings.engine {
+    case .claude: settings.claudeModel == nil && settings.modelSpeed == .standard
+    case .custom: settings.customEndpoint?.smarterModel != nil
+    case .local: false
+    }
   }
 
   /// The model for a picture, or nil when the usual one is as good or the user doesn't want another.

@@ -15,6 +15,12 @@ enum PriceTable {
     return isFast ? price * 2 : price
   }
 
+  /// Haiku 5.5 costs a fifth for prompts up to 100,000 tokens, which is nearly all of ours. Without this the budget ran out five
+  /// times too early.
+  static func share(of usage: TokenUsage, model: String) -> Double {
+    withoutDate(model) == "claude-haiku-5-5" && usage.promptTokens <= 100_000 ? 0.2 : 1
+  }
+
   static func isPublished(_ model: String) -> Bool {
     published[withoutDate(model)] != nil
   }
@@ -41,8 +47,7 @@ enum PriceTable {
     "claude-sonnet-4-6": price(3, 15),
     "claude-sonnet-4-5": price(3, 15),
     "claude-sonnet-4": price(3, 15),
-    // A fifth of this for prompts up to 100,000 tokens. A price can't depend on the prompt here, so
-    // this is the one that's never too low.
+    // For prompts of more than 100,000 tokens. See `share`.
     "claude-haiku-5-5": price(0.5, 2.5),
     "claude-haiku-4-5": price(1, 5),
   ]

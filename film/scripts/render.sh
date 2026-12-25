@@ -1,32 +1,23 @@
 #!/bin/bash
-# Renders the whole film, about half an hour: film/scripts/render.sh [SHOT…]
-# Two scenes at a time. Without power from the wall it waits, because it would empty the battery. Scenes that are named are made anew, the
-# others stay as they are. Pictures → edges → joined → Remotion → film/out/film.mp4 and web.mp4.
+# Renders the film's pictures, about ten minutes: film/scripts/render.sh [FROM TO]
+# In pieces of 55 pictures, two at a time; pieces that are there already are left out. On battery it waits, because it would empty it.
+# Each piece twice: clean, and quickly once more for the edges (D-102). Then both are joined into film/public/mac.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-blender=/Applications/Blender.app/Contents/MacOS/Blender
-python=~/Library/Caches/kaido-film/kokoro/venv/bin/python
-logs=film/out/logs; mkdir -p $logs
-shots=("$@"); [[ $# -gt 0 ]] || shots=(dinner rocket maths export end close keys)
-until pmset -g batt | grep -q "AC Power"; do sleep 15; done
-echo "begins $(date +%T)"
+export blender=/Applications/Blender.app/Contents/MacOS/Blender logs=film/out/logs; mkdir -p "$logs"
+from="${1:-1}"; to="${2:-$(python3 -c 'import json; print(json.load(open("film/src/film.json"))["length"])')}"
+until pmset -g batt | grep -q "AC Power"; do sleep 10; done
 one() {
-  while pmset -g batt | grep -q "Battery Power"; do sleep 15; done
-  "$blender" -b -P film/scripts/macbook.py -- "$1" film/out/clean --samples 8 > "$logs/$1.log" 2>&1
-  "$blender" -b -P film/scripts/macbook.py -- "$1" film/out/edges --samples 8 --edges > "$logs/$1-edges.log" 2>&1
-  "$blender" -b -P film/scripts/macbook.py -- "$1" film/out/corners --corners > "$logs/$1-corners.log" 2>&1
-  echo "$1 $(ls "film/out/clean/$1" | wc -l) $(ls "film/out/edges/$1" | wc -l) $(date +%T)"
+  read -r a b <<<"$1"; blur=(); ((b < 419 || a > 525)) || blur=(--blur)
+  "$blender" -b -P film/scripts/macbook.py -- launch film/out/clean --samples 8 --frames "$a" "$b" ${blur[@]+"${blur[@]}"} > "$logs/clean-$a.log" 2>&1
+  "$blender" -b -P film/scripts/macbook.py -- launch film/out/edges --samples 8 --edges --frames "$a" "$b" ${blur[@]+"${blur[@]}"} > "$logs/edges-$a.log" 2>&1
+  echo "$a–$b $(date +%T)"
 }
-export -f one; export blender logs
-for shot in "${shots[@]}"; do rm -rf "film/out/clean/$shot" "film/out/edges/$shot" "film/public/mac/$shot"; done
-printf '%s\n' "${shots[@]}" | xargs -P 2 -I{} bash -c 'one {}'
-"$python" - <<'PY'
-import json, pathlib
-shots = json.loads(pathlib.Path("film/src/shots.json").read_text()); names = list(shots)
-for kind in ("clean", "edges"):
-    for name, shot in shots.items():
-        wanted = shot["length"] + (0 if name == names[-1] else 8); there = len(list(pathlib.Path(f"film/out/{kind}/{name}").glob("*.jpg")))
-        assert there >= wanted, f"{kind} {name}: only {there} of {wanted} pictures"
-PY
+export -f one
+for ((a = from; a <= to; a += 55)); do
+  b=$((a + 54 < to ? a + 54 : to)); there=1
+  for ((n = a; n <= b; n++)); do [[ -s "film/out/edges/launch/$(printf %04d $n).jpg" ]] || { there=""; break; }; done
+  [[ -n "$there" ]] || echo "$a $b"
+done | xargs -P 2 -I{} bash -c 'one "{}"'
+"$blender" -b -P film/scripts/macbook.py -- launch film/out/corners --corners > "$logs/corners.log" 2>&1
 python3 film/scripts/edges.py film/out/clean film/out/edges film/out/corners film/public/mac
-film/scripts/film.sh

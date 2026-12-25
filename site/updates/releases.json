@@ -1,6 +1,23 @@
 {
   "releases": [
     {
+      "version": "1.2.0",
+      "build": 317,
+      "date": "2026-12-25",
+      "notes": [
+        "Continue with ChatGPT: Kaido can run on the ChatGPT plan you already have, without a key.",
+        "Choose the model in the menu bar or in Settings, with how quick each one is. Automatic takes a smarter one for complex tasks.",
+        "Answers are only the answer: no more Copy, Open in chat and Close. They go by themselves, or with a click.",
+        "Costs with Claude Haiku are counted at their real price.",
+        "The word under the drop sits in the middle."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.2.0/Kaido-1.2.0.zip",
+      "size": 16814956,
+      "sha256": "abfcd0fe2d386ef477c5714739b585ff1aa9a8cd1d1541e57793bde37c972ccf",
+      "minimumSystem": "26.0",
+      "dmgSize": 15301511
+    },
+    {
       "version": "1.1.2",
       "build": 307,
       "date": "2026-12-25",

@@ -14,7 +14,6 @@ private final class Windows: AppWindows {
   var actions = ShellActions()
   var setup = 0
   var dock = false
-  var presented: ChatTranscript?
   func install(actions: ShellActions) { self.actions = actions }
   func showBar() {
     state.isVisible = true
@@ -27,7 +26,6 @@ private final class Windows: AppWindows {
   var settingsOpened = 0
   var logsOpened = 0
   func openSettings() { settingsOpened += 1 }
-  func openChat(_ transcript: ChatTranscript) { presented = transcript }
   var history: [ChatTranscript]?
   func openHistory(_ recent: [ChatTranscript]) { history = recent }
   func openLogFolder() { logsOpened += 1 }
@@ -447,14 +445,15 @@ private final class Rig {
     #expect(actuator.performed.value.isEmpty, "never into a password field")
     #expect(copied == ["Hunter two."])
 
-    // Stopped in the middle: what was said is still in the box.
+    // Stopped in the middle: what was said can still be pasted.
     accessibility.secureInput.value = false
     rig.keys.press(.toggleDictation)
     await rig.wait { rig.state.isDictating }
     say(rig, 2, "Dear Anna.")
     await rig.wait { rig.state.dictated == "Dear Anna." }
     rig.app.stop()
-    #expect(!rig.state.isDictating && rig.state.reply?.text == "Dear Anna.")
+    #expect(!rig.state.isDictating && copied.last == "Dear Anna.")
+    #expect(rig.state.problem?.contains("copied") == true)
     #expect(actuator.performed.value.isEmpty)
     await rig.app.shutdown()
   }

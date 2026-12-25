@@ -26,21 +26,29 @@ public struct BarSpot: Sendable, Hashable, Codable {
 public struct CustomEndpoint: Sendable, Hashable, Codable {
   public var baseURL: URL
   public var model: String
-  /// What the model costs, for the spending limits. Nil on this Mac, where it's free.
+  /// What the model costs, for the spending limits. Nil on this Mac, where it's free, and with a plan.
   public var price: ModelPrice?
   /// How much it takes in at once, when the service says so.
   public var contextTokens: Int?
+  /// The user's ChatGPT plan pays (`PlanAccount`), so there's no key and no price.
+  public var usesPlan: Bool?
+  /// What the plan offers, the quickest first.
+  public var planModels: [String]?
+  /// For complex tasks, while `model` does the simple ones. Nil when the user wants one model for everything.
+  public var smarterModel: String?
 
   public init(
-    baseURL: URL, model: String, price: ModelPrice? = nil, contextTokens: Int? = nil
+    baseURL: URL, model: String, price: ModelPrice? = nil, contextTokens: Int? = nil,
+    usesPlan: Bool? = nil
   ) {
     self.baseURL = baseURL
     self.model = model
     self.price = price
     self.contextTokens = contextTokens
+    self.usesPlan = usesPlan
   }
 
-  public var isFree: Bool { price == nil && isLoopback }
+  public var isFree: Bool { usesPlan == true || price == nil && isLoopback }
 
   /// Elsewhere only encrypted, on this Mac also without.
   public static func isAllowed(_ url: URL) -> Bool {
@@ -51,7 +59,9 @@ public struct CustomEndpoint: Sendable, Hashable, Codable {
 
   /// What to call it in the interface.
   public var name: String {
-    ModelService.at(baseURL)?.name ?? (isLoopback ? "Server on this Mac" : baseURL.host() ?? "")
+    usesPlan == true
+      ? ChatGPTPlan.name
+      : ModelService.at(baseURL)?.name ?? (isLoopback ? "Server on this Mac" : baseURL.host() ?? "")
   }
 
   /// This Mac: `localhost`, `127.0.0.0/8` or `::1`, over http or https. Checks the
