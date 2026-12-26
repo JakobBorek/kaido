@@ -78,6 +78,12 @@ public final class BarPanelController {
 
   public var isVisible: Bool { state.isVisible }
 
+  /// Not only open, but there for the user to see. Whoever presses the shortcut without seeing it wants it to appear.
+  public var isInSight: Bool {
+    // Aside for a click of the agent, it's back in a moment.
+    state.isVisible && (detour != nil || TopLayer.isOnScreen(panel))
+  }
+
   /// Where the bar sits. Setting it moves the bar and doesn't call `moved`, which is only for
   /// the user's own moves.
   public var corner: BarCorner {
@@ -96,7 +102,7 @@ public final class BarPanelController {
     isPrepared = true
     mount()
     panel.alphaValue = 0
-    panel.orderFrontRegardless()
+    toTheFront()
     panel.contentView?.layoutSubtreeIfNeeded()
     panel.displayIfNeeded()
     CATransaction.flush()
@@ -104,8 +110,9 @@ public final class BarPanelController {
     observe()
   }
 
-  /// Shows the bar on `display`, or on the active one. While it's visible, this moves it there.
-  public func show(on display: DisplayInfo? = nil) {
+  /// Shows the bar on `display`, or on the active one. While it's visible, this moves it there. When nobody has asked for it, such as after the Mac was
+  /// unlocked, it doesn't take the keyboard.
+  public func show(on display: DisplayInfo? = nil, takingKeyboard: Bool = true) {
     prepare()
     guard let target = display.map(screen(for:)) ?? activeScreen() ?? screens().first else {
       return
@@ -120,11 +127,11 @@ public final class BarPanelController {
     let wasVisible = state.isVisible
     state.isVisible = true
     motion.appear(at: frame.origin, reduceMotion: preferences().reduceMotion)
-    panel.orderFrontRegardless()
+    toTheFront()
     // In typing mode the shortcut means "let me type".
     if !state.reviews.isEmpty {
       focusReviewIfIdle()
-    } else if !wasVisible, state.inputMode == .typing {
+    } else if takingKeyboard, !wasVisible, state.inputMode == .typing {
       model.beginTyping()
     }
   }
@@ -142,7 +149,30 @@ public final class BarPanelController {
   }
 
   public func toggle() {
-    if state.isVisible { hide() } else { show() }
+    if isInSight { hide() } else { show() }
+  }
+
+  private func toTheFront() {
+    // "Hide Others" in some other app hides this one, too.
+    if NSApp?.isHidden == true { NSApp.unhideWithoutActivation() }
+    panel.orderFrontRegardless()
+    TopLayer.lift(panel)
+  }
+
+  /// ⌘H, and "Hide Others" in another app: Settings and the like go, the bar stays.
+  private func hideOtherWindows() {
+    guard state.isVisible else { return }
+    for window in NSApp.windows
+    where window !== panel && window.isVisible && window.styleMask.contains(.titled) {
+      window.orderOut(nil)
+    }
+  }
+
+  /// In front of everything until the user sends it away, whatever has been opened, switched to or hidden meanwhile.
+  func stayInFront() {
+    // Out of the agent's way for a moment. It comes back by itself.
+    guard state.isVisible, detour == nil else { return }
+    toTheFront()
   }
 
   /// Puts the caret in the field, e.g. when the agent asks something.
@@ -193,7 +223,7 @@ public final class BarPanelController {
       guard let self else { return }
       endDetour()
       settle()
-      if state.isVisible, !panel.isVisible { panel.orderFrontRegardless() }
+      if state.isVisible, !panel.isVisible { toTheFront() }
     }
   }
 
@@ -321,10 +351,21 @@ public final class BarPanelController {
     ] {
       observers.append(
         workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-          MainActor.assumeIsolated { self?.followSoon() }
+          MainActor.assumeIsolated {
+            self?.stayInFront()
+            self?.followSoon()
+          }
         })
     }
     let center = NotificationCenter.default
+    observers.append(
+      center.addObserver(forName: NSApplication.willHideNotification, object: nil, queue: .main) {
+        [weak self] _ in MainActor.assumeIsolated { self?.hideOtherWindows() }
+      })
+    observers.append(
+      center.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) {
+        [weak self] _ in MainActor.assumeIsolated { self?.stayInFront() }
+      })
     observers.append(
       center.addObserver(
         forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main

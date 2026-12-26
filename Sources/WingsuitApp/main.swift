@@ -26,17 +26,24 @@ if arguments.first == "--fixture-task" || arguments.first == "--self-test" {
   FixtureApp.run()
 }
 
-if arguments.first == HearingTest.flag {
-  HearingTest.run(seconds: arguments.dropFirst().first.flatMap(Double.init) ?? 8)
-}
-
 if arguments.first == ModelCommand.flag { ModelCommand.run(arguments.dropFirst().first) }
-if arguments.first == LiveTalk.imagineFlag { LiveTalk.imagine(Array(arguments.dropFirst())) }
-if arguments.first == HearingTest.callFlag { HearingTest.duringCall(arguments.dropFirst().first) }
-if arguments.first == HearingTest.musicFlag { HearingTest.overMusic() }
-if arguments.first == HearingTest.ownFlag { HearingTest.bothWays() }
-if arguments.first == LiveTalk.flag { LiveTalk.run(Array(arguments.dropFirst())) }
-if arguments.first == LiveTalk.dictationFlag, arguments.count > 1 { LiveTalk.dictate(arguments[1]) }
+
+#if DEBUG
+  // These listen, look and act with the permissions the user has given the app. In the one people have, any other program could start it with them.
+  if arguments.first == HearingTest.flag {
+    HearingTest.run(seconds: arguments.dropFirst().first.flatMap(Double.init) ?? 8)
+  }
+  if arguments.first == LookAround.flag { LookAround.run(arguments.dropFirst().first) }
+  if arguments.first == CrewCommand.flag { CrewCommand.run(Array(arguments.dropFirst())) }
+  if arguments.first == LiveTalk.imagineFlag { LiveTalk.imagine(Array(arguments.dropFirst())) }
+  if arguments.first == HearingTest.callFlag { HearingTest.duringCall(arguments.dropFirst().first) }
+  if arguments.first == HearingTest.musicFlag { HearingTest.overMusic() }
+  if arguments.first == HearingTest.ownFlag { HearingTest.bothWays() }
+  if arguments.first == LiveTalk.flag { LiveTalk.run(Array(arguments.dropFirst())) }
+  if arguments.first == LiveTalk.dictationFlag, arguments.count > 1 {
+    LiveTalk.dictate(arguments[1])
+  }
+#endif
 
 if arguments.isEmpty || arguments == ["--bar"] { PermissionQuestions.askAhead() }
 let app = NSApplication.shared

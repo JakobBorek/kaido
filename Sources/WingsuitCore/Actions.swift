@@ -207,11 +207,17 @@ public enum AgentAction: Sendable, Hashable {
   case showModel(SpatialRequest)
   case draw(PictureRequest)
   case quitSelf
+  /// Out of sight until it's called again.
+  case hideSelf
   /// Hands over to dictation.
   case takeDictation
   /// The Mac's own volume, not an app's.
   case changeVolume(VolumeChange)
   case media(MediaCommand)
+  /// Has software built by Codex and Claude, in the background.
+  case coding(CodingRequest)
+  /// The short way, without anything on the screen.
+  case direct(DirectMove)
   case quitApps(QuitRequest)
   /// Nil clears everything.
   case clearAnnotations(ids: [AnnotationID]?)
@@ -237,10 +243,18 @@ public enum AgentAction: Sendable, Hashable {
     case .editDrawing: "edit_drawing"
     case .showModel: "show_3d"
     case .draw: "draw"
-    case .quitSelf: "quit_yourself"
+    case .quitSelf, .hideSelf: "quit_yourself"
     case .takeDictation: "take_dictation"
     case .changeVolume: "set_volume"
-    case .media: "media"
+    case .media, .direct(.play): "media"
+    case .coding: "coding_project"
+    case .direct(.change): "mac"
+    case .direct(.search): "search"
+    case .direct(.go): "go_to"
+    case .direct(.menu): "menu"
+    case .direct(.read): "read"
+    case .direct(.files): "files"
+    case .direct(.plan): "calendar"
     case .quitApps: "quit_app"
     case .clearAnnotations: "clear_annotations"
     case .requestReview: "request_review"

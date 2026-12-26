@@ -15,10 +15,6 @@ struct SystemMedia: MediaControlling {
     case music = "com.apple.Music"
 
     var name: String { self == .spotify ? "Spotify" : "Music" }
-    static func named(_ name: String) -> Player? {
-      let name = name.lowercased()
-      return allCases.first { name.contains($0.name.lowercased()) }
-    }
     var running: NSRunningApplication? {
       NSRunningApplication.runningApplications(withBundleIdentifier: rawValue).first
     }
@@ -48,40 +44,11 @@ struct SystemMedia: MediaControlling {
     case .skip(let seconds):
       try await script { _ in "set player position to (player position + (\(Self.number(seconds))))"
       }
-    case .search(let text, let app): try await search(text, app)
     }
   }
 
   /// Only digits, a point and a minus ever get into a script.
   static func number(_ value: Double) -> String { String(format: "%.1f", locale: nil, value) }
-
-  static func searchAddress(_ text: String, _ player: Player) -> URL? {
-    guard let words = text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
-      return nil
-    }
-    return URL(
-      string: player == .spotify
-        ? "spotify:search:\(words)" : "music://music.apple.com/search?term=\(words)")
-  }
-
-  private func search(_ text: String, _ app: String?) async throws {
-    let player: Player
-    if let app {
-      guard let named = Player.named(app) else {
-        throw ActuationError.failed(
-          "That only works for Spotify and Music. Search in the app itself.")
-      }
-      player = named
-    } else {
-      player = current ?? .spotify
-    }
-    guard let address = Self.searchAddress(text, player),
-      let place = NSWorkspace.shared.urlForApplication(withBundleIdentifier: player.rawValue)
-    else { throw ActuationError.failed("\(player.name) isn't installed.") }
-    let setup = NSWorkspace.OpenConfiguration()
-    setup.activates = true
-    _ = try await NSWorkspace.shared.open([address], withApplicationAt: place, configuration: setup)
-  }
 
   @MainActor
   private func script(_ command: @Sendable (Player) -> String) throws {

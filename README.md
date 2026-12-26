@@ -1,8 +1,19 @@
 # Kaido
 
 Say what you want, and your Mac does it. Kaido listens, looks at your screen and works in your real apps while you
-watch: it clicks, types, writes in your style and draws on the screen. Use the mouse yourself and it waits, then goes on. Press Esc twice and
-it stops.
+watch. It takes the fastest way there is: it tells macOS or an app directly, finds windows on other desktops, menu commands, settings and
+files by name, and only clicks when nothing quicker exists. It types, writes in your style and draws on the screen. Use the mouse yourself and
+it waits, then goes on. Press Esc twice and it stops. It stays in front of every window until you say "hide", and "Hey Kaido, show again" or the
+shortcut brings it back.
+
+- **Errands without clicking.** "Rename all the photos to Paris 1, Paris 2, the oldest first." "What's the notice period in my contract?" "Remind me
+  tomorrow at 9 to call the bank." It reads whole documents at once, works on any number of files in one step, "undo that" puts them back, and it keeps
+  your calendar, reminders and timers.
+- **Software, built while you do something else.** "Build me a website for my bakery." Kaido makes a plan and gives the pieces to Codex and Claude Code, on
+  the plans you're signed in with, at the same time and each in a copy of its own. It runs the checks itself, lets one judge the other's work,
+  sends back what's wrong, and shows you the finished thing. A project of yours is only changed on a branch until you say "take it over".
+- **On your phone, too.** Connect a Telegram bot of your own: you get a picture when something is finished, two buttons when only you can decide, and
+  you can order the next thing from there.
 
 [**Download for Mac**](https://github.com/JakobBorek/kaido/releases/latest/download/Kaido.dmg) ·
 [Website and film](https://kaido-assistant.vercel.app)
@@ -30,6 +41,8 @@ Good places to start:
 |---|---|
 | What the model is told | `Sources/Providers/ClaudeProvider/Conversation/Prompts.swift` |
 | The tools it has | `Sources/WingsuitCore/ToolCatalog.swift`, `Sources/AgentTools` |
+| What it does without looking at the screen | `Sources/Reach`, and the sentences for it: `Sources/InstantLayer/MoveGrammar.swift` |
+| Who builds software, and how they're led | `Sources/Crew` |
 | Providers and prices | `Sources/WingsuitCore/ModelServices.swift`, `Sources/Providers/ClaudeProvider/Chat` |
 | The AI on your Mac | `config/models.lock`, `Sources/Providers/LocalProvider`, how it was trained: `research/tune` |
 | The bar, the icon, the cards | `Sources/ShellUI` |
@@ -61,7 +74,10 @@ scripts/talk.sh "Set the level to 60"   # the real model on a practice window, c
 
 ## What leaves your Mac
 
-While a task runs, screenshots, text on the screen and your request go to the provider you chose. With the AI on your Mac they stay on it. Speech
+While a task runs, screenshots, text on the screen, the names of the apps you have open on other desktops and your request go to the provider you
+chose. What a window or a file is called only goes along when the model looks for it, and what's in a document or your calendar only when you ask about it.
+With the AI on your Mac all of that stays on it. When you order software, your order and the project's files go to Codex (OpenAI) and Claude Code
+(Anthropic), the way they always do when you use them. Messages to your phone go through Telegram, if you've connected it. Speech
 becomes text on your Mac. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you can read. So are your earlier tasks and the names
 of the buttons that stood behind the tabs of an app: only what fits goes along with a request, and Settings, Teach has a switch for it. Once a day Kaido
 asks its website whether there's a new version, which you can switch off. There's no account and no tracking.

@@ -7,6 +7,7 @@ public final class InstantCommands: InstantHandling {
   private let actuator: (any Actuating)?
   private let sound: any SoundOutput
   private let media: any MediaControlling
+  private let moves: any DirectMoving
   private let clearDrawings: @Sendable () async -> Void
 
   /// Before the review gate is attached, keep the prototype entirely disconnected
@@ -19,27 +20,34 @@ public final class InstantCommands: InstantHandling {
 
   /// `clearDrawings` removes the marks on screen, which belong to the overlay.
   public convenience init(
-    catalog: any AppCataloging, actuator: any Actuating,
+    catalog: any AppCataloging, actuator: any Actuating, moves: any DirectMoving = NoDirectMoves(),
+    screen: @escaping @Sendable () -> AXSnapshot? = { nil },
     clearDrawings: @escaping @Sendable () async -> Void
   ) {
     self.init(
       catalog: catalog, actuator: actuator, sound: SystemSoundOutput(), media: SystemMedia(),
-      clearDrawings: clearDrawings)
+      moves: moves, screen: screen, clearDrawings: clearDrawings)
   }
 
   init(
     catalog: any AppCataloging, actuator: (any Actuating)?, sound: any SoundOutput,
-    media: any MediaControlling, clearDrawings: @escaping @Sendable () async -> Void
+    media: any MediaControlling, moves: any DirectMoving = NoDirectMoves(),
+    screen: @escaping @Sendable () -> AXSnapshot? = { nil },
+    clearDrawings: @escaping @Sendable () async -> Void
   ) {
-    grammar = InstantGrammar(resolve: { catalog.resolve($0) }, canSeek: { media.canSeek })
+    grammar = InstantGrammar(
+      resolve: { catalog.resolve($0) }, canSeek: { media.canSeek }, screen: screen)
     self.catalog = catalog
     self.actuator = actuator
     self.sound = sound
     self.media = media
+    self.moves = moves
     self.clearDrawings = clearDrawings
   }
 
   public func parse(_ text: String) -> InstantParse? { grammar.parse(text) }
+
+  public func guess(_ text: String) -> DirectMove? { grammar.guess(text) }
 
   public func execute(_ command: InstantCommand) async throws {
     if actuator == nil {
@@ -73,6 +81,7 @@ public final class InstantCommands: InstantHandling {
     case .unmute: try sound.setMuted(false)
     case .playPause: try await media.run(.playPause)
     case .media(let command): try await media.run(command)
+    case .direct(let move): _ = try await moves.run(move)
     case .type(let text): try await perform(.type(text))
     case .clearDrawings: await clearDrawings()
     default: throw ActuationError.failed("Unknown instant command.")

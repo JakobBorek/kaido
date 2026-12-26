@@ -23,6 +23,8 @@ public final class ChatModelProvider: ModelProvider {
   private let retries: ReplyRetries
   private let habits = Mutex(Habits())
   private let warmedAt = Mutex<MonotonicTime?>(nil)
+  /// How many add-ons the server on this Mac has loaded. Asked once for each server.
+  private let addOns = Mutex<(base: URL, count: Int)?>(nil)
   /// The page a model on this Mac is reading, or has read, before anybody has asked.
   private let ahead = Mutex<(page: Data?, work: Task<Void, any Error>?)>((nil, nil))
 
@@ -138,14 +140,20 @@ public final class ChatModelProvider: ModelProvider {
   /// Opens the line and has the instructions and tools read, while the user is still talking. Costs nothing.
   public func readAhead(_ request: ModelRequest) async throws -> UsageEvent? {
     if place != nil {
-      let page = SmallModel.beginning(
-        request, model: endpoint.model, form: isTrained ? .short : .full
-      ).serialized()
+      // Whoever is asked first reads first.
+      let skills: [SmallModel.Skill?] = await hasTwoParts() ? [.moves, .screen] : [nil]
+      let pages = skills.map {
+        SmallModel.beginning(
+          request, model: endpoint.model, form: isTrained ? .short : .full, skill: $0
+        ).serialized()
+      }
       let work: Task<Void, any Error>? = ahead.withLock { ahead in
-        guard ahead.page != page else { return nil }
+        guard ahead.page != pages[0] else { return nil }
         ahead.work?.cancel()
-        let work = Task { [weak self] in _ = try await self?.receive(page) { _ in } }
-        ahead = (page, work)
+        let work = Task { [weak self] in
+          for page in pages { _ = try await self?.receive(page) { _ in } }
+        }
+        ahead = (pages[0], work)
         return work
       }
       try await work?.value
@@ -190,6 +198,22 @@ public final class ChatModelProvider: ModelProvider {
     }
   }
 
+  /// What a trained model has learned can come in two add-ons, and each request goes to one of them.
+  private func hasTwoParts() async -> Bool {
+    guard isTrained, let here = try? await place?() else { return false }
+    if let known = addOns.withLock({ $0 }), known.base == here.base { return known.count > 1 }
+    var request = URLRequest(
+      url: here.base.deletingLastPathComponent().appending(path: "lora-adapters"))
+    request.timeoutInterval = 5
+    if let key = here.key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+    guard let (data, response) = try? await session.data(for: request),
+      (response as? HTTPURLResponse)?.statusCode == 200
+    else { return false }
+    let count = (try? JSONValue(parsing: data))?.arrayValue?.count ?? 0
+    addOns.withLock { $0 = (here.base, count) }
+    return count > 1
+  }
+
   private func run(_ request: ModelRequest, deliver: (ModelStreamEvent) -> Void) async throws {
     let isSmall = place != nil && request.includesComputerTools
     // It stops where it is, and what has been read by then counts.
@@ -202,6 +226,9 @@ public final class ChatModelProvider: ModelProvider {
     let form = isSmall ? SmallModel.form(for: request, isTrained: isTrained) : .full
     let messages =
       isSmall ? SmallModel.messages(for: request, form: form) : ChatMessages.all(for: request)
+    let isDouble = place == nil ? false : await hasTwoParts()
+    var skill = isDouble && form == .short ? SmallModel.firstSkill(for: request) : nil
+    let hasMoved = skill == .moves && SmallModel.hasMoved(request)
     var reader = isSmall ? SmallModel.Reader(request) : nil
     /// What a small model leaves out is filled in before anybody acts on it.
     func complete(_ event: ModelStreamEvent) -> ModelStreamEvent {
@@ -217,10 +244,16 @@ public final class ChatModelProvider: ModelProvider {
     var failures = 0
     while true {
       try Task.checkCancellation()
-      let asked =
+      var asked =
         isSmall
-        ? SmallModel.body(request, model: endpoint.model, form: form, isTrained: isTrained)
+        ? SmallModel.body(
+          request, model: endpoint.model, form: form, isTrained: isTrained, skill: skill)
         : body(request, messages)
+      // With two of them none is on by itself.
+      if isDouble, !isSmall, var whole = asked.objectValue {
+        whole["lora"] = .array([.object(["id": 0, "scale": 1])])
+        asked = .object(whole)
+      }
       let body = asked.serialized()
       var reply = ChatReply(model: model(request.modelOverride), turn: request.turn)
       let pictures = Self.pictures(in: messages)
@@ -229,11 +262,31 @@ public final class ChatModelProvider: ModelProvider {
       }
       let failure: ProviderError
       var lines = ShortLines()
+      // Held back until the first word has said whose business it is.
+      var (held, beginning, isDecided, isForTheOther) = ([JSONValue](), "", skill != .moves, false)
       do {
         try await receive(asked, body) { chunk throws(ProviderError) in
+          held.append(chunk)
+          if !isDecided {
+            let choice = chunk["choices"]?[0]
+            beginning += choice?["delta"]?["content"]?.stringValue ?? ""
+            let isMove = SmallModel.Skill.isMove(
+              beginning, isOver: choice?["finish_reason"]?.stringValue != nil, mayFinish: hasMoved)
+            guard let isMove else { return }
+            guard isMove else {
+              isForTheOther = true
+              throw ProviderError.streamInterrupted("It's about something on the screen.")
+            }
+            isDecided = true
+          }
           let isShort = form == .short
-          let chunk = isShort ? lines.translate(chunk) : chunk
-          for event in try reply.ingest(chunk, callsAreWhole: isShort) { deliver(complete(event)) }
+          for chunk in held {
+            let chunk = isShort ? lines.translate(chunk) : chunk
+            for event in try reply.ingest(chunk, callsAreWhole: isShort) {
+              deliver(complete(event))
+            }
+          }
+          held = []
         }
         for event in reply.end() { deliver(complete(event)) }
         deliver(.usage(spent()))
@@ -241,6 +294,10 @@ public final class ChatModelProvider: ModelProvider {
         warmedAt.withLock { $0 = .now() }
         return
       } catch let error as ProviderError {
+        if isForTheOther {
+          skill = .screen
+          continue
+        }
         failure = error
       } catch {
         try Task.checkCancellation()
@@ -343,6 +400,9 @@ public final class ChatModelProvider: ModelProvider {
       for try await byte in bytes where body.count < 1 << 16 { body.append(byte) }
       throw Self.failure(response, body)
     }
+    // Whoever has heard enough doesn't let it talk to the end.
+    var hasHeardEnough = true
+    defer { if hasHeardEnough { bytes.task.cancel() } }
     var isFinished = false
     var reader = ResponsesReader()
     var line: [UInt8] = []
@@ -357,6 +417,7 @@ public final class ChatModelProvider: ModelProvider {
       if String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         == "[DONE]"
       {
+        hasHeardEnough = false
         return
       }
       guard var chunk = try? JSONValue(parsing: data) else { continue }
@@ -368,6 +429,7 @@ public final class ChatModelProvider: ModelProvider {
       try take(chunk)
       if chunk["choices"]?[0]?["finish_reason"]?.stringValue != nil { isFinished = true }
     }
+    hasHeardEnough = false
     // Without a word that it's over, part of it may be missing.
     guard isFinished else { throw ProviderError.streamInterrupted("The reply ended early.") }
   }

@@ -102,7 +102,7 @@ import WingsuitMocks
     look.finish()
     await rig.waitForEnd(of: first)
     // Somebody needs a moment to answer. Until then what was said is noted down.
-    while await rig.engine.transcripts().isEmpty { await Task.yield() }
+    while await rig.engine.notes().isEmpty { await Task.yield() }
     let task = await rig.run(request)
     for _ in 0..<2 {
       let turn = await provider.next()

@@ -9,9 +9,15 @@ public protocol AppWindows: AnyObject {
   var state: ShellState { get }
   func install(actions: ShellActions)
   func showBar()
+  /// Shows it without taking the keyboard: nobody has asked for it.
+  func returnBar()
   func hideBar()
+  /// Whether the user can really see it now.
+  var isBarInSight: Bool { get }
   func showOnboarding()
   func openSettings()
+  /// The window with the coding projects.
+  func openProject(_ id: UUID?)
   /// Everything done before. The newest first.
   func openHistory(_ recent: [ChatTranscript])
   func openLogFolder()
@@ -26,8 +32,8 @@ enum ShortcutDecision: Equatable {
     wantsVoice: Bool, microphone: Bool
   ) -> Self {
     if blocked { return .ignore }
-    if hasTask { return .stopAndMinimize }
-    if visible { return .minimize }
+    // Out of sight it always comes back, also when something is being done meanwhile. Stopping that takes another press.
+    if visible { return hasTask ? .stopAndMinimize : .minimize }
     // Quick commands work before setup is finished, by voice too.
     return .show(wantsVoice && microphone ? .voice : .typing)
   }
@@ -54,6 +60,16 @@ public final class AppCoordinator {
   var speech: Task<Void, Never>?
   var dictationEnd: Task<Void, Never>?
   var wasHiddenBeforeDictation = false
+  /// What the user has asked for from their phone. They're told there how it went.
+  var phoneTasks: Set<TaskID> = []
+  /// Sent away with "hide". It listens for its name until it's back, whatever is chosen in Settings.
+  private var isAway = false
+  /// What was ordered from the phone a moment ago. The next message may still belong to it.
+  var phoneOrder: (words: String, at: Date)?
+  /// What came while nobody could see it.
+  private var missed: [String] = []
+  /// It was open when the Mac was locked or fell asleep, and how. Afterwards it's there again.
+  private var openBefore: (mode: InputMode, isListening: Bool)?
   var dictation = Dictation()
   /// Tasks that go on once the text is written.
   var waitingForDictation: [TaskID] = []
@@ -210,7 +226,8 @@ public final class AppCoordinator {
     }
     let settings = dependencies.settings.current
     let decision = ShortcutDecision.decide(
-      blocked: !started || !interruptions.isEmpty, ready: ready, visible: state.isVisible,
+      blocked: !started || !interruptions.isEmpty, ready: ready,
+      visible: state.isVisible && windows.isBarInSight,
       hasTask: state.tasks.contains { !$0.state.isTerminal }, wantsVoice: settings.voiceOnStart,
       microphone: hasMicrophone)
     switch decision {
@@ -242,6 +259,57 @@ public final class AppCoordinator {
 
   func startTalking() { show(.voice) }
 
+  /// A timer is up. It comes back for that even when it was sent away, and rings a few times: whoever set it isn't looking.
+  public func ring(_ countdown: Countdown) {
+    let isLate = countdown.endsAt.timeIntervalSinceNow < -60
+    let isGerman = countdown.isGerman == true
+    let name =
+      countdown.title.map { isGerman ? "„\($0)“: Die Zeit ist um" : "“\($0)”: time's up" }
+      ?? (isGerman ? "Die Zeit ist um" : "Time's up")
+    let end = PlanTime(countdown.endsAt).said(isGerman: isGerman)
+    let late =
+      isGerman
+      ? " Der Timer war \(end) fertig, als dein Mac aus war."
+      : " It ended \(end), while your Mac was off."
+    let words = name + "." + (isLate ? late : "")
+    if canWork {
+      if !state.isVisible { windows.returnBar() }
+      dependencies.events.send(.reply(TaskID(), Reply(text: words)))
+    } else {
+      missed.append("\(name) (\(end)).")
+    }
+    Task { [sounds = dependencies.sounds, phone = dependencies.phone] in
+      await phone?.tell(OwnerNews(text: words))
+      for _ in 0..<(isLate ? 1 : 4) {
+        sounds.play(.ring)
+        try? await Task.sleep(for: .milliseconds(1100))
+      }
+    }
+  }
+
+  /// Whether somebody could be looking.
+  public var isHere: Bool { canWork }
+
+  /// There's news. It opens for that. When the user has sent it away or the Mac is locked, they hear it once they're back.
+  public func showNews(_ text: String) {
+    guard canWork, !isAway else {
+      missed.append(text)
+      return
+    }
+    if !state.isVisible { windows.returnBar() }
+    dependencies.events.send(.reply(TaskID(), Reply(text: text)))
+  }
+
+  /// Somebody who has ordered something, locked the Mac and comes back wants to know how it went.
+  private func tellMissed() {
+    guard canWork, !isAway, !missed.isEmpty else { return }
+    let text = missed.suffix(3).joined(separator: "\n\n")
+    missed = []
+    if !state.isVisible { windows.returnBar() }
+    dependencies.events.send(.reply(TaskID(), Reply(text: text)))
+    Task { [coding = dependencies.coding] in await coding.wasSeen() }
+  }
+
   private func show(_ mode: InputMode) {
     state.inputMode = budgetBlocksInput ? .typing : mode
     // Always in the same place, wherever it was dragged the last time.
@@ -250,12 +318,34 @@ public final class AppCoordinator {
     }
     windows.showBar()
     guard state.isVisible else { return }
+    isShown()
+  }
+
+  private func isShown() {
+    (isAway, openBefore) = (false, nil)
     do { try hotkeys.register(KeyCombo(keyCode: 2, modifiers: .command), for: .toggleVoice) } catch
     { state.problem = "Command-D is unavailable. Use the microphone button." }
     if state.inputMode == .voice { setListening(true) }
+    tellMissed()
   }
 
-  public func minimize() {
+  public func minimize() { minimize(isAway: false) }
+
+  /// "Hey Kaido, hide": out of sight until it's called by its name or the shortcut is pressed. What it's doing goes on.
+  func sendAway() { minimize(isAway: wantsVoice) }
+
+  /// The Mac is unlocked or awake again, and it's back where it was. Nothing that was stopped goes on by itself.
+  private func returnBar(_ mode: InputMode, isListening: Bool) {
+    state.inputMode = mode
+    windows.returnBar()
+    guard state.isVisible else { return }
+    isShown()
+    // `isShown` begins to listen in the voice mode. Somebody who had switched the microphone off keeps it off.
+    if mode == .voice, !isListening { setListening(false) }
+  }
+
+  private func minimize(isAway: Bool) {
+    self.isAway = isAway
     hotkeys.unregister(.toggleVoice)
     windows.hideBar()
     state.said = nil
@@ -284,13 +374,20 @@ public final class AppCoordinator {
       commandGeneration += 1
       dependencies.actuator.interrupt()
       for session in state.reviews { session.cancel(.taskStopped) }
-      minimize()
+      if state.isVisible { openBefore = (state.inputMode, wantsVoice && !state.isMuted) }
+      minimize(isAway: isAway)
       pauseAll(.userPaused)
       Task { [learning] in await learning.pause() }
     } else {
       interruptions.remove(interruption)
       accessChanged()
-      if dependencies.settings.current.listensForName, !state.isVisible { setListening(false) }
+      if interruptions.isEmpty, let before = openBefore, started {
+        returnBar(before.mode, isListening: before.isListening)
+      } else if interruptions.isEmpty, started, !missed.isEmpty, !isAway, canWork {
+        tellMissed()
+      } else if dependencies.settings.current.listensForName || isAway, !state.isVisible {
+        setListening(false)
+      }
     }
   }
 
@@ -378,7 +475,8 @@ public final class AppCoordinator {
 
   /// Closed, but there when it's called.
   var waitsForName: Bool {
-    dependencies.settings.current.listensForName && canWork && !state.isVisible && !wantsVoice
+    (dependencies.settings.current.listensForName || isAway) && canWork && !state.isVisible
+      && !wantsVoice
   }
 
   /// Somebody said "Hey Kaido".

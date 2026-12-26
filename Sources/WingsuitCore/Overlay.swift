@@ -91,6 +91,8 @@ public enum SoundCue: String, Sendable, Hashable, CaseIterable {
   case tick
   case success
   case stop
+  /// A timer is up. The only one that's heard when sounds are off: somebody waits for it.
+  case ring
 }
 
 /// Implemented in `ShellUI`. Silent when sounds are off in Settings.

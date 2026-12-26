@@ -59,8 +59,8 @@ public actor LocalModels {
   private func place(_ model: LocalModelSpec, _ folder: URL) async throws -> (
     base: URL, key: String?
   ) {
-    let addOn = model.addOn.map { folder.appending(path: $0.path) }
-    try await runtime.load(model, at: folder, adapter: addOn)
+    // A newer one that has come meanwhile is loaded with the next task.
+    try await runtime.load(model, at: folder, adapters: installer.addOns(of: model))
     idle?.cancel()
     idle = Task { [weak self] in
       guard (try? await Task.sleep(for: Self.patience)) != nil else { return }

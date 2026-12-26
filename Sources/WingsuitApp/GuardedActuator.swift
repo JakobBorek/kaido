@@ -16,6 +16,23 @@ final class GuardedActuator: Actuating {
   var cursorLocation: ScreenPoint? { actuator.cursorLocation }
 }
 
+/// The same lock for what's done without the screen. Looking up a name changes nothing.
+final class GuardedMoves: DirectMoving {
+  private let moves: any DirectMoving
+  init(_ moves: any DirectMoving) { self.moves = moves }
+
+  func run(_ move: DirectMove) async throws -> DirectMoveResult {
+    guard PracticeProof.isGiven else { throw ActuationError.notPermitted }
+    return try await moves.run(move)
+  }
+  func command(named name: String, app: String?) async throws -> [String] {
+    try await moves.command(named: name, app: app)
+  }
+  func describe(_ move: DirectMove) async -> String? { await moves.describe(move) }
+  func elsewhere() async -> Elsewhere { await moves.elsewhere() }
+  func prepare() async { await moves.prepare() }
+}
+
 /// The same lock for pressing and filling controls directly. Reading menus stays possible.
 final class GuardedControls: AccessibilityActing {
   private let controls: any AccessibilityActing

@@ -66,6 +66,25 @@ import WingsuitMocks
     #expect(rig.instant.executed.value.count == 1)
   }
 
+  /// The comma isn't the end. Handed to the model, it would have been two timers.
+  @Test func whatNeedsNoModelWaitsForTheEndOfTheSentence() async throws {
+    let provider = StagedProvider()
+    let moves = MockDirectMoves(.success(DirectMoveResult("“Pasta” rings in 12 minutes.")))
+    let rig = EngineRig(provider: provider, adjust: { $0.moves = moves })
+    let (half, whole) = ("set a timer for 12 minutes", "set a timer for 12 minutes, for the pasta")
+    let timer = DirectMove.plan(PlanRequest(.timer, title: "Pasta", minutes: 12))
+    rig.instant.commands.value[half] = InstantParse(
+      command: .direct(.plan(PlanRequest(.timer, minutes: 12))))
+    rig.instant.commands.value[whole] = InstantParse(command: .direct(timer))
+    rig.speculation.decisions.value = [.start(.model(half)), .finish(remainder: whole)]
+    say(rig, half + ",")
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(provider.requests.value.isEmpty && moves.made.value.isEmpty)
+    say(rig, whole, isFinal: true)
+    await rig.wait("the timer") { moves.made.value == [timer] }
+    #expect(provider.requests.value.isEmpty)
+  }
+
   @Test func repeatedDecisionsDontRepeatTheWork() async throws {
     let provider = StagedProvider()
     let rig = EngineRig(provider: provider)
@@ -151,6 +170,73 @@ import WingsuitMocks
     say(rig, "stop the video first", isFinal: true)
     let second = await provider.next()
     #expect(second.request.instructions.contains("stop the video first"))
+    second.call(.done)
+    second.finish()
+    await rig.waitForEnd(of: task)
+  }
+
+  /// "If you're watching a video: hey Kaido, hide." Whatever it's doing goes on out of sight.
+  @Test func sentAwayInTheMiddleOfATaskItGoesOn() async {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("sort my downloads")
+    let first = await provider.next()
+    say(rig, "Hey Kaido")
+    say(rig, "Hey Kaido, hide", isFinal: true)
+    await rig.wait("being sent away") {
+      rig.allEvents.contains { if case .hideRequested = $0 { true } else { false } }
+    }
+    first.call(.click("e3"))
+    first.finish()
+    let second = await provider.next()
+    let isMentioned = second.request.instructions.contains { $0.lowercased().contains("hide") }
+    #expect(!isMentioned, "the words are no part of the task")
+    second.call(.done)
+    second.finish()
+    await rig.waitForEnd(of: task)
+  }
+
+  /// "Pause the music, I'm on the phone" is one wish and a reason for it.
+  @Test func aReasonIsNoSecondTask() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let whole = "pause the music, I'm on the phone"
+    rig.instant.commands.value[whole.lowercased()] = InstantParse(
+      command: .playPause, remainder: "I'm on the phone")
+    let task = await rig.run(whole)
+    await rig.waitForEnd(of: task)
+    #expect(provider.requests.value.isEmpty)
+    for reason in [
+      "I'm on the phone", "because the baby is sleeping", "someone's at the door",
+      "ich bin am Telefon",
+      "weil ich schlafen will gleich", "it's too loud", "I have a meeting",
+    ] {
+      #expect(Wording.isOnlyAReason(reason) == !reason.contains("will"), "\(reason)")
+    }
+    for wish in [
+      "I'm looking for my tax return", "I need the invoice", "open Mail", "I want to hear jazz",
+      "I have to send Anna a message", "ich brauche die Rechnung",
+      "I'm on the phone, then open Notes",
+    ] {
+      #expect(!Wording.isOnlyAReason(wish), "\(wish)")
+    }
+  }
+
+  /// "Hide the sidebar or show it?" "Hide." Then the sidebar is meant.
+  @Test func anAnswerIsNoOrderToGo() async {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("change the sidebar")
+    let first = await provider.next()
+    first.call(.askUser(question: "Hide it or show it?"))
+    first.finish()
+    await rig.waitForState("the question", of: task) {
+      $0 == .paused(.waitingForAnswer("Hide it or show it?"))
+    }
+    say(rig, "hide", isFinal: true)
+    let second = await provider.next()
+    #expect(second.request.instructions == ["hide"])
+    #expect(!rig.allEvents.contains { if case .hideRequested = $0 { true } else { false } })
     second.call(.done)
     second.finish()
     await rig.waitForEnd(of: task)

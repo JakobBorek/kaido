@@ -180,6 +180,14 @@ actor TaskRunner {
   var declinedModels: Set<String> = []
   /// The last thing it said, as long as it has done nothing since.
   var lastSaid: String?
+  /// What the last thing done without the screen said about itself.
+  var deed: DirectMoveResult?
+  /// How often each call has failed.
+  var failures: [String: Int] = [:]
+  /// Something was done without the screen, so whoever says that it can't be done has tried.
+  var hasMovedDirectly = false
+  /// When the model gave up, the app has tried it on its own, once.
+  var hasTriedDirectly = false
   /// "Click send" is tried without the model, once.
   var hasTriedButton = false
   /// Messages sent because the user said so.
@@ -327,7 +335,7 @@ actor TaskRunner {
     } else if isInputOpen {
       status = "Listening"
     } else {
-      finish(doneCommands.last.map(StatusWords.did) ?? "Done")
+      finish(deed?.answer ?? deed?.said ?? doneCommands.last.map(StatusWords.did) ?? "Done")
     }
   }
 

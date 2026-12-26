@@ -226,6 +226,15 @@ public struct SafetyRules: SafetyChecking {
         return Self.refuses("\(AppIdentity.name) cannot control itself.")
       }
       return .allow
+    case .coding(let request):
+      return request.words.flatMap(containsSecret) == nil
+        ? .allow : Self.refuses("\(AppIdentity.name) doesn't pass on passwords, codes or keys.")
+    case .direct(let move):
+      switch judge(move) {
+      case .some(let verdict): return verdict
+      // A command of a menu counts by its name, as a button would.
+      case nil: activation = true
+      }
     default: return .allow
     }
 
@@ -360,6 +369,49 @@ public struct SafetyRules: SafetyChecking {
 }
 
 extension SafetyRules {
+  /// What's done without the screen. Nil for a menu command, which the rules for buttons judge.
+  private func judge(_ move: DirectMove) -> SafetyVerdict? {
+    switch move {
+    case .change(.emptyTrash, _, _):
+      return .review(.delete, summary: "Empty the Trash for good.", rule: "delete")
+    case .change(.shortcut, let name, _):
+      // Nobody but the user knows what's in it. When they've named it themselves, the loop doesn't ask.
+      return .review(
+        .settings, summary: "Run your shortcut “\(name ?? "")”.", rule: "shortcut")
+    case .change(.copyText, let text?, _), .change(.newFolder, let text?, _):
+      return containsSecret(text) == nil
+        ? .allow : Self.refuses("\(AppIdentity.name) doesn't handle passwords, codes or keys.")
+    case .search(let text, _), .play(let text, _), .go(let text, _):
+      return containsSecret(text) == nil
+        ? .allow : Self.refuses("\(AppIdentity.name) cannot search for private credentials.")
+    case .change, .read: return .allow
+    case .files(let job):
+      let names = ([job.to] + job.pairs.map(\.to)).compactMap(\.self)
+      guard names.allSatisfy({ containsSecret($0) == nil }) else {
+        return Self.refuses("\(AppIdentity.name) doesn't handle passwords, codes or keys.")
+      }
+      // It can be undone, and all the same: what goes away is the user's decision. When they've said it, the loop doesn't ask.
+      return job.deed == .trash
+        ? .review(
+          .delete, summary: "Put \(job.files.joined(separator: ", ")) into the Trash.",
+          rule: "trash") : .allow
+    case .plan(let request):
+      let texts = [request.title, request.notes, request.place].compactMap(\.self)
+      guard texts.allSatisfy({ containsSecret($0) == nil }) else {
+        return Self.refuses("\(AppIdentity.name) doesn't write down passwords, codes or keys.")
+      }
+      // A timer that's gone costs nothing.
+      let isTimer =
+        request.id?.hasPrefix("t") == true
+        || request.title?.lowercased().contains("timer") == true
+      return request.deed == .remove && !isTimer
+        ? .review(
+          .delete, summary: "Remove \(request.title.map { "“\($0)”" } ?? "it").", rule: "remove")
+        : .allow
+    case .menu: return nil
+    }
+  }
+
   static func isOwnName(_ name: String) -> Bool {
     AppIdentity.spokenNames.contains(name.lowercased())
   }

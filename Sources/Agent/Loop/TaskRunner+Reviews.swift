@@ -42,7 +42,9 @@ extension TaskRunner {
       app: target.app ?? app, windowTitle: target.windowTitle, url: target.url,
       pendingText: pending)
     // Judged without the approval first: a harmless action mustn't use one up.
-    switch safety.evaluate(proposal, declared: nil) {
+    var verdict = safety.evaluate(proposal, declared: nil)
+    if case .allow = verdict, let ordered = whatThePageMayWant(action) { verdict = ordered }
+    switch verdict {
     case .allow:
       guard let approval, isMeant(by: approval, target: target, input: input) else {
         return .unrestricted
@@ -64,7 +66,14 @@ extension TaskRunner {
         "The user said not to send it. What's written stays as it is. Finish now, and say that it's ready and not sent."
       )
     case .review(let kind, _, _) where takeOrder(for: kind): return .unrestricted
-    case .review(let kind, let summary, let rule):
+    case .review where isShortcutOfTheirs(action) || isRemovalOfTheirs(action):
+      return .unrestricted
+    case .review(let kind, let plain, let rule):
+      var summary = plain
+      // "Put 14 files into the Trash: …" instead of a pattern.
+      if case .direct(let move) = action, let words = await dependencies.moves.describe(move) {
+        summary = words
+      }
       if let approval, clock.now() - approval.receipt.approvedAt <= tuning.approval,
         case .allow = safety.evaluate(proposal, declared: approval.declaration)
       {
@@ -307,6 +316,50 @@ extension TaskRunner {
 }
 
 extension TaskRunner {
+  /// "Run my morning shortcut": they've named it, so it's their order. Not once a page has tried to give some.
+  private func isShortcutOfTheirs(_ action: AgentAction) -> Bool {
+    guard case .direct(.change(.shortcut, let name?, _)) = action, !sawOrders else { return false }
+    let said = Set(
+      messages.filter { $0.role == .user }.flatMap {
+        Wording.normalized($0.text).split(separator: " ").map(String.init)
+      })
+    let words = Wording.normalized(name).split(separator: " ").map(String.init)
+    return !words.isEmpty && words.allSatisfy(said.contains)
+  }
+
+  /// Once a page has tried to give orders, whatever reaches far beyond the screen needs the user's yes: it may be the page that wants it.
+  private func whatThePageMayWant(_ action: AgentAction) -> SafetyVerdict? {
+    guard sawOrders else { return nil }
+    switch action {
+    case .coding(let request):
+      return request.words.map {
+        .review(
+          .permission, summary: "Have Codex and Claude do this: \($0.prefix(240))", rule: "coding")
+      }
+    case .direct(.files(let job)) where job.deed != .list && job.deed != .undo:
+      return .review(
+        .permission, summary: "\(StatusWords.doing(action)) in \(job.folder ?? "this folder").",
+        rule: "files")
+    default: return nil
+    }
+  }
+
+  /// "Delete all screenshots on my desktop", "cancel the dentist": what they've ordered in so many words, and only what can be undone or named.
+  /// Not once a page has tried to give orders.
+  private func isRemovalOfTheirs(_ action: AgentAction) -> Bool {
+    guard !sawOrders else { return false }
+    switch action {
+    // Everything in a folder is so much that they see the number first.
+    case .direct(.files(let job)) where job.deed == .trash && !job.files.contains("*"): break
+    case .direct(.plan(let request)) where request.deed == .remove: break
+    default: return false
+    }
+    // "Undo that", right after it was put there.
+    if case .direct(let move) = action, isTakeback(move) { return true }
+    return messages.contains { $0.role == .user && Wording.ordersRemoval($0.text) }
+      || Wording.ordersRemoval(request)
+  }
+
   /// What the user said last.
   private var latestWish: String { messages.last { $0.role == .user }?.text ?? request }
 

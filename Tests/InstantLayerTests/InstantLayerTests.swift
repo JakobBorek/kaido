@@ -113,7 +113,6 @@ struct GrammarTests {
     ("jump to 45 seconds", .seek(45)), ("skip the song to 1:05", .seek(65)),
     ("skip ahead 30 seconds", .skip(30)), ("go back ten seconds", .skip(-10)),
     ("rewind 15 seconds", .skip(-15)), ("next song", .next), ("previous song", .previous),
-    ("search for chill music on Spotify", .search("chill music", app: "spotify")),
   ]) func songsAreMovedBySentence(_ sentence: String, _ command: MediaCommand) {
     #expect(player.parse(sentence)?.command == .media(command))
   }

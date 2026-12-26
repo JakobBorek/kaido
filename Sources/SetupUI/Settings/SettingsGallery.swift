@@ -105,6 +105,14 @@ enum SettingsGallery {
     // Everything on it, down to the last section.
     scene("settings-teach-whole", .teach, size: CGSize(width: 720, height: 1180)),
     scene("settings-teach-later", .teach, services: firstVersion()),
+    scene("settings-coding-all", .coding, size: tall),
+    scene("settings-coding-scan", .coding, size: tall) { model in
+      model.phone.key = "123456789:test"
+      await model.phone.connect()
+    },
+    scene(
+      "settings-coding-connected", .coding, size: tall,
+      services: GallerySamples.services { ($0.phoneBot, $0.phoneChat) = ("alex_kaido_bot", 1) }),
     scene("settings-general-all", .general, size: tall),
     scene(
       "settings-general-conflict", .general,

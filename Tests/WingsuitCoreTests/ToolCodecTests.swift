@@ -48,7 +48,11 @@ struct ToolCodecTests {
       DrawingEdit(names: ["house"], moveX: 40, moveY: -3, scale: 1.5, degrees: 20, fill: "blue")),
     .editDrawing(DrawingEdit(center: point, color: "red")),
     .editDrawing(DrawingEdit(names: ["car"], around: 90, tilt: -10, spins: false)),
-    .quitSelf, .takeDictation,
+    .quitSelf, .hideSelf, .takeDictation,
+    .coding(.start(CodingOrder(goal: "a page", folder: "/tmp/shop", name: "Shop"))),
+    .coding(.start(CodingOrder(goal: "a page"))), .coding(.status(project: nil)),
+    .coding(.change(project: "shop", words: "make it blue")), .coding(.stop(project: "shop")),
+    .coding(.goOn(project: nil)), .coding(.open(project: "shop")),
     .draw(
       PictureRequest(
         name: "moon", svg: #"<svg viewBox="0 0 10 10"><path d="M1 1L9 9" fill="url(#g)"/></svg>"#,
@@ -71,7 +75,32 @@ struct ToolCodecTests {
     .quitApps(QuitRequest(names: ["Mail", "Notes"])),
     .quitApps(QuitRequest(isAll: true, except: ["Spotify"])),
     .media(.playPause), .media(.next), .media(.previous), .media(.seek(80)), .media(.skip(-10)),
-    .media(.search("chill music", app: "Spotify")),
+    .direct(.play("chill music", app: "Spotify")), .direct(.play("jazz", app: nil)),
+    .direct(.search("chill music", place: "Spotify")), .direct(.search("cats", place: nil)),
+    .direct(.go("desktop 3", kind: .desktop)), .direct(.go("Budget 2026", kind: nil)),
+    .direct(.menu("File > New Playlist", app: "Music")), .direct(.menu("Copy", app: nil)),
+    .direct(.change(.darkMode, to: "on", app: nil)),
+    .direct(.change(.brightness, to: "40", app: nil)),
+    .direct(.change(.window, to: "left", app: "Safari")),
+    .direct(.change(.lockScreen, to: nil, app: nil)),
+    .direct(.read(ReadRequest())),
+    .direct(.read(ReadRequest(file: "Contract.pdf", about: "the deposit", part: 2))),
+    .direct(
+      .files(
+        FileJob(.rename, folder: "Downloads", files: ["*.jpg"], to: "Paris {n}", order: .date))),
+    .direct(
+      .files(FileJob(.rename, folder: "~/Scans", pairs: [.init(from: "a.pdf", to: "Bill")]))),
+    .direct(.files(FileJob(.undo))), .direct(.files(FileJob(.list, folder: "Documents"))),
+    .direct(.files(FileJob(.rename, files: ["*"], to: "", find: " draft"))),
+    .direct(
+      .plan(
+        PlanRequest(
+          .addEvent, title: "Lunch", start: PlanTime(written: "2027-01-01T13:00"), minutes: 90,
+          place: "Mitte", repeats: .weekly))),
+    .direct(.plan(PlanRequest(.timer, title: "Pasta", minutes: 8.5))),
+    .direct(.plan(PlanRequest(.show, start: PlanTime(written: "2026-12-28")))),
+    .direct(.plan(PlanRequest(.change, id: "r3", isDone: true))),
+    .direct(.plan(PlanRequest(.remove, title: "Dentist"))),
     .changeVolume(.to(40)), .changeVolume(.by(-10)), .changeVolume(.muted(true)),
     .switchDisplay(index: 1), .taskDone(summary: "Done"),
     .findFiles(FileQuery(text: "invoice", kind: .pdf, withinDays: 7, folder: "Downloads")),
@@ -87,6 +116,21 @@ struct ToolCodecTests {
     let decoded = try ToolCodec.decode(
       toolset: action.toolsetName, name: action.toolName, inputText: text)
     #expect(decoded == action)
+  }
+
+  @Test func whatIsMissingOrWrongIsSaid() {
+    func problem(_ tool: String, _ input: String) -> String {
+      do {
+        return "\(try ToolCodec.decode(toolset: nil, name: tool, inputText: input))"
+      } catch { return "\(error)" }
+    }
+    #expect(problem("files", #"{"action": "rename", "to": "x"}"#).contains("files"))
+    #expect(problem("files", #"{"action": "shred", "files": ["a"]}"#).contains("must be one of"))
+    #expect(
+      problem("calendar", #"{"action": "add_event", "title": "x", "start": "tomorrow"}"#)
+        .contains("2026-12-27T15:00"))
+    // One name alone is a list of one.
+    #expect(problem("files", #"{"action": "trash", "files": "a.txt"}"#).contains("a.txt"))
   }
 
   @Test func everyToolIsCovered() {

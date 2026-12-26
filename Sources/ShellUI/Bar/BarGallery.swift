@@ -109,6 +109,22 @@ enum BarGallery {
       ]
       state.focusedTaskID = first.id
     },
+    bar("bar-chips-project") { state in
+      var project = CodingProject(
+        goal: "", title: "Water reminder", folder: "", phase: .building, status: "Codex: Chart")
+      project.items = (1...5).map {
+        .init(id: "\($0)", title: "", brief: "", state: $0 < 4 ? .done : .open)
+      }
+      state.projects = [project]
+      state.tasks = [task("Reply to Anna", .acting, status: "Typing in Message", step: 5)]
+    },
+    bar("bar-chips-timer") { state in
+      state.isListening = true
+      state.countdowns = [
+        Countdown(title: "Pasta", endsAt: Date(timeIntervalSinceNow: 581)),
+        Countdown(endsAt: Date(timeIntervalSinceNow: 3725)),
+      ]
+    },
     bar("bar-chips-many") { state in
       state.tasks = [
         task("Compare hotel prices", .thinking, app: "Safari"),

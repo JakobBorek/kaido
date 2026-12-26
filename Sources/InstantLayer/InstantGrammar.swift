@@ -8,6 +8,8 @@ struct InstantGrammar: Sendable {
   var resolve: @Sendable (String) -> AppCandidate?
   /// Whether "skip to 1:20" is about a player that can be told so.
   var canSeek: @Sendable () -> Bool = { false }
+  /// What the user has in front of them, if it has been read.
+  var screen: @Sendable () -> AXSnapshot? = { nil }
 
   func parse(_ text: String) -> InstantParse? {
     guard text.count <= 400 else { return nil }
@@ -20,8 +22,16 @@ struct InstantGrammar: Sendable {
     // The longest first part that is a command wins, so an "and" inside a name isn't cut.
     for cut in cuts(in: words.all) {
       let first = Words.droppingTrailing(words.all[..<cut.end], Self.trailingFillers)
-      guard let command = command(first, in: words) else { continue }
+      guard var command = command(first, in: words), !isAboutTheScreen(command) else { continue }
       let rest = words.all[cut.next...]
+      // "Find Slow River and play it" isn't looked up on the page. It's searched for, and the rest is about what comes.
+      if case .find(let what) = command, let next = rest.first,
+        MoveGrammar.orders.contains(next.text)
+      {
+        command = .direct(.search(what, place: nil))
+      }
+      // "What's on tomorrow, and write it to Tom": whoever writes has to know what's on.
+      if case .direct(.plan(let plan)) = command, plan.deed == .show, !rest.isEmpty { return nil }
       // "scroll up and down" is one wish, not two.
       if case .scroll = command, let next = rest.first, ScrollDirection(rawValue: next.text) != nil
       {
@@ -30,6 +40,16 @@ struct InstantGrammar: Sendable {
       return InstantParse(command: command, remainder: remainder(rest, of: words, after: command))
     }
     return nil
+  }
+
+  /// Less certain than `parse`, for when nothing else has worked.
+  func guess(_ text: String) -> DirectMove? {
+    if case .direct(let move)? = parse(text)?.command { return move }
+    var words = Words(String(text.prefix(400)))
+    words.dropLeading(Self.leadingFillers)
+    words.dropTrailing(Self.trailingFillers)
+    guard !words.isEmpty else { return nil }
+    return MoveGrammar(words: words.all, sentence: words, resolve: resolve).guess()
   }
 
   // MARK: Parts of a sentence
@@ -64,6 +84,14 @@ struct InstantGrammar: Sendable {
     guard !rest.isEmpty else { return nil }
     let text = words.text(of: rest)
     if case .openApp = command, resolve(text)?.confidence == 1 { return "open \(text)" }
+    // "Put Safari on the left and Notes on the right"
+    if case .direct(.change(.window, _, _)) = command,
+      !["put", "move"].contains(rest.first?.text ?? ""),
+      parse("put \(text)")?.remainder == nil,
+      case .direct(.change(.window, _, _))? = parse("put \(text)")?.command
+    {
+      return "put \(text)"
+    }
     return text
   }
 
@@ -75,15 +103,19 @@ struct InstantGrammar: Sendable {
     if let fixed = Self.phrases[essential.joined(separator: " ")] { return fixed }
     if let volume = VolumeGrammar.command(essential) { return volume }
     if let volume = VolumeGrammar.command(about: essential, isPlaying: canSeek) { return volume }
-    if let (range, app) = MediaGrammar.search(texts) {
-      return .media(.search(sentence.text(of: words[range]), app: app))
-    }
     if let media = MediaGrammar.command(essential) {
       // "Next song" is a key on the keyboard. A time, or only "next", may be about something else.
       let isKey = [.next, .previous].contains(media) && essential.count > 1
       if isKey || canSeek() { return .media(media) }
     }
     if let kept = keptApps(texts, words, in: sentence) { return .quitAll(except: kept) }
+    if let move = MoveGrammar(words: words, sentence: sentence, resolve: resolve).move() {
+      return .direct(move)
+    }
+    if let plan = PlanGrammar(words: words, sentence: sentence).request() {
+      return .direct(.plan(plan))
+    }
+    if let job = FileGrammar(words: words, sentence: sentence).job() { return .direct(.files(job)) }
     guard let verb = texts.first else { return nil }
     switch verb {
     case "scroll": return scroll(Array(essential.dropFirst()))
@@ -210,7 +242,7 @@ struct InstantGrammar: Sendable {
     let onPage = [["on", "this", "page"], ["on", "the", "page"], ["in", "this", "page"]]
     let stripped = Words.droppingTrailing(object[...], onPage)
     let isOnPage = stripped.count < object.count
-    object = stripped
+    object = Array(stripped.drop { ["hier", "here", "mal", "mir", "me"].contains($0.text) })
     guard let first = object.first, !object.isEmpty else { return nil }
     if !isOnPage {
       guard object.count <= 3, !Self.vagueStarts.contains(first.text) else { return nil }

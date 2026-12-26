@@ -252,7 +252,8 @@ import WingsuitMocks
     try await Task.sleep(for: .milliseconds(40))
     #expect(rig.actuator.performed.value == performed)
     #expect(provider.requests.value.count == requests)
-    #expect(await rig.state(of: task) == .stopped(.stopButton))
+    let end = await rig.state(of: task)
+    #expect(end == .stopped(.stopButton))
   }
 
   @Test func stoppingLetsGoOfTheMouseButton() async throws {

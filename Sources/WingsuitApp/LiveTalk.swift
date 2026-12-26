@@ -2,6 +2,7 @@ import AVFoundation
 import AgentTools
 import AppKit
 import ClaudeProvider
+import InstantLayer
 import Learning
 import LocalProvider
 import PracticeKit
@@ -128,7 +129,13 @@ enum LiveTalk {
         }
         installed = models
       }
-      let useful: Set = ["ax_press", "ax_set_value", "open_app", "open_url"]
+      let useful: Set = [
+        "ax_press", "ax_set_value", "open_app", "open_url", "mac", "search", "go_to", "menu",
+        "media", "set_volume", "quit_app", "read", "files", "calendar", "coding_project",
+        "find_files",
+      ]
+      // IMAGINED_INSTANT=1: what's understood without a model is done without one, as in real life.
+      let isWhole = ProcessInfo.processInfo.environment["IMAGINED_INSTANT"] == "1"
       let folder = ProcessInfo.processInfo.environment["IMAGINED_PLACES"]
       let memory = folder.map {
         TaskMemory(
@@ -136,10 +143,17 @@ enum LiveTalk {
           meaning: Bundle.main.url(forResource: "meaning", withExtension: "bin")
             ?? ProcessInfo.processInfo.environment["KAIDO_MEANING"].map { URL(filePath: $0) })
       }
-      await ImaginedRun.run(at: mac, provider: provider, settings: settings, memory: memory) {
-        parts in
-        AgentTools.all(parts).filter { useful.contains($0.definition.name) }
-      }
+      await ImaginedRun.run(
+        at: mac, provider: provider, settings: settings, memory: memory,
+        instant: isWhole
+          ? {
+            InstantCommands(
+              catalog: $0.apps, actuator: $0.actuator, moves: $0.moves, clearDrawings: {})
+          }
+          : nil,
+        tools: { parts, files in
+          AgentTools.all(parts, search: files).filter { useful.contains($0.definition.name) }
+        })
       await installed?.unload()
       exit(0)
     }

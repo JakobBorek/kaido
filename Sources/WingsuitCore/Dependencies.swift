@@ -37,6 +37,11 @@ public struct AgentDependencies: Sendable {
   public var recorder: any EpisodeRecording
   public var examples: any ExampleRetrieving
   public var past: any TaskRemembering = NoPastTasks()
+  public var moves: any DirectMoving = NoDirectMoves()
+  public var coding: any CodingLeading = NoCoding()
+  public var countdowns: any CountdownKeeping = NoCountdowns()
+  /// Nil when there's no way to the user's phone.
+  public var phone: (any PhoneTalking)?
 
   public init(
     settings: any SettingsStoring, events: AgentEventBus,

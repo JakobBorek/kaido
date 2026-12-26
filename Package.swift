@@ -27,7 +27,8 @@ let fluidAudio = Target.Dependency.product(name: "FluidAudio", package: "FluidAu
 
 let features = [
   "Perception", "Watcher", "Actuation", "OverlayA", "OverlayB", "Voice",
-  "SpeculationA", "SpeculationB", "InstantLayer", "ClaudeProvider", "LocalProvider", "Agent",
+  "SpeculationA", "SpeculationB", "InstantLayer", "Reach", "Crew", "ClaudeProvider",
+  "LocalProvider", "Agent",
   "AgentTools", "Safety", "Learning", "ShellUI", "SetupUI",
 ]
 
@@ -54,6 +55,8 @@ let modules: [Module] = [
   Module(name: "SpeculationA", path: "Sources/SpeculationA"),
   Module(name: "SpeculationB", path: "Sources/SpeculationB"),
   Module(name: "InstantLayer", path: "Sources/InstantLayer"),
+  Module(name: "Reach", path: "Sources/Reach"),
+  Module(name: "Crew", path: "Sources/Crew"),
   Module(name: "ClaudeProvider", path: "Sources/Providers/ClaudeProvider"),
   Module(name: "LocalProvider", path: "Sources/Providers/LocalProvider"),
   Module(name: "Agent", path: "Sources/Agent"),
@@ -94,14 +97,15 @@ let modules: [Module] = [
     hasTests: false),
   // How the app behaves as a whole, against protocols. It knows ShellState but no other module.
   Module(
-    name: "AppCore", path: "Sources/AppCore", uses: ["ShellUI"], testUses: ["Agent", "Safety"]),
+    name: "AppCore", path: "Sources/AppCore", uses: ["ShellUI"],
+    testUses: ["Agent", "Safety", "InstantLayer", "SpeculationA"]),
   // Grows module by module as they're merged and pass their tests.
   Module(
     name: "Wingsuit", path: "Sources/WingsuitApp", isExecutable: true,
     uses: [
       "ShellUI", "Actuation", "InstantLayer", "Perception", "ClaudeProvider", "Agent", "Safety",
       "AppCore", "FixtureKit", "Watcher", "PracticeKit", "SetupUI", "Voice", "AgentTools",
-      "OverlayA", "SpeculationA", "Learning", "LocalProvider",
+      "OverlayA", "SpeculationA", "Learning", "LocalProvider", "Reach", "Crew",
     ], hasTests: false),
 ]
 

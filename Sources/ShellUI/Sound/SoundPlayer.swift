@@ -25,7 +25,7 @@ public final class SoundPlayer: SoundPlaying {
   }
 
   public func play(_ cue: SoundCue) {
-    guard isOn() else { return }
+    guard isOn() || cue == .ring else { return }
     if cue == .tick {
       let now = ContinuousClock.now
       let isTooSoon = lastTick.withLock { last in

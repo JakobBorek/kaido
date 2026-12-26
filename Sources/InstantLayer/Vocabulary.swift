@@ -180,7 +180,10 @@ extension InstantGrammar {
         [
           "play", "play pause", "play / pause", "pause music", "pause song", "pause video",
           "pause playback", "resume music", "resume playback", "play music", "stop music",
-          "stop playback", "unpause", "unpause music",
+          "stop playback", "unpause", "unpause music", "spiel ab", "spiel weiter", "spiele weiter",
+          "musik weiter", "musik an", "musik aus", "mach musik an", "mach musik aus",
+          "keep playing",
+          "play on", "go on playing",
         ]
       ),
       (

@@ -4,11 +4,13 @@ import AgentTools
 import AppCore
 import AppKit
 import ClaudeProvider
+import Crew
 import InstantLayer
 import Learning
 import LocalProvider
 import OverlayA
 import Perception
+import Reach
 import Safety
 import SetupUI
 import ShellUI
@@ -33,6 +35,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var log: (any ActionLogging)?
   /// Nil when the app was built without the local runtime.
   private lazy var localModels = LocalModels(settings: settings)
+  /// Kaido's own account on the user's phone. The key is only read when there's one.
+  private lazy var phone = PhoneLine(
+    account: { [settings, secrets] in
+      guard settings.current.phoneBot != nil,
+        let key = (try? secrets.read(.phoneBotKey)) ?? nil
+      else { return nil }
+      return PhoneLine.Account(key: key, chat: settings.current.phoneChat)
+    },
+    paired: { [settings] chat in settings.update { $0.phoneChat = chat } })
+  private lazy var countdowns = Countdowns { [weak self] one in await self?.coordinator?.ring(one) }
+  private var foreman: Foreman?
+  private lazy var projects = ProjectsController(foreman ?? NoCoding() as any CodingLeading)
   private var chat: ChatWindowController?
   private var coordinator: AppCoordinator?
   private var engine: AgentEngine?
@@ -44,7 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var styleReader: StyleReader?
 
   /// Nobody's music stays quiet because the app has gone.
-  func applicationWillTerminate(_ notification: Notification) { SoundDucker.shared.end() }
+  func applicationWillTerminate(_ notification: Notification) {
+    SoundDucker.shared.end()
+    foreman?.close()
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     LaunchTrace.reached("did finish launching")
@@ -54,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       settings: { [weak self] in self?.setup.settings.show() },
       history: { [weak self] in self?.chat?.openHistory($0) })
     windows.hasModelHere = { [weak self] in self?.localModels?.installer.hasAny ?? false }
+    windows.projects = { [weak self] in self?.projects.show($0) }
     self.windows = windows
     let parts = dependencies(reviews: windows.reviewPresenter)
     (events, usage, log, safety) = (parts.events, parts.usage, parts.log, parts.safety)
@@ -81,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     hotkeys.onHardKill = { [takeover] in takeover.hardKill() }
     let opensBar = CommandLine.arguments.contains("--bar") || LaunchTrace.isPrinting
     coordinator.start(openingBar: opensBar)
+    Task { [countdowns] in await countdowns.wake() }
     windows.installMenus(for: coordinator)
     LaunchTrace.reached("menus")
     // Loading speech recognition takes a moment. The bar is up by now.
@@ -88,7 +107,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     windows.openUpdates = { [weak self] in self?.setup.settings.show(.about) }
     lookForModels()
     lookForUpdates(windows)
+    if let installer = localModels?.installer {
+      Task(priority: .utility) { [settings] in
+        try? await Task.sleep(for: .seconds(8))
+        while !Task.isCancelled {
+          if settings.current.checksForUpdates { await installer.updateAddOns() }
+          try? await Task.sleep(for: .seconds(6 * 60 * 60))
+        }
+      }
+    }
     if !opensBar, coordinator.isSetUp { openSettings() }
+    #if DEBUG
+      TryOut.begin(coordinator)
+    #endif
     Log.app.notice("Integrated app started")
   }
 
@@ -163,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     services.plan = chatGPT
+    (services.coding, services.phone) = (foreman, phone)
     services.speechEngines = [parakeet, SystemSpeechEngine()]
     services.voiceLearning = VoiceTeacher(own: ownVoice, settings: settings)
     if UpdateFeed.isOn { services.updater = Updater() }
@@ -227,6 +259,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let voice = VoiceController(
       settings: settings, parakeet: parakeet, own: ownVoice,
       isCommon: { AppCoordinator.isInDictionary($0) })
+    let controls = GuardedControls(accessibility)
+    let reach = Reach(
+      apps: catalog, actuator: actuator, controls: controls, reader: accessibility,
+      countdowns: countdowns)
+    let moves = GuardedMoves(reach)
+    Task(priority: .utility) { await reach.prepare() }
     let safety = SafetyRules()
     let recorder = EpisodeRecorder(takeover: takeover, accessibility: accessibility) {
       safety.containsSecret($0) != nil
@@ -267,17 +305,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       settings: settings, events: events, provider: { try await provider.provider(for: $0) },
       displays: DisplayManager(), frames: frames, encoder: encoder,
       screenshots: ScreenshotPrefetcher(source: frames, encoder: encoder),
-      accessibility: accessibility, accessibilityActions: GuardedControls(accessibility),
+      accessibility: accessibility, accessibilityActions: controls,
       compactor: ElementListCompactor(), watcher: EvidenceWatcher(), actuator: actuator,
       takeover: takeover, overlay: overlay,
       instant: InstantCommands(
-        catalog: catalog, actuator: actuator, clearDrawings: { await overlay.remove(nil) }),
+        catalog: catalog, actuator: actuator, moves: moves,
+        screen: { [accessibility] in
+          // Only what's in front now. A tree from the app before says nothing about this one.
+          guard let tree = accessibility.cachedSnapshot,
+            tree.app.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
+          else { return nil }
+          return tree
+        },
+        clearDrawings: { await overlay.remove(nil) }),
       apps: catalog, tools: [], safety: safety, reviews: reviews,
       usage: UsageTracker(settings: settings), log: ActionLog(settings: settings),
       permissions: permissions, voice: voice, speculation: LiveSpeculation(catalog: catalog),
       sounds: SoundPlayer(settings: settings),
       recorder: recorder, examples: recorder)
     parts.past = past
+    parts.moves = moves
+    let foreman = Foreman(
+      home: AppPaths.home.appending(path: "projects"),
+      place: { [settings] in
+        #if DEBUG
+          if let place = TryOut.place { return place }
+        #endif
+        return settings.current.codingPlace
+      },
+      owner: Owner(
+        phone: phone, events: events, reviews: reviews,
+        isHere: { [weak self] in self?.coordinator?.isHere ?? false },
+        show: { [weak self] in self?.coordinator?.showNews($0) }),
+      show: { url in
+        await MainActor.run {
+          if url.isFileURL, url.hasDirectoryPath || url.pathExtension.isEmpty {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+          } else {
+            NSWorkspace.shared.open(url)
+          }
+        }
+      })
+    self.foreman = foreman
+    (parts.coding, parts.phone, parts.countdowns) = (foreman, phone, countdowns)
     // Before the engine exists: it tells the model only about tools that are there.
     parts.tools = AgentTools.all(parts)
     return parts

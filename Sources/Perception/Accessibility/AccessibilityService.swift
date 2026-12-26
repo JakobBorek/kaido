@@ -178,14 +178,24 @@ public final class AccessibilityService: AccessibilityReading, AccessibilityActi
     AXUIElementSetAttributeValue(
       app.element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     let id = info.bundleID ?? ""
-    let isChromium = [
-      "com.google.Chrome", "com.brave.", "com.microsoft.edgemac", "company.thebrowser",
-      "com.vivaldi.", "com.operasoftware.", "org.chromium.",
-    ].contains { id.hasPrefix($0) }
+    let isChromium =
+      [
+        "com.google.Chrome", "com.brave.", "com.microsoft.edgemac", "company.thebrowser",
+        "com.vivaldi.", "com.operasoftware.", "org.chromium.",
+      ].contains { id.hasPrefix($0) } || Self.hasBrowserInside(pid)
     if isChromium {
       AXUIElementSetAttributeValue(
         app.element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }
+  }
+
+  /// Spotify and others are a browser without its bars. They say nothing about themselves until they're asked like one.
+  private static func hasBrowserInside(_ pid: Int32) -> Bool {
+    guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
+    return FileManager.default.fileExists(
+      atPath: bundle.appending(
+        path: "Contents/Frameworks/Chromium Embedded Framework.framework"
+      ).path)
   }
 
   public func element(at point: ScreenPoint) async -> AXElement? {

@@ -98,14 +98,15 @@ import os
     #expect(heard.cues.withLock { $0 } == [.tick, .stop, .tick])
   }
 
+  /// Except for a timer: somebody waits for that.
   @Test func staysSilentWhenSwitchedOff() {
     let heard = Heard()
     let isOn = OSAllocatedUnfairLock(initialState: false)
     let player = SoundPlayer(output: heard) { isOn.withLock { $0 } }
     for cue in SoundCue.allCases { player.play(cue) }
-    #expect(heard.cues.withLock { $0 }.isEmpty)
+    #expect(heard.cues.withLock { $0 } == [.ring])
     isOn.withLock { $0 = true }
     player.play(.success)
-    #expect(heard.cues.withLock { $0 } == [.success])
+    #expect(heard.cues.withLock { $0 } == [.ring, .success])
   }
 }

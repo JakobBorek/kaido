@@ -31,7 +31,10 @@ def work(number):
         count += 1
         if fixed: r = random.Random(f"{seed} {number} {count}")
         try:
-            if r.random() < .11:
+            if r.random() < lessons.MOVES:
+                new = lessons.direct(r, pupil)
+                with lock: wrong.extend(new); whole[0] += not new; whole[1] += 1
+            elif r.random() < .11:
                 for x in lessons.simple(r):
                     said = pupil(x); good = lessons.fits(said, x["messages"][2]["content"].split("\n")) is not None; note("simple", "simple", good, x, said)
                     with lock: whole[0] += good; whole[1] += 1

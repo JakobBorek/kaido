@@ -66,8 +66,10 @@ public struct LocalModelSpec: Sendable, Hashable, Codable, Identifiable {
 
   public var downloadBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 
-  /// What a model learned later, apart from the model itself.
-  public var addOn: ModelFile? { files.first { $0.path.hasSuffix(".lora.gguf") } }
+  /// What a model learned later, apart from the model itself. The first is what it can't do without. Whatever comes after it is about something else, and
+  /// each request goes to one of them.
+  public var addOns: [ModelFile] { files.filter { $0.path.hasSuffix(".lora.gguf") } }
+  public var addOn: ModelFile? { addOns.first }
 }
 
 public struct ModelFile: Sendable, Hashable, Codable {
@@ -212,8 +214,8 @@ public enum LocalGenerationEvent: Sendable, Hashable {
 public protocol LocalRuntime: Sendable {
   var isLoaded: Bool { get }
 
-  /// Starts the runtime with the model at `folder` and warms it up. `adapter` is a trained LoRA.
-  func load(_ model: LocalModelSpec, at folder: URL, adapter: URL?) async throws
+  /// Starts the runtime with the model at `folder` and warms it up. `adapters` are trained LoRAs, in the order of the model's files.
+  func load(_ model: LocalModelSpec, at folder: URL, adapters: [URL]) async throws
 
   func unload() async
 

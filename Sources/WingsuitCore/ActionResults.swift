@@ -52,6 +52,10 @@ public enum ResultContent: Sendable, Hashable {
 public struct ActionResult: Sendable, Hashable {
   public var content: [ResultContent]
   public var isError: Bool
+  /// It was told to do something, it's done, and the text says so. Nobody has to look whether it worked.
+  public var saysItAll = false
+  /// What was found in a sentence of its own. A small model needn't look for words, then.
+  public var answer: String?
 
   public init(content: [ResultContent], isError: Bool = false) {
     self.content = content

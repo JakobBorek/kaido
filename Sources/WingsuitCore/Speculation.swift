@@ -80,6 +80,8 @@ public enum InstantCommand: Sendable, Hashable {
   case setVolume(percent: Int)
   case changeVolume(points: Int)
   case media(MediaCommand)
+  /// macOS or an app is told to do it, and nothing has to be found on the screen.
+  case direct(DirectMove)
   case playPause
   case type(String)
   /// xdotool style, as in `ComputerAction.key`.
@@ -107,7 +109,7 @@ public enum InstantCommand: Sendable, Hashable {
     case .takeScreenshot: "shift+super+3"
     case .press(let chord): chord
     case .openApp, .quitApp, .quitAll, .scroll, .find, .type, .volumeUp, .volumeDown,
-      .setVolume, .changeVolume, .media, .mute, .unmute, .playPause, .clearDrawings:
+      .setVolume, .changeVolume, .media, .direct, .mute, .unmute, .playPause, .clearDrawings:
       nil
     }
   }
@@ -127,7 +129,7 @@ public enum InstantCommand: Sendable, Hashable {
   package var requiresFinalSpeech: Bool {
     switch self {
     case .press, .type, .find, .quitApp, .quitAll, .volumeUp, .volumeDown, .setVolume,
-      .changeVolume, .media:
+      .changeVolume, .media, .direct:
       true
     default: false
     }
@@ -169,6 +171,13 @@ public protocol InstantHandling: Sendable {
 
   /// Runs it. The caller has already cleared what `safetyInput` returns.
   func execute(_ command: InstantCommand) async throws
+
+  /// What the words come closest to, for a task that would otherwise end with nothing done. Less certain than `parse`.
+  func guess(_ text: String) -> DirectMove?
+}
+
+extension InstantHandling {
+  public func guess(_ text: String) -> DirectMove? { nil }
 }
 
 public enum AppLaunchError: Error, Sendable, Equatable {

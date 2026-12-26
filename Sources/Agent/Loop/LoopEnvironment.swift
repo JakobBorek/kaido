@@ -18,6 +18,7 @@ struct LoopEnvironment: Sendable {
   let board = TaskBoard()
   let inputLog = InputLog()
   let outage = Outage()
+  let takeback = Takeback()
   let tools: [String: any AgentTool]
   /// The tools the model hears about, in the catalog's order.
   let catalog: [ToolDefinition]
@@ -48,6 +49,13 @@ struct LoopEnvironment: Sendable {
     catalog = ToolCatalog.all.filter { Self.ownTools.contains($0.name) || tools[$0.name] != nil }
   }
 
+  /// What "undo that" is about, if it's about something that was done without the screen.
+  func takeback(_ text: String) -> DirectMove? {
+    takeback.move(
+      for: text, at: clock.now(), idle: dependencies.takeover.idleTime,
+      app: dependencies.accessibility.cachedSnapshot?.app.bundleID)
+  }
+
   /// What a task begins with: the user's settings, or with their plan while Claude's account can't pay.
   var taskSettings: WingsuitSettings {
     let settings = dependencies.settings.current
@@ -62,6 +70,8 @@ struct LoopEnvironment: Sendable {
     if taskSettings.engine == .local { await screen }
     await connect()
     await screen
+    // After the screen, because both are read from the app in front, one after the other.
+    await dependencies.moves.prepare()
   }
 
   /// Opens the connection to the model, and has it read the instructions before the user has finished their

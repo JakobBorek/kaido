@@ -8,8 +8,10 @@ knows the rules by heart, so its page is only the screen, the request and what w
     press "Mail" e5
     set "Message" e62 I'm on my way.
     open Safari | web https://… | key super+c | type … | scroll down | ask … | done …
+    do dark mode on | play "…" | search "…" YouTube | go "desktop 2" | menu "Rename" | quit Slack       (moves.py)
 
 LOCKED=0.04: this part of the tasks ends at a password, which only the user types.
+MOVES=0.35: this part is what needs nothing on the screen (moves.py), and then nobody looks for a button.
 EVERYDAY=0.6: this part of the tasks is from everyday.py, where nobody calls the buttons by their names. SUMS=0.2: this part of those with a
 slider wants "ten more" or "half of that".
 
@@ -20,6 +22,7 @@ import json, os, random, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from everyday import EVERYDAY
 from facts import fact
+import moves
 from messages import asked, ordered, told
 from words import ABOUT, ASKED, DAYS, PAGES as READ, TOLD, WEEK, WHEN
 
@@ -436,11 +439,13 @@ def line_for(step):
     kind, t = step[0], step[1]
     if kind == "press": return f'press "{t.value if t.quiet else t.label}" {t.id}'
     if kind == "set": return f'set "{t.value if t.quiet else t.label}" {t.id} {flat(step[2])}'
+    if kind == "direct": return t
     return f"{kind} {flat(t)}"
 def words_for(step):
     kind, t = step[0], step[1]
     if kind == "press": return f'clicked "{t.value if t.quiet else t.label}"'
     if kind == "set": return f'put "{step[2][:200]}" into "{t.value if t.quiet else t.label}"'
+    if kind == "direct": return step[2]
     return {"key": f"pressed {t}", "type": f'typed "{t}"', "scroll": f"scrolled {t}", "open": f"opened {t}", "web": f"opened {t}"}[kind]
 
 def refused(step, guess):
@@ -647,8 +652,8 @@ def press_goal(a, r):
 
 def player_goal(a, r):
     kind = r.random(); button = lambda *names: next((t for t in a.tail if t.label in names), None)
-    if kind < .35: return a.L(r.choice((f"Play {a.wanted} by {a.artist}", f"put on {a.wanted}")), r.choice((f"Spiel {a.wanted} von {a.artist}", f"Mach {a.wanted} an"))), [("set", a.find, a.wanted), ("key", "Return"), ("press", a.hit)], a.L(f"{a.wanted} is playing.", f"{a.wanted} läuft.")
-    if kind < .5: n = str(r.choice([x for x in range(0, 101, 10) if str(x) != a.volume.value])); return a.L(r.choice((f"Set the volume to {n}", f"volume {n} percent")), f"Lautstärke auf {n}"), [("set", a.volume, n)], a.L(f"The volume is at {n}.", f"Die Lautstärke steht auf {n}.")
+    if kind < .35: by = r.random() < .6; return a.L(f"Play {a.wanted} by {a.artist}" if by else f"put on {a.wanted}", f"Spiel {a.wanted} von {a.artist}" if by else f"Mach {a.wanted} an"), [("direct", f'play "{a.wanted}{" " + a.artist if by else ""}"', f'played "{a.wanted}{" " + a.artist if by else ""}"')], a.L(f"{a.wanted} is playing.", f"{a.wanted} läuft.")
+    if kind < .5: n = str(r.choice([x for x in range(0, 101, 10) if str(x) != a.volume.value])); return a.L(r.choice((f"Set the volume to {n}", f"volume {n} percent")), f"Lautstärke auf {n}"), [("direct", f"do volume {n}", f"changed volume to {n}")], a.L(f"The volume is at {n}.", f"Die Lautstärke steht auf {n}.")
     if kind < .75: return a.L(r.choice(("Next song", "skip this one")), "Nächstes Lied"), [("press", button("Next", "Weiter"))], a.L("The next song is playing.", "Das nächste Lied läuft.")
     if t := button("Pause"): return a.L(r.choice(("Pause the music", "stop the music")), r.choice(("Musik anhalten", "Mach Pause"))), [("press", t)], a.L("Paused.", "Pausiert.")
     return a.L(r.choice(("Play the music", "go on playing")), "Spiel weiter"), [("press", button("Play"))], a.L("It's playing.", "Läuft.")
@@ -691,7 +696,7 @@ def name_goal(a, r):
 
 def missing_goal(a, r):
     """It isn't there. That's said, and nothing is pressed for it."""
-    what = r.choice(a.L(["Bluetooth", "Night Shift", "Two-Factor Login", "Spell Check"], ["Bluetooth", "Night Shift", "Zwei-Faktor-Anmeldung", "Rechtschreibprüfung"])); last = [t for t in a.things() if t.leads in a.blind]
+    what = r.choice(a.L(["Two-Factor Login", "Read Receipts", "Autoplay", "Guest Mode"], ["Zwei-Faktor-Anmeldung", "Lesebestätigungen", "Autoplay", "Gastmodus"])); last = [t for t in a.things() if t.leads in a.blind]
     return a.L(f"Turn on {what}", f"Schalte {what} an"), [("press", t) for t in last if t.leads != a.page], a.L(f"I can't find {what} here.", f"Ich finde {what} hier nicht.")
 
 def sum_goal(a, r):
@@ -824,9 +829,12 @@ def episode(r, pupil=None):
             a.act(way)
     if kind in ("chat", "mail") and r.random() < .12: a.text.value = r.choice(SAY[lang])[1]
     elsewhere = None
-    if real and r.random() < .15 and kind != "web":  # in another app still
+    if real and r.random() < .15 and kind not in ("web", "music", "video", "settings", "finder"):  # in another app still
         elsewhere = App(r, lang, r.choice([k for k in REAL if k != kind]), True)
         say = {"en": f"in {a.name}", "de": f"in {a.name}"}[lang]; wishes[0] = f"{wishes[0].rstrip('.?')} {say}" if kind != "chat" else wishes[0] if False else f"{a.L('In', 'In')} {a.name}: {wishes[0]}"
+    if goal in (setting_goal, relative_goal): steps = shorter(a, steps)
+    if kind == "finder" and steps and steps[0][0] == "press" and re.match("Open|Öffne", ask) and not any(t is steps[0][1] for t in a.things()):  # in some folder or other
+        name = steps[0][1].label.split(",")[0]; steps = [("direct", f'go "{name}"', f'went to "{name}"')]
     seen = a.seen  # the pages that were opened, as the list of steps says
     def note(step):  # before the step is taken: the app names a thing the way it was called when it was clicked
         w = words_for(step)
@@ -988,7 +996,7 @@ def simple(r):
     elif kind < .56:
         what, url = r.choice(SITES); ask = f"Öffne {what}" if de else r.choice((f"Open {what}", f"go to {what}")); go = f"web {url}"; step = f"opened {url}"; end = f"{what} ist offen." if de else f"{what} is open."; new = "Safari"
     elif kind < .78:
-        q = r.choice(SEARCH[lang]); url = "https://www.google.com/search?q=" + q.replace(" ", "+"); ask = r.choice((f"Google {q}", f"Such im Internet nach {q}")) if de else r.choice((f"Google {q}", f"search the web for {q}", f"look up {q}")); go = f"web {url}"; step = f"opened {url}"; end = f"Hier sind Treffer für {q}." if de else f"Here are results for {q}."; new = "Safari"
+        q = r.choice(SEARCH[lang]); url = "https://www.google.com/search?q=" + q.replace(" ", "+"); ask = r.choice((f"Google {q}", f"Such im Internet nach {q}")) if de else r.choice((f"Google {q}", f"search the web for {q}", f"look up {q}")); go = f'search "{q}" Google'; step = f'searched for "{q}" in Google'; end = f"Hier sind Treffer für {q}." if de else f"Here are results for {q}."; new = "Safari"
     elif kind < .83:  # only a picture shows it
         ask, end = r.choice((("Was ist auf dem Bild zu sehen?", ""), ("Welche Farbe hat das Auto?", ""), ("Beschreib mir das Foto", ""), ("Gefällt dir das Design?", ""))) if de else r.choice((("What's in this picture?", ""), ("What color is the car?", ""), ("describe the photo to me", ""), ("Does this layout look good?", ""), ("what does the chart show", ""))); go = "look"; step = None; a = App(r, lang, "photos", True); a.page = "one"
     elif kind < .97:
@@ -1002,21 +1010,129 @@ def simple(r):
     if step: done.append(step); a = App(r, lang, r.choice(OFTEN), True); a.name = new; a.url = go.split()[1] if go.startswith("web") else None; out.append(example(SYSTEM, page(a, wishes, facts, done), [f"done {end}"]))
     return out
 
+MACWISE = {"dark": "dark mode", "wifi": "wi fi", "volume": "volume", "brightness": "brightness"}
+MACWISE_NAMES = {"night shift": "night shift", "bluetooth": "bluetooth", "true tone": "true tone", "wi-fi": "wi fi", "wlan": "wi fi", "helligkeit": "brightness", "brightness": "brightness", "output volume": "volume", "ausgabelautstärke": "volume", "volume": "volume", "lautstärke": "volume", "dark mode": "dark mode", "dunkelmodus": "dark mode"}
+def shorter(a, steps):
+    """What belongs to the Mac isn't looked for behind the tabs of an app: Bluetooth, Wi-Fi, the brightness. When it can be seen, or the app is known to have
+    it, it's pressed there."""
+    known = " ".join(a.recall()).lower(); out = []
+    for s in steps:
+        t = s[1]; name = None if isinstance(t, str) else MACWISE_NAMES.get(t.label.lower())
+        if not name or s[0] not in ("press", "set") or t.kind not in ("CheckBox", "Switch", "Slider") or any(x is t for x in a.things()) or t.label.lower() in known: out.append(s); continue
+        value = s[2] if s[0] == "set" else "off" if t.value == "on" else "on"
+        out.append(("direct", f"do {name} {value}", f"changed {name} to {value}"))
+    return out
+
+def like(said, right):
+    """The same move in other words: "running shoe" for "running shoes" finds the same. What's changed about the Mac has to be exactly that."""
+    if short(said) == short(right): return True
+    errand = r'(remind|event|cancel|read|shift|timer \d+|files \w+) ?(?:"([^"]*)")?(?: (.+))?$'; m, n = re.match(errand, said.strip()), re.match(errand, right.strip())
+    if m and n:  # "Send invoice" is "Send the invoice", and "on Monday at 8" is "Monday at 8"
+        small = ("the", "a", "an", "my", "der", "die", "das", "den", "dem", "ein", "eine", "on", "am", "im", "in", "to", "zu", "of", "von", "folder", "ordner", "uhr"); cut = lambda t: [w[:5] for w in re.findall(r"[\w:']+", (t or "").lower()) if w not in small]
+        if m[1] != n[1]: return False
+        if m[1].startswith("timer"): return True
+        mine, theirs = cut(m[2]), cut(n[2]); return (len(set(mine) & set(theirs)) >= .7 * max(len(set(mine)), len(set(theirs)), 1) or not mine and not theirs) and cut(m[3]) == cut(n[3])
+    line = r'(search|play|go|menu) "((?:[^"\\]|\\.)*)"(?: (.+))?$'; m, n = re.match(line, said.strip()), re.match(line, right.strip())
+    if not m or not n or m[1] != n[1]: return False
+    if (n[3] or "").lower() != (m[3] or "").lower() and not (n[3] is None and m[1] == "play"): return False
+    cut = lambda t: [w for w in re.findall(r"[\w'+]+", t.lower()) if w not in ("the", "a", "an", "my", "der", "die", "das", "den", "ein", "eine", "for", "für", "of", "von", "by", "to", "zu")]
+    mine, theirs = cut(m[2]), cut(n[2]); hit = sum(any(w == x or len(x) > 4 and (w.startswith(x[:-1]) or x.startswith(w)) for w in mine) for x in theirs)
+    return hit >= max(1, len(theirs) * (.6 if m[1] in ("search", "play") else 1)) and len(mine) - hit <= (2 if m[1] in ("search", "play") else 1)
+
+def direct_fits(said, right):
+    """How many of the moves are made, in any order. None when one of them is something else."""
+    mine = [l for l in said.split("\n") if l.strip()]; rest = list(range(len(right)))
+    if not mine or len(mine) > len(right): return None
+    for l in mine:
+        i = next((i for i in rest if like(l, right[i])), None)
+        if i is None: return None
+        rest.remove(i)
+    return len(mine)
+
+BUTTONS = {"dark mode": ("Dark Mode", "Dunkelmodus"), "wi fi": ("Wi-Fi", "WLAN"), "bluetooth": ("Bluetooth", "Bluetooth"), "night shift": ("Night Shift", "Night Shift")}
+EXAM = None
+def in_the_exam(ask):
+    """The fourth exam asks for the same kind of thing in other words. If a lesson comes too close, it's left out."""
+    global EXAM
+    if EXAM is None:
+        from tasks4 import T4
+        from tasks5 import T5
+        EXAM = [set(re.findall(r"\w+", t[0].lower())) for t in T4 + T5]
+    words = set(re.findall(r"\w+", ask.lower())); return any(len(words & e) >= .75 * len(words | e) for e in EXAM)
+
+def results(r, lang, place, q):
+    """What a search shows: the words in its field, and a few hits."""
+    a = App(r, lang, "web", True); a.name = place if place in KNOWN else "Safari"; best = f"{q[0].upper() + q[1:]}, {r.choice(('the best match', '4.6 stars', 'yesterday', '12:04'))}"
+    a.url = None if a.name != "Safari" else f"https://www.{re.sub(r'[^a-z]', '', place.lower())}.com/search?q={q.replace(' ', '+')}"
+    things = [T("SearchField", a.w["search"], q), text(a.L("About 120 results", "Etwa 120 Treffer")), T(r.choice(("Row", "Link", "Button")), best)] + [T(r.choice(("Row", "Link")), f"{r.choice(THINGS[lang])} {r.randint(2, 40)}") for _ in range(r.randint(2, 8))]
+    for i, t in enumerate(things): t.id = f"e{500 + i}"
+    a.page = "hits"; a.pages = {"hits": things}; a.below = {}; a.top, a.tail = [], []; return a, things[2]
+
+def direct(r, pupil=None):
+    """A request whose fastest way isn't on the screen, whatever is in front. Now and then there is a button for just that: then it's pressed, because that's
+    faster still."""
+    for _ in range(60):
+        lang = "de" if r.random() < float(os.environ.get("GERMAN", .35)) else "en"; german = (lang == "de") == (r.random() < .85); real = r.random() < .6
+        a = App(r, "de" if german else "en", r.choice([k for k in (OFTEN if real else COMMON) if k not in ("calculator", "blind")]), real); m, family = moves.move(r, lang, german)
+        said_ = " ".join(t.label.lower() for t in a.things() if t.kind != "StaticText"); names = [m.name.lower()] if m.name else []; names += [n.lower() for n in BUTTONS.get(m.name or "", ())]
+        if family == "here" and any(t.kind == "SearchField" or t.label == a.w["search"] for t in a.things()): continue
+        if in_the_exam(m.ask) or any(n in said_ for n in names) or family == "leave" and m.steps[0][0][5:] == a.name: continue
+        break
+    facts, done, out = known(r), [], []; ask, moves_, end = m.ask, list(m.steps), m.end; press = None
+    if m.name and family in ("menu", "window", "file", "folder", "change") and r.random() < .2:  # here it's a button after all
+        label = BUTTONS[m.name][german] if m.name in BUTTONS else None if family == "change" else m.name
+        if label:
+            press = T("Switch", label, "off" if m.on else "on") if family == "change" else T("Button" if family == "menu" else "Row", label); press.id = f"e{r.randint(600, 699)}"
+            a.pages[a.page] = list(a.pages[a.page]); a.pages[a.page].insert(r.randint(0, len(a.pages[a.page])), press); moves_ = [(f'press "{label}" {press.id}', f'clicked "{label}"', [])]
+    second = None
+    if not press and r.random() < .16:  # two at once: both are said in one breath
+        n, other = moves.move(r, lang, german)
+        if other != family and other not in ("here", "leave") and not in_the_exam(n.ask) and family != "here": moves_ += n.steps; ask = ask + (r.choice((" und ", ", und ")) if lang == "de" else r.choice((" and ", ", and ", ", then "))) + (n.ask if n.ask.startswith("I ") else n.ask[0].lower() + n.ask[1:]); end = f"{end} {n.end}"; second = n
+    wishes = [spoken(ask, lang, r) if r.random() < .6 else said(ask, lang, r)]
+    def lesson(lines, too=None):
+        x = example(SYSTEM, page(a, wishes, facts, done), lines)
+        if pupil is None: out.append(x); return len(lines), ""
+        answer = pupil(x, "moves", family); good = (direct_fits(answer, lines) if not lines[0].startswith(("press", "done")) else fits(corrected(answer, a), lines)); pupil.note("moves", family, good is not None, x, answer)
+        if good is None: out.append(x)
+        return good, answer
+    lines = [line for line, _, _ in moves_]
+    if not press and family in ("window", "file", "menu", "setting") and len(lines) == 1 and r.random() < .1:  # it's called something else, and the app says what there is
+        near = r.sample(moves.DOCS if family in ("window", "file") else [(c[1] if german else c[0]) for c in moves.COMMANDS] if family == "menu" else [s[lang == "de"] for s in moves.SETTINGS], 3); right = r.choice(near)
+        guess = right.split()[0][: max(4, len(right.split()[0]) - 1)] if len(right.split()[0]) > 5 else right + " 2"; verb = "menu" if family == "menu" else "go"
+        wishes[:] = [spoken({"menu": f"{right.rstrip('…')}", "go": f"open {right}" if lang == "en" else f"öffne {right}"}[verb], lang, r)]
+        what = f'chose "{guess}" in the menus' if verb == "menu" else f'went to "{guess}"'
+        done.append(f'tried this, but it did not work: {what}. Nothing is called exactly "{guess}". Use one of these if it\'s what they mean: {json.dumps(near, ensure_ascii=False, separators=(",", ":"))}')
+        lesson([f'{verb} "{right.rstrip("…")}"']); return out
+    good, answer = lesson(lines); count = len(lines) if not good else good
+    for _, did, _ in moves_: done.append(did)
+    if press: a.act(("press", press))
+    place = re.match(r'search "([^"]*)"(?: (.+))?$', lines[-1]) if len(lines) == 1 else None
+    if place and place[2]:
+        a, hit = results(r, "de" if german else "en", place[2], place[1])
+        if r.random() < .3:  # and then on with what it has found
+            wishes[0] = wishes[0].rstrip(".?") + (r.choice((" und öffne den ersten Treffer", ", und mach das Beste auf")) if lang == "de" else r.choice((" and open the first one", ", then open the best match"))); out[:] = [example(SYSTEM, x["messages"][1]["content"].replace("Request: " + x["messages"][1]["content"].split("Request: ")[1], "Request: " + wishes[0]), x["messages"][2]["content"].split("\n")) for x in out]
+            lesson([f'press "{hit.label}" {hit.id}']); done.append(f'clicked "{hit.label}"'); lesson([f"done {hit.label}" + (" ist offen." if lang == "de" else " is open.")]); return out
+    elif family in ("window", "file", "folder", "setting", "desktop", "play") and not press and r.random() < .7:
+        kind = {"play": "music", "folder": "finder", "setting": "settings"}.get(family, r.choice(("notes", "web", "finder"))); a = App(r, "de" if german else "en", kind, True)
+    if r.random() < (.8 if family in ("search", "here", "window", "file", "folder", "setting", "desktop", "menu") else .4): lesson([f"done {end}"])
+    return out
+
 def check(x):
     """What an example says has to be on its own screen."""
     words, answer = x["messages"][1]["content"], x["messages"][2]["content"].split("\n")
     for l in answer:
         m = re.fullmatch(r'(press|set) "([^"]*)" (e\d+)(?: (.+))?', l)
-        if not m: assert l == "look" or re.match(r"(open|web|ask|done|scroll|key|type) \S", l), l; continue
+        if not m: assert l in ("look", "build", "files undo") or re.match(r"(open|web|ask|done|scroll|key|type|do|quit|timer|agenda|files|build) \S", l) or re.match(r'(remind|event|cancel|read|shift) "[^"]*"( \S.*)?$', l) or re.match(r'(search|play|go|menu) "[^"]+"( \S.*)?$', l), l; continue
         line = re.search(rf"^{m[3]} (.*)$", words, re.M); assert line and f'"{m[2]}"' in line[1] and not line[1].startswith("text"), (l, words)
         assert len(re.findall(rf"^{m[3]} ", words, re.M)) == 1, ("the same number twice", l, words)
     assert not any(l.startswith(("done", "ask", "open", "web", "look")) for l in answer) or len(answer) == 1, answer
 
+MOVES = float(os.environ.get("MOVES", .35))
 if __name__ == "__main__":
     folder, count, seed = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 3000, int(sys.argv[3]) if len(sys.argv) > 3 else 7
     r = random.Random(seed); os.makedirs(folder, exist_ok=True); made, tasks, lost = [], 0, 0
     while len(made) < count * 1.1:
-        try: made += simple(r) if r.random() < .15 else episode(r); tasks += 1
+        try: made += direct(r) if r.random() < MOVES else simple(r) if r.random() < .15 else episode(r); tasks += 1
         except LookupError: lost += 1
     for x in made: check(x)
     cut = int(len(made) / 1.1); parts = {"train": made[:cut], "valid": made[cut:]}; r.shuffle(parts["train"]); r.shuffle(parts["valid"])

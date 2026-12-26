@@ -65,6 +65,7 @@ import WingsuitMocks
     #expect(SettingsPane.allCases.filter { $0.matches("updates") } == [.about])
     #expect(SettingsPane.allCases.filter { $0.matches("action speed") } == [.general])
     #expect(SettingsPane.allCases.filter { $0.matches("DOCK") } == [.general])
+    #expect(SettingsPane.allCases.filter { $0.matches("telegram") } == [.coding])
     #expect(SettingsPane.allCases.filter { $0.matches("qqq") }.isEmpty)
     #expect(SettingsPane.allCases.allSatisfy { $0.matches($0.title) })
   }
@@ -72,7 +73,8 @@ import WingsuitMocks
   @Test func theSidebarHasTheSectionsOfTheDesign() {
     #expect(
       SettingsPane.allCases.map(\.title) == [
-        "AI Models", "Teach Kaido", "Voice", "General", "Usage", "Privacy", "About", "Developer",
+        "AI Models", "Teach Kaido", "Coding & Phone", "Voice", "General", "Usage", "Privacy",
+        "About", "Developer",
       ])
   }
 

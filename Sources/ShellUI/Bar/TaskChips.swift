@@ -25,10 +25,12 @@ enum ChipProgress: Equatable {
   }
 }
 
-/// One chip per unfinished task. A click focuses the task.
+/// One chip per unfinished task, which a click focuses, one per coding project, which a click opens, and one per timer.
 struct TaskChips: View {
   let model: BarModel
   var chips: [TaskSnapshot]
+  var projects: [CodingProject] = []
+  var countdowns: [Countdown] = []
   @Environment(\.displayPreferences) private var preferences
 
   var body: some View {
@@ -43,9 +45,113 @@ struct TaskChips: View {
             ? AnyTransition.opacity
             : .opacity.combined(with: .scale(scale: 0.85, anchor: .top)))
       }
+      ForEach(countdowns) { countdown in
+        CountdownChip(countdown: countdown) { model.actions.cancelCountdown(countdown.id) }
+          .transition(
+            preferences.reduceMotion
+              ? AnyTransition.opacity
+              : .opacity.combined(with: .scale(scale: 0.85, anchor: .top)))
+      }
+      ForEach(projects) { project in
+        ProjectChip(project: project) { model.actions.openProject(project.id) }
+          .transition(
+            preferences.reduceMotion
+              ? AnyTransition.opacity
+              : .opacity.combined(with: .scale(scale: 0.85, anchor: .top)))
+      }
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Tasks")
+  }
+}
+
+/// "9:41 Pasta". Under the pointer the clock turns into a cross that takes it away.
+struct CountdownChip: View {
+  var countdown: Countdown
+  var cancel: () -> Void
+  @State private var isHovering = false
+  @Environment(\.barMetrics) private var metrics
+
+  var body: some View {
+    HStack(spacing: BarMetrics.gap) {
+      Button(action: cancel) {
+        Image(systemName: isHovering ? "xmark" : "timer")
+          .font(.system(size: metrics.chipIcon * 0.68, weight: .semibold))
+          .foregroundStyle(isHovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.quiet))
+          .frame(width: metrics.chipIcon, height: metrics.chipIcon).contentShape(.rect)
+      }
+      .buttonStyle(.plain).focusable(false)
+      .accessibilityLabel("Cancel the timer")
+      TimelineView(.periodic(from: countdown.endsAt, by: 1)) { time in
+        Text(verbatim: countdown.left(at: time.date))
+          .font(Font(metrics.chipFont)).monospacedDigit().foregroundStyle(.primary)
+      }
+      if let title = countdown.title {
+        Text(verbatim: TaskChip.shortTitle(title))
+          .font(Font(metrics.chipFont)).lineLimit(1).foregroundStyle(.quiet)
+      }
+    }
+    .padding(.horizontal, DesignTokens.Space.s)
+    .frame(height: metrics.chipHeight)
+    .contentShape(.capsule)
+    .barSurface(.capsule)
+    .onHover { isHovering = $0 }
+    .accessibilityElement(children: .contain)
+  }
+}
+
+/// Quietly shows how far a project is. It moves only when something is finished.
+struct ProjectChip: View {
+  var project: CodingProject
+  var open: () -> Void
+  @State private var isHovering = false
+  @Environment(\.barMetrics) private var metrics
+  @Environment(\.displayPreferences) private var preferences
+
+  var body: some View {
+    Button(action: open) {
+      HStack(spacing: BarMetrics.gap) {
+        Image(systemName: "chevron.left.forwardslash.chevron.right")
+          .font(.system(size: metrics.chipIcon * 0.62, weight: .semibold))
+          .foregroundStyle(.quiet).frame(width: metrics.chipIcon, height: metrics.chipIcon)
+        Text(verbatim: TaskChip.shortTitle(project.title))
+          .font(Font(metrics.chipFont)).lineLimit(1)
+          .foregroundStyle(isHovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.quiet))
+        ring.frame(width: metrics.chipRing, height: metrics.chipRing)
+      }
+      .padding(.horizontal, DesignTokens.Space.s)
+      .frame(height: metrics.chipHeight)
+      .contentShape(.capsule)
+    }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .barSurface(.capsule)
+    .onHover { isHovering = $0 }
+    .help(project.status)
+    .accessibilityLabel(Text(verbatim: project.title))
+    .accessibilityValue("\(Int(project.progress * 100)) percent, \(project.status)")
+    .accessibilityHint("Opens the project")
+  }
+
+  private var ring: some View {
+    GeometryReader { geometry in
+      let line = geometry.size.width / 7
+      ZStack {
+        Circle().stroke(.primary.opacity(0.2), lineWidth: line)
+        Circle().trim(from: 0, to: project.progress)
+          .stroke(
+            DesignTokens.Palette.skySignal.color,
+            style: StrokeStyle(lineWidth: line, lineCap: .round)
+          )
+          .rotationEffect(.degrees(-90))
+          .animation(preferences.transition, value: project.progress)
+        if project.phase == .waiting {
+          Image(systemName: "pause.fill").font(.system(size: line * 3)).foregroundStyle(.primary)
+        }
+      }
+      .padding(line / 2)
+    }
+    .accessibilityHidden(true)
   }
 }
 

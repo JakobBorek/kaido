@@ -39,6 +39,9 @@ bottom-left coordinates appear only at the edge: `ScreenRect.appKitRect(mainDisp
 | `AudioSource`, `SpeechEngine`, `SpeechSynthesizing`, `VoiceControlling` | Voice |
 | `SpeculativeStarting` | SpeculationA, SpeculationB |
 | `InstantHandling`, `AppCataloging` | InstantLayer |
+| `DirectMoving` | Reach |
+| `CodingLeading`, `PhoneTalking`, `PhoneConnecting` | Crew |
+| `OwnerLine` | AppCore (`Owner`), Crew (`PhoneLine`) |
 | `ModelProvider`, `CredentialChecking`, `SecretStoring` | ClaudeProvider |
 | `ModelProvider`, `LocalRuntime`, `ModelInstalling` | LocalProvider |
 | `AgentControlling`, `InputLocking`, `UsageTracking` | Agent |

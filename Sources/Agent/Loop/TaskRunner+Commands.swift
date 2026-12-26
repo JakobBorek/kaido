@@ -11,6 +11,7 @@ extension InstantCommand {
     switch self {
     case .type(let text): return (.computer(.type(text: text)), .type(text))
     case .openApp(let app): return (.openApp(name: app.bundleID ?? app.name), nil)
+    case .direct(let move): return (.direct(move), nil)
     default: return nil
     }
   }
@@ -19,7 +20,7 @@ extension InstantCommand {
   var usesInput: Bool {
     switch self {
     case .volumeUp, .volumeDown, .setVolume, .changeVolume, .media, .mute, .unmute, .playPause,
-      .clearDrawings:
+      .clearDrawings, .direct(.plan), .direct(.files), .direct(.read):
       false
     default: true
     }
@@ -27,6 +28,11 @@ extension InstantCommand {
 }
 
 extension TaskRunner {
+  /// Whether it's just what takes the last step back, and the user has asked for that.
+  func isTakeback(_ move: DirectMove) -> Bool {
+    move == environment.takeback(request)
+  }
+
   func runCommands() {
     commandTask = Task {
       while machine.isRunning, let command = commands.first {
@@ -78,7 +84,8 @@ extension TaskRunner {
     }
   }
 
-  private func performInstant(_ command: InstantCommand) async throws {
+  private func performInstant(_ wanted: InstantCommand) async throws {
+    var command = wanted
     var approved: (ApprovalReceipt, ReviewRequest)?
     var typing: (AgentAction, AXElementID?)?
     // Quitting needs no card: the user said so, and an app with unsaved work asks by itself.
@@ -86,9 +93,12 @@ extension TaskRunner {
       events.send(.quitRequested)
       return
     }
-    if let (action, input) = command.safetyInput {
+    if let (asked, input) = command.safetyInput {
       let front = await dependencies.accessibility.frontmostApp()
+      let (action, menuCommand) = try await named(asked)
+      if case .direct(let move) = action { command = .direct(move) }
       var target = await finder.find(for: action, input: input, scene: nil)
+      if let menuCommand { target.element = menuCommand }
       if input != nil, let known = target.app, known != front {
         throw ActionStop.refused("The active app changed. Nothing was posted.")
       }
@@ -127,8 +137,13 @@ extension TaskRunner {
     }
     if command == .clearDrawings {
       environment.overlay.send { $0.remove(nil) }
+    } else if case .direct(let move) = command {
+      // It says itself what came of it: "Playing Baile de Favela by MC João."
+      deed = try await inTheirTongue { try await dependencies.moves.run(move) }
+      environment.takeback.note(move, at: clock.now())
     } else {
       try await dependencies.instant.execute(command)
+      if command.usesInput { environment.takeback.forget() }
     }
     if let (action, field) = typing { typed.record(action, in: field) }
   }
@@ -148,10 +163,17 @@ extension TaskRunner {
     record.finishedAt = now
     record.outcome = .succeeded
     events.send(.actionFinished(id, record))
-    history.append(StatusWords.did(command))
-    draft.note("\(AppIdentity.name) has already done this part: \(StatusWords.did(command))")
+    let did = deed?.said ?? StatusWords.did(command)
+    history.append(did)
+    draft.note("\(AppIdentity.name) has already done this part: \(did)")
     draft.changesSince = draft.changesSince ?? start
     lastAction = SurpriseRules.LastAction(endedAt: now, effect: .newContent)
+    // "Play cat videos on YouTube": the results are there, but nothing plays. Somebody has to choose one.
+    if case .direct(.play) = command, deed?.isOnlyAStep == true,
+      !draft.messages.contains(where: { $0.kind == .request })
+    {
+      draft.messages.insert(UserMessage(text: request, kind: .request), at: 0)
+    }
   }
 
   private func fail(
@@ -185,13 +207,18 @@ extension TaskRunner {
       return false
     case ActuationError.notPermitted:
       hold(.missingPermission(.accessibility))
+    case DirectMoveError.needsPermission(let task):
+      fail(task)
+      return false
     default: break
     }
     // The model finds another way, or explains why there's none.
     let what = StatusWords.doing(command)
+    let why = (error as? DirectMoveError).map { ": " + ProblemWords.describe($0) } ?? ""
     draft.note(
       isInterruption
-        ? "\(what) was interrupted; part of it may have happened" : "\(what) didn't work directly")
+        ? "\(what) was interrupted; part of it may have happened"
+        : "\(what) didn't work directly\(why)")
     if !draft.messages.contains(where: { $0.kind == .request }) {
       draft.messages.insert(UserMessage(text: request, kind: .request), at: 0)
     }

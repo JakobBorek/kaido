@@ -47,6 +47,23 @@ import Testing
     #expect(MemoryRequest("Forget about the invoices.") == .forget("the invoices"))
     #expect(MemoryRequest("Vergiss nicht, dass ich Tee mag") == .remember("ich Tee mag"))
     #expect(MemoryRequest("Forget everything you know about me") == .forgetEverything)
+    for all in [
+      "forget everything", "Forget all of it.", "Vergiss alles, was ich dir gesagt habe",
+      "delete everything you know about me", "Delete all you've learned about me",
+      "Lösch alles, was du über mich weißt", "delete your memory", "Lösche deine Erinnerungen",
+    ] {
+      #expect(MemoryRequest(all) == .forgetEverything, "\(all)")
+    }
+    #expect(MemoryRequest("vergiss die Milch nicht") == nil)
+    // These are about files, mails and texts.
+    for other in [
+      "delete everything on my desktop", "delete all the photos in my downloads",
+      "Delete all emails from Amazon", "delete all my notes about the trip",
+      "Lösche alle Screenshots auf dem Schreibtisch", "lösche alles in diesem Ordner",
+      "delete everything I wrote", "delete everything you just wrote", "clear all filters",
+    ] {
+      #expect(MemoryRequest(other) == nil, "\(other)")
+    }
     #expect(MemoryRequest("What do you remember about me?") == .list)
     #expect(MemoryRequest("Was hast du dir gemerkt?") == .list)
     #expect(MemoryRequest("Remember this") == .unclear)

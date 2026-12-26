@@ -253,6 +253,7 @@ extension LoopTuning {
     // A minute here is over in 0.6 seconds, which a busy Mac can take to use an approval.
     tuning.approval = .seconds(6000)
     tuning.glideSlack = .seconds(6000)
+    tuning.elsewhere = .seconds(6000)
     tuning.stop = .seconds(6000)
     tuning.ownEffect = .milliseconds(900)
     return tuning

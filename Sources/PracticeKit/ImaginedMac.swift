@@ -9,7 +9,7 @@ import WingsuitMocks
 
 /// A Mac that only exists in another program's memory. That one says over HTTP what's on the screen and is told what's done to it. With it the real
 /// engine and a real model do whole tasks without a window, also while the screen is locked (`research/tune/whole.py`).
-final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating {
+final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, DirectMoving {
   private struct Thing: Decodable {
     var id: String
     var kind: String
@@ -195,6 +195,157 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating {
   }
   func interrupt() {}
   var cursorLocation: ScreenPoint? { receipts.cursorLocation }
+
+  // MARK: What isn't on the screen
+
+  private struct Moved: Decodable {
+    var said: String?
+    var isOnlyAStep: Bool?
+    var error: String?
+    var near: [String]?
+    /// What was read or found, and the same as a sentence.
+    var data: String?
+    var answer: String?
+  }
+  private struct Command: Decodable {
+    var path: [String]?
+    var near: [String]?
+  }
+  private struct Around: Decodable {
+    struct Window: Decodable {
+      var app: String
+      var title: String
+      var desktop: Int?
+      var isMinimized: Bool?
+    }
+    var desktops: Int?
+    var current: Int?
+    var windows: [Window]?
+  }
+
+  /// Something else than a direct move that needs no screen either.
+  func tell(_ action: AgentAction) async throws {
+    let input = ToolCodec.encodeInput(action).objectValue ?? [:]
+    var body = input.mapValues { $0.stringValue ?? $0.jsonString }
+    body["tool"] = action.toolName
+    let _: Moved = try await ask("move", body)
+    await show()
+  }
+
+  func run(_ move: DirectMove) async throws -> DirectMoveResult {
+    let input = ToolCodec.encodeInput(.direct(move)).objectValue ?? [:]
+    var body = input.mapValues { $0.stringValue ?? $0.jsonString }
+    body["tool"] = AgentAction.direct(move).toolName
+    let answer: Moved = try await ask("move", body)
+    await show()
+    if let near = answer.near {
+      throw DirectMoveError.notFound(
+        body["name"] ?? body["place"] ?? body["value"] ?? "", near: near)
+    }
+    if let error = answer.error { throw DirectMoveError.failed(error) }
+    return DirectMoveResult(
+      answer.said ?? "Done.", isOnlyAStep: answer.isOnlyAStep ?? false, data: answer.data,
+      answer: answer.answer)
+  }
+
+  func command(named name: String, app: String?) async throws -> [String] {
+    let answer: Command = try await ask("command", ["name": name, "app": app ?? ""])
+    guard let path = answer.path else {
+      throw DirectMoveError.notFound(name, near: answer.near ?? [])
+    }
+    return path
+  }
+
+  func elsewhere() async -> Elsewhere {
+    guard let around = try? await ask("elsewhere") as Around, let windows = around.windows else {
+      return Elsewhere()
+    }
+    return Elsewhere(
+      desktops: around.desktops ?? 1, current: around.current,
+      windows: windows.map {
+        Elsewhere.Window(
+          app: $0.app, title: $0.title, desktop: $0.desktop, isMinimized: $0.isMinimized ?? false)
+      })
+  }
+}
+
+/// Finds the files of the invented Mac. Nobody's real ones are in an exam.
+private struct ImaginedFiles: FileSearching {
+  let mac: ImaginedMac
+  private struct Found: Decodable { var files: [String]? }
+
+  func search(_ query: FileQuery, limit: Int) async throws -> [FoundFile] {
+    let found = try? await mac.ask("find", ["text": query.text]) as Found
+    return (found?.files ?? []).prefix(limit).map {
+      FoundFile(url: URL(filePath: $0), kind: URL(filePath: $0).pathExtension)
+    }
+  }
+}
+
+/// Projects that nobody builds: what's ordered is only written down on the other side.
+private struct ImaginedCoding: CodingLeading {
+  let mac: ImaginedMac
+  private struct Project: Decodable { var title: String?, goal: String? }
+
+  private func tell(_ body: [String: String]) async {
+    let _: ImaginedMac.Answer? = try? await mac.ask(
+      "move", body.merging(["tool": "coding_project"]) { a, _ in a })
+  }
+  func start(_ order: CodingOrder) async throws -> CodingProject {
+    await tell(["action": "start", "goal": order.goal, "folder": order.folder ?? ""])
+    return CodingProject(goal: order.goal, title: order.name ?? "Project", folder: "/tmp/new")
+  }
+  func projects() async -> [CodingProject] {
+    guard let one = try? await mac.ask("project") as Project, let title = one.title else {
+      return []
+    }
+    var project = CodingProject(goal: one.goal ?? title, title: title, folder: "/tmp/\(title)")
+    (project.phase, project.status) = (.building, "Claude: Price list")
+    project.items = [
+      .init(id: "1", title: "Begin", brief: "", state: .done),
+      .init(id: "2", title: "Price list", brief: "", state: .running),
+    ]
+    return [project]
+  }
+  func tell(_ project: UUID, _ words: String) async throws -> String {
+    await tell(["action": "change", "words": words])
+    return "Noted. It's done next."
+  }
+  func stop(_ project: UUID) async { await tell(["action": "stop"]) }
+  func goOn(_ project: UUID) async { await tell(["action": "continue"]) }
+  func open(_ project: UUID) async throws { await tell(["action": "open"]) }
+  func changes() -> AsyncStream<CodingProject> { AsyncStream { $0.finish() } }
+  func team() async -> [CodingMember] { [] }
+}
+
+/// Understands quick commands like the real app, but the volume, the songs and the apps are those of the invented Mac. Nothing here may reach the
+/// one it runs on.
+private struct ImaginedInstant: InstantHandling {
+  let mac: ImaginedMac
+  /// Nil when the exam is about the model alone.
+  let grammar: (any InstantHandling)?
+
+  func parse(_ text: String) -> InstantParse? { grammar?.parse(text) }
+  func guess(_ text: String) -> DirectMove? { grammar?.guess(text) }
+  func execute(_ command: InstantCommand) async throws {
+    func volume(_ change: VolumeChange) async throws { try await mac.tell(.changeVolume(change)) }
+    switch command {
+    case .setVolume(let percent): try await volume(.to(percent))
+    case .changeVolume(let points): try await volume(.by(points))
+    case .volumeUp: try await volume(.by(10))
+    case .volumeDown: try await volume(.by(-10))
+    case .mute: try await volume(.muted(true))
+    case .unmute: try await volume(.muted(false))
+    case .media(let song): try await mac.tell(.media(song))
+    case .playPause: try await mac.tell(.media(.playPause))
+    case .direct(let move): _ = try await mac.run(move)
+    case .openApp(let app): try await mac.tell(.openApp(name: app.name))
+    case .quitApp(let app): try await mac.tell(.quitApps(QuitRequest(names: [app.name])))
+    default:
+      guard let chord = command.shortcutChord else { return }
+      _ = try await mac.perform(.key(chord: chord, count: 1), speed: .fast)
+    }
+  }
 }
 
 /// What was behind the tabs of an app stays from one task to the next, but not the tasks themselves: the same one comes twice here.
@@ -224,7 +375,8 @@ public enum ImaginedRun {
   public static func run(
     at base: URL, provider: any ModelProvider, settings: WingsuitSettings,
     memory: (any TaskRemembering)? = nil,
-    tools: (AgentDependencies) -> [any AgentTool]
+    instant: ((AgentDependencies) -> any InstantHandling)? = nil,
+    tools: (AgentDependencies, any FileSearching) -> [any AgentTool]
   ) async {
     while let request = (try? await ImaginedMac(at: base).ask("next") as ImaginedMac.Next)?.request
     {
@@ -243,7 +395,9 @@ public enum ImaginedRun {
         "System Settings", "Reminders", "Photos", "Google Chrome", "Calculator",
       ])
       parts.apps = apps
-      parts.tools = tools(parts)
+      (parts.moves, parts.coding) = (mac, ImaginedCoding(mac: mac))
+      parts.instant = ImaginedInstant(mac: mac, grammar: instant?(parts))
+      parts.tools = tools(parts, ImaginedFiles(mac: mac))
       let engine = AgentEngine(dependencies: parts)
       let (said, steps, turns, cards) = (
         Locked(""), Locked<[String]>([]), Locked(0), Locked<[String]>([])

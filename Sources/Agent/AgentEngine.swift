@@ -89,6 +89,8 @@ public final class AgentEngine: AgentControlling {
   }
 
   public func transcripts() async -> [ChatTranscript] { await core.allTranscripts() }
+  /// What the next request hears of the last ones. For tests that answer faster than anybody can.
+  func notes() async -> [String] { await core.notes }
 
   /// Stops the hands before anything else, from whatever thread this is called on. The actors catch
   /// up afterwards.

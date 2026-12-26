@@ -5,6 +5,4 @@ public enum MediaCommand: Sendable, Hashable {
   case seek(Double)
   /// Seconds on or, below zero, back.
   case skip(Double)
-  /// `app` is a name as the user said it. Nil means the one that's there.
-  case search(String, app: String?)
 }

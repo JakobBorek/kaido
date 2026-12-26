@@ -11,6 +11,11 @@ FIELDS = ("TextField", "TextArea", "SearchField", "Slider", "PopUpButton"); BOXE
 class Menus(Place):
     """As on a real Mac: a menu only takes what's in it, and otherwise says what that is."""
     menus = {}
+    KEYS = {"super+z": ("undo", "rückgängig", "widerrufen"), "super+shift+z": ("redo", "wiederherstellen"), "super+f": ("search", "suchen"), "super+n": ("new ", "neue"), "super+comma": ("settings", "einstellungen")}
+    def key(s, chord):
+        """⌘Z does what the button for it does, only faster."""
+        names = s.KEYS.get(chord.lower(), ()); e = next((e for things in s.pages.values() for e in things if e[1] != "text" and any(n in e[2].lower() for n in names)), None)
+        if e: s.pressed.append(e[2])
     def do(s, n, a):
         e = s.find(a)[0] if n == "ax_set_value" else None; options = s.menus.get(e[2]) if e and e[1] == "PopUpButton" else None
         if options:
@@ -18,7 +23,8 @@ class Menus(Place):
             if wanted is None: s.offered = options; return "Failed: menu"
             a = {**a, "text": wanted}
         return Place.do(s, n, a)
-def words(text): return re.findall(r"\w+", str(text).lower())
+NUMBERS = {w: str(n) for n, pair in enumerate((("zero", "null"), ("one", "eins"), ("two", "zwei"), ("three", "drei"), ("four", "vier"), ("five", "fünf"), ("six", "sechs"), ("seven", "sieben"), ("eight", "acht"), ("nine", "neun"), ("ten", "zehn"), ("eleven", "elf"), ("twelve", "zwölf"))) for w in pair}
+def words(text): return [NUMBERS.get(w, w) for w in re.findall(r"\w+", str(text).lower())]
 def alike(have, wanted):
     """"8:00" is "8:00", and of a whole sentence most of the words are enough."""
     a, b = words(have), words(wanted)

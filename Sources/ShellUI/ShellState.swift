@@ -75,6 +75,10 @@ public final class ShellState {
 
   // Tasks
   public var tasks: [TaskSnapshot] = []
+  /// What Codex and Claude are building in the background. Not a task: nothing waits for it, and nobody has to say stop.
+  public var projects: [CodingProject] = []
+  /// Timers that are running, the next one first.
+  public var countdowns: [Countdown] = []
   public var focusedTaskID: TaskID?
 
   /// The finished task whose result has been on the screen long enough.
@@ -231,7 +235,7 @@ public final class ShellState {
     case .problem(_, let message): problem = message
     case .turnStarted, .turnFinished, .actionStarted, .actionFinished, .batchAborted, .paused,
       .injectionSuspected, .speculation, .instantCommand,
-      .quitRequested, .dictationRequested:
+      .quitRequested, .hideRequested, .dictationRequested:
       break
     }
   }
@@ -310,6 +314,8 @@ public struct ShellActions {
   public var toggleMute: () -> Void = {}
   public var focusTask: (TaskID) -> Void = { _ in }
   public var dismissReply: () -> Void = {}
+  public var openProject: (UUID) -> Void = { _ in }
+  public var cancelCountdown: (UUID) -> Void = { _ in }
   public var resolveBudget: (_ continuing: Bool) -> Void = { _ in }
   public var openSettings: () -> Void = {}
   /// Everything that was said and done before.

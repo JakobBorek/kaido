@@ -16,6 +16,8 @@ public final class MacWindows: AppWindows {
   private let history: ([ChatTranscript]) -> Void
   /// Opens the list of versions.
   public var openUpdates: () -> Void = {}
+  /// Opens the window with the coding projects, at this one.
+  public var projects: (UUID?) -> Void = { _ in }
   /// Whether a model on this Mac is ready to think.
   public var hasModelHere: () -> Bool = { false }
 
@@ -48,9 +50,12 @@ public final class MacWindows: AppWindows {
     CATransaction.flush()
     LaunchTrace.windowIsUp()
   }
+  public func returnBar() { bar?.show(takingKeyboard: false) }
   public func hideBar() { bar?.hide() }
+  public var isBarInSight: Bool { bar?.isInSight ?? false }
   public func showOnboarding() { onboarding() }
   public func openSettings() { settings() }
+  public func openProject(_ id: UUID?) { projects(id) }
   public func openHistory(_ recent: [ChatTranscript]) { history(recent) }
   public func openLogFolder() { NSWorkspace.shared.open(AppPaths.logs) }
   public func showDockIcon(_ visible: Bool) { dock.setVisible(visible) }
@@ -89,6 +94,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
     here.subtitle = "Free, private, without internet"
     menu.addItem(here)
     menu.delegate = self
+    menu.addItem(entry("Coding Projects…", #selector(openProjects)))
     menu.addItem(entry("Settings…", #selector(settings), key: ","))
     menu.addItem(entry("Quit \(AppIdentity.name)", #selector(quit), key: "q"))
     item.menu = menu
@@ -167,6 +173,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
   @objc private func open() { app?.openBar() }
   @objc private func stop() { app?.stop() }
   @objc private func settings() { app?.windows.openSettings() }
+  @objc private func openProjects() { app?.windows.openProject(nil) }
   @objc private func quit() { NSApp.terminate(nil) }
 }
 

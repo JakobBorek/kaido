@@ -220,4 +220,5 @@ public protocol SecretStoring: Sendable {
 public enum SecretName: String, Sendable, Hashable, CaseIterable {
   case claudeAPIKey = "claude-api-key"
   case customEndpointKey = "custom-endpoint-key"
+  case phoneBotKey = "telegram-bot-key"
 }

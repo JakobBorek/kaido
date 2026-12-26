@@ -190,6 +190,64 @@ import WingsuitMocks
     #expect(server.requests.value.count == count + 2)
   }
 
+  /// After an update of the app there's a newer add-on in the list. The model works on with the old one until the new one is here.
+  @Test func whatItHasLearnedSinceComesByItself() async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let isOnline = Locked(false)
+    let server = try await TestServer { request, _ in
+      isOnline.value ? Self.good(request) : .data(Data(), status: 503)
+    }
+    var before = model(server)
+    before.files[1].path = "owl-1.lora.gguf"
+    before.files[1].url = server.url("one/vision.gguf")
+    isOnline.value = true
+    _ = try await finish(installer(before), before)
+
+    var after = before
+    after.files[1].path = "owl-2.lora.gguf"
+    after.files[1].url = server.url("two/vision.gguf")
+    isOnline.value = false
+    let installer = installer(after)
+    let home = installer.folder(of: after)
+    #expect(await installer.state(of: after) == .installed(home) && installer.hasAny)
+    #expect(installer.addOns(of: after).map(\.lastPathComponent) == ["owl-1.lora.gguf"])
+    // No internet: everything stays as it was.
+    await installer.updateAddOns()
+    #expect(installer.addOns(of: after).map(\.lastPathComponent) == ["owl-1.lora.gguf"])
+    isOnline.value = true
+    let count = server.requests.value.count
+    await installer.updateAddOns()
+    #expect(server.requests.value.count == count + 1, "only the small file")
+    #expect(installer.addOns(of: after).map(\.lastPathComponent) == ["owl-2.lora.gguf"])
+    let names = try FileManager.default.contentsOfDirectory(atPath: home.path)
+    #expect(names.sorted() == ["owl-2.lora.gguf", "weights.gguf"])
+    await installer.updateAddOns()
+    #expect(server.requests.value.count == count + 1)
+  }
+
+  /// A second add-on is about something else. Until it's here the model works as it did before there was one.
+  @Test func aSecondAddOnIsExtra() async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let server = try await TestServer { request, _ in Self.good(request) }
+    var before = model(server)
+    before.files[1].path = "owl-1.lora.gguf"
+    before.files[1].url = server.url("one/vision.gguf")
+    _ = try await finish(installer(before), before)
+    var after = before
+    after.files.append(before.files[1])
+    after.files[2].path = "owl-moves-1.lora.gguf"
+    after.files[2].url = server.url("two/vision.gguf")
+    let installer = installer(after)
+    #expect(await installer.state(of: after) == .installed(installer.folder(of: after)))
+    #expect(installer.addOns(of: after).map(\.lastPathComponent) == ["owl-1.lora.gguf"])
+    let count = server.requests.value.count
+    await installer.updateAddOns()
+    #expect(server.requests.value.count == count + 1, "only what's missing")
+    #expect(
+      installer.addOns(of: after).map(\.lastPathComponent)
+        == ["owl-1.lora.gguf", "owl-moves-1.lora.gguf"])
+  }
+
   /// What the app can't use is taken out once it's here, and only if the result is exactly the expected one.
   @Test(arguments: [true, false])
   func aModelIsSlimmedDownOrStaysAsItCame(_ isExpected: Bool) async throws {

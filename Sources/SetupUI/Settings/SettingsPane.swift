@@ -3,7 +3,7 @@ import WingsuitCore
 /// The sections of the Settings window, in the order of the sidebar. Each thing is in one place only: which AI works, what it knows
 /// from the user, how it hears, how the app behaves, what it costs, and what it may see.
 public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable {
-  case models, teach, voice, general, usage, privacy, about
+  case models, teach, coding, voice, general, usage, privacy, about
   case developer
 
   public var id: String { rawValue }
@@ -12,6 +12,7 @@ public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable
     switch self {
     case .models: "AI Models"
     case .teach: "Teach \(AppIdentity.name)"
+    case .coding: "Coding & Phone"
     case .voice: "Voice"
     case .general: "General"
     case .usage: "Usage"
@@ -25,6 +26,7 @@ public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable
     switch self {
     case .models: "cpu"
     case .teach: "graduationcap"
+    case .coding: "chevron.left.forwardslash.chevron.right"
     case .voice: "waveform"
     case .general: "gearshape"
     case .usage: "chart.bar"
@@ -48,6 +50,11 @@ public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable
         "skills", "custom instructions", "memory", "remember", "learning", "watch me",
         "demonstrations", "recordings", "training", "writing style", "email", "tone", "persona",
         "personality", "manner", "paste", "how to", "workflow",
+      ]
+    case .coding:
+      [
+        "codex", "claude code", "project", "programming", "developer folder", "agent-bridge",
+        "telegram", "iphone", "notifications", "bot", "remote", "message me",
       ]
     case .voice:
       [

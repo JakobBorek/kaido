@@ -268,7 +268,7 @@ enum Phrases {
     show me my messages
     show my mail
     start the music
-    start a timer for five minutes
+    start the timer app and wait
     start a new email
     start writing
     start over
@@ -279,9 +279,7 @@ enum Phrases {
     go to google.com
     go to page 5
     bring up the invoice from May
-    switch to dark mode
     switch to the other window
-    switch to the second desktop
     switch the lights off
     close the deal
     close all the tabs except this one
@@ -327,8 +325,6 @@ enum Phrases {
     find the best restaurant nearby
     find it
     search for flights to Lisbon
-    search the web for Swift tutorials
-    search my mail for the invoice
     zoom
     zoom into the chart
     zoom call with Anna at five
@@ -349,14 +345,12 @@ enum Phrases {
     raise it by 10 percent
     set it to 50 percent
     turn off the lights
-    turn on Bluetooth
     turn up the heating
     turn down the offer politely
     pause
     stop
     continue
     wait
-    play some jazz
     play my workout playlist
     play the video about cats
     play chess with me
@@ -394,7 +388,6 @@ enum Phrases {
     erase the disk
     delete this
     delete the drawings folder
-    empty the trash
     send it
     send the email
     buy it
@@ -406,7 +399,7 @@ enum Phrases {
     explain this
     summarize this page
     translate this to German
-    remind me to call mum
+    remind me who called
     call Anna
     book a table for two
     add 2 and 2

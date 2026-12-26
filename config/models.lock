@@ -32,11 +32,17 @@
           "url": "https://github.com/JakobBorek/kaido/releases/download/models-1/holo-kaido-4b-1.lora.gguf",
           "sha256": "ceab6ae2736df0fbf3c0df211f822ad8532b3e35f32cf1ba7da7776e85dd2af9",
           "bytes": 23800128
+        },
+        {
+          "path": "holo-kaido-4b-moves-1.lora.gguf",
+          "url": "https://github.com/JakobBorek/kaido/releases/download/models-1/holo-kaido-4b-moves-1.lora.gguf",
+          "sha256": "d95b7d4aff8eadad9d9134cb670793df38589a26b4bfad6fd50a2012b9590aaf",
+          "bytes": 23800128
         }
       ],
-      "residentMegabytes": 3700,
+      "residentMegabytes": 4200,
       "isDefault": true,
-      "about": "Trained for Kaido: quicker, and better at finding its way around apps"
+      "about": "Trained for Kaido: quicker, better at finding its way around apps, and it knows the ways that need no click"
     },
     {
       "id": "holo-3.1-4b",

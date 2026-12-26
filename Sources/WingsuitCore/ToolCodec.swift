@@ -7,6 +7,8 @@ public enum ToolInputError: Error, Sendable, Hashable {
   case invalid(tool: String, field: String, reason: String)
   case malformedJSON(String)
   case outOfBounds(x: Double, y: Double, size: PixelSize)
+  /// Something was named that can't be seen. It may still be in a menu.
+  case notOnScreen(name: String)
 
   public var modelMessage: String {
     switch self {
@@ -15,6 +17,9 @@ public enum ToolInputError: Error, Sendable, Hashable {
     case .invalid(let tool, let field, let reason): "\(tool): \"\(field)\" \(reason)."
     // The docs ask for exactly this shape when streamed input isn't valid JSON.
     case .malformedJSON(let text): JSONValue.object(["INVALID_JSON": .string(text)]).jsonString
+    case .notOnScreen(let name):
+      // Word for word what the lessons of the small model say.
+      "ax_press: \"element\" \(name) is not on this screen. First press what leads there, such as another tab.."
     case .outOfBounds(let x, let y, let size):
       "(\(Int(x)), \(Int(y))) is outside the \(size.width)x\(size.height) screenshot."
     }
@@ -270,8 +275,29 @@ public enum ToolCodec {
     case "ask_model":
       return .askModel(
         question: try fields.string("question"), context: try fields.optionalString("context"))
-    case "quit_yourself": return .quitSelf
+    case "quit_yourself":
+      return fields.object["only_hide"]?.boolValue == true ? .hideSelf : .quitSelf
     case "take_dictation": return .takeDictation
+    case "coding_project":
+      let project = try fields.optionalString("project")
+      switch try fields.string("action") {
+      case "start":
+        return .coding(
+          .start(
+            CodingOrder(
+              goal: try fields.string("goal"), folder: try fields.optionalString("folder"),
+              name: try fields.optionalString("name"))))
+      case "status": return .coding(.status(project: project))
+      case "change":
+        return .coding(.change(project: project, words: try fields.string("words")))
+      case "stop": return .coding(.stop(project: project))
+      case "continue": return .coding(.goOn(project: project))
+      case "open": return .coding(.open(project: project))
+      default:
+        throw .invalid(
+          tool: name, field: "action",
+          reason: "must be start, status, change, open, stop or continue")
+      }
     case "quit_app":
       func list(_ key: String) -> [String] {
         fields.object[key]?.arrayValue?.compactMap(\.stringValue)
@@ -288,6 +314,9 @@ public enum ToolCodec {
       let action = try fields.string("action")
       let seconds = fields.object["seconds"]?.doubleValue
       switch action {
+      case "play" where !(try fields.optionalString("query") ?? "").isEmpty:
+        return .direct(
+          .play(try fields.string("query"), app: try fields.optionalString("app")))
       case "play_pause", "play", "pause": return .media(.playPause)
       case "next": return .media(.next)
       case "previous": return .media(.previous)
@@ -298,13 +327,46 @@ public enum ToolCodec {
         }
         return .media(action == "seek" ? .seek(max(0, seconds)) : .skip(seconds))
       case "search":
-        return .media(
-          .search(try fields.string("query"), app: try fields.optionalString("app")))
+        return .direct(
+          .search(
+            try fields.string("query"), place: try fields.optionalString("app") ?? "Spotify"))
       default:
         throw .invalid(
           tool: name, field: "action",
-          reason: "must be play_pause, next, previous, seek, skip or search")
+          reason: "must be play, play_pause, next, previous, seek or skip")
       }
+    case "mac":
+      let written = try fields.string("change")
+      guard let change = MacChange(written: written) else {
+        throw .invalid(
+          tool: name, field: "change",
+          reason: "must be one of \(MacChange.allCases.map(\.rawValue).joined(separator: ", "))")
+      }
+      let value = fields.object["value"]
+      let text =
+        value?.stringValue ?? value?.boolValue.map { $0 ? "on" : "off" }
+        ?? value?.doubleValue.map { String(Int($0.rounded())) }
+      return .direct(
+        .change(change, to: try change.read(text), app: try fields.optionalString("app")))
+    case "search":
+      return .direct(
+        .search(try fields.string("query"), place: try fields.optionalString("place")))
+    case "go_to":
+      return .direct(
+        .go(
+          try fields.string("name"),
+          kind: try fields.optionalString("kind").flatMap { PlaceKind(rawValue: $0.lowercased()) }))
+    case "menu":
+      return .direct(
+        .menu(try fields.string("command"), app: try fields.optionalString("app")))
+    case "read":
+      return .direct(
+        .read(
+          ReadRequest(
+            file: try fields.optionalString("file"), about: try fields.optionalString("about"),
+            part: try fields.optionalInt("part"))))
+    case "files": return .direct(.files(try fileJob(fields)))
+    case "calendar": return .direct(.plan(try plan(fields)))
     case "set_volume":
       if let percent = try fields.optionalInt("percent") {
         guard (0...100).contains(percent) else {
@@ -505,6 +567,32 @@ public enum ToolCodec {
         if edit.repeats { object["repeat"] = true }
         if let front = edit.front { object["front"] = .string(front.rawValue) }
       }
+    case .hideSelf: object["only_hide"] = true
+    case .coding(let request):
+      func set(_ key: String, _ value: String?) { if let value { object[key] = .string(value) } }
+      switch request {
+      case .start(let order):
+        object["action"] = "start"
+        set("goal", order.goal)
+        set("folder", order.folder)
+        set("name", order.name)
+      case .status(let project):
+        object["action"] = "status"
+        set("project", project)
+      case .change(let project, let words):
+        object["action"] = "change"
+        set("project", project)
+        set("words", words)
+      case .stop(let project):
+        object["action"] = "stop"
+        set("project", project)
+      case .goOn(let project):
+        object["action"] = "continue"
+        set("project", project)
+      case .open(let project):
+        object["action"] = "open"
+        set("project", project)
+      }
     case .quitSelf, .takeDictation: break
     case .quitApps(let request):
       if !request.names.isEmpty { object["names"] = .array(request.names.map { .string($0) }) }
@@ -521,10 +609,32 @@ public enum ToolCodec {
       case .skip(let seconds):
         object["action"] = "skip"
         object["seconds"] = number(seconds)
-      case .search(let query, let app):
-        object["action"] = "search"
+      }
+    case .direct(let move):
+      switch move {
+      case .change(let change, let value, let app):
+        object["change"] = .string(change.rawValue)
+        if let value { object["value"] = .string(value) }
+        if let app { object["app"] = .string(app) }
+      case .search(let query, let place):
+        object["query"] = .string(query)
+        if let place { object["place"] = .string(place) }
+      case .play(let query, let app):
+        object["action"] = "play"
         object["query"] = .string(query)
         if let app { object["app"] = .string(app) }
+      case .go(let name, let kind):
+        object["name"] = .string(name)
+        if let kind { object["kind"] = .string(kind.rawValue) }
+      case .menu(let command, let app):
+        object["command"] = .string(command)
+        if let app { object["app"] = .string(app) }
+      case .read(let request):
+        if let file = request.file { object["file"] = .string(file) }
+        if let about = request.about { object["about"] = .string(about) }
+        if let part = request.part { object["part"] = .int(part) }
+      case .files(let job): object = encode(job)
+      case .plan(let request): object = encode(request)
       }
     case .changeVolume(let change):
       switch change {
@@ -603,7 +713,7 @@ public enum ToolCodec {
     value == value.rounded() && abs(value) < 1e15 ? .int(Int(value)) : .double(value)
   }
 
-  private struct Fields {
+  fileprivate struct Fields {
     var tool: String
     var object: [String: JSONValue]
 
@@ -677,5 +787,96 @@ public enum ToolCodec {
       }
       return min(.seconds(seconds), ToolCodec.maximumDuration)
     }
+  }
+}
+
+// MARK: - Files and the calendar
+
+extension ToolCodec {
+  fileprivate static func fileJob(_ fields: Fields) throws(ToolInputError) -> FileJob {
+    let action = try fields.string("action")
+    guard let deed = FileJob.Deed(rawValue: action.lowercased().replacing(" ", with: "_")) else {
+      throw .invalid(
+        tool: "files", field: "action",
+        reason: "must be one of \(FileJob.Deed.allCases.map(\.rawValue).joined(separator: ", "))")
+    }
+    var job = FileJob(
+      deed, folder: try fields.optionalString("folder"),
+      // Nothing, in place of what `find` has found, takes it out.
+      to: fields.object["to"]?.stringValue,
+      find: try fields.optionalString("find"))
+    // One name on its own is meant as a list of one.
+    job.files =
+      fields.object["files"]?.arrayValue?.compactMap(\.stringValue)
+      ?? fields.object["files"]?.stringValue.map { [$0] } ?? []
+    job.pairs = (fields.object["pairs"]?.arrayValue ?? []).compactMap { pair in
+      guard let from = pair["from"]?.stringValue, let to = pair["to"]?.stringValue else {
+        return nil
+      }
+      return FileJob.Pair(from: from, to: to)
+    }
+    if let order = try fields.optionalString("order") {
+      job.order = FileJob.Order(rawValue: order.lowercased()) ?? .name
+    }
+    if [.rename, .move, .copy, .trash, .zip].contains(deed), job.files.isEmpty, job.pairs.isEmpty {
+      throw .missing(tool: "files", field: "files")
+    }
+    return job
+  }
+
+  fileprivate static func encode(_ job: FileJob) -> [String: JSONValue] {
+    var object: [String: JSONValue] = ["action": .string(job.deed.rawValue)]
+    if let folder = job.folder { object["folder"] = .string(folder) }
+    if !job.files.isEmpty { object["files"] = .array(job.files.map { .string($0) }) }
+    if let to = job.to { object["to"] = .string(to) }
+    if let find = job.find { object["find"] = .string(find) }
+    if !job.pairs.isEmpty {
+      object["pairs"] = .array(
+        job.pairs.map { .object(["from": .string($0.from), "to": .string($0.to)]) })
+    }
+    if job.order != .name { object["order"] = .string(job.order.rawValue) }
+    return object
+  }
+
+  fileprivate static func plan(_ fields: Fields) throws(ToolInputError) -> PlanRequest {
+    let action = try fields.string("action")
+    guard let deed = PlanRequest.Deed(rawValue: action.lowercased().replacing(" ", with: "_"))
+    else {
+      throw .invalid(
+        tool: "calendar", field: "action",
+        reason:
+          "must be one of \(PlanRequest.Deed.allCases.map(\.rawValue).joined(separator: ", "))"
+      )
+    }
+    func time(_ field: String) throws(ToolInputError) -> PlanTime? {
+      guard let text = try fields.optionalString(field) else { return nil }
+      guard let time = PlanTime(written: text) else {
+        throw .invalid(
+          tool: "calendar", field: field,
+          reason: "must be like 2026-12-27T15:00, 2026-12-27, or 15:00 to keep the day")
+      }
+      return time
+    }
+    return PlanRequest(
+      deed, title: try fields.optionalString("title"), start: try time("start"),
+      end: try time("end"), minutes: fields.object["minutes"]?.doubleValue,
+      place: try fields.optionalString("place"), notes: try fields.optionalString("notes"),
+      list: try fields.optionalString("list"),
+      repeats: try fields.optionalString("repeat").flatMap {
+        PlanRequest.Repeat(rawValue: $0.lowercased())
+      }, id: try fields.optionalString("id"), isDone: fields.object["done"]?.boolValue)
+  }
+
+  fileprivate static func encode(_ request: PlanRequest) -> [String: JSONValue] {
+    var object: [String: JSONValue] = ["action": .string(request.deed.rawValue)]
+    let texts = [
+      "title": request.title, "start": request.start?.written, "end": request.end?.written,
+      "place": request.place, "notes": request.notes, "list": request.list,
+      "repeat": request.repeats?.rawValue, "id": request.id,
+    ]
+    for (key, text) in texts { if let text { object[key] = .string(text) } }
+    if let minutes = request.minutes { object["minutes"] = .double(minutes) }
+    if let isDone = request.isDone { object["done"] = .bool(isDone) }
+    return object
   }
 }

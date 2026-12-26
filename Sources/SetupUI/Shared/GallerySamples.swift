@@ -26,6 +26,7 @@ enum GallerySamples {
       permissions: SamplePermissions(permissions), usage: SampleUsage(), log: SampleLog())
     services.models = SampleModels(models)
     services.isSecret = { _ in false }
+    (services.coding, services.phone) = (SampleCoding(), SamplePhone())
     services.voiceLearning = SampleTeacher()
     services.updater = SampleUpdater(current: 12)
     services.styleLearner = SampleStyle()

@@ -10,6 +10,18 @@ struct PrivacyPane: View {
     Form {
       Section("What leaves this Mac") {
         fact(leaves.symbol, leaves.title, leaves.text)
+        if model.services.coding != nil {
+          fact(
+            "chevron.left.forwardslash.chevron.right", "Software you order",
+            "Your order and the project’s files go to Codex (OpenAI) and Claude Code (Anthropic), the way they do when you use them yourself."
+          )
+        }
+        if model.settings.values.phoneBot != nil {
+          fact(
+            "iphone", "Messages to your phone",
+            "They go through Telegram: what’s finished, with a picture, and what only you can decide."
+          )
+        }
         fact(
           "waveform", "Your voice",
           "Speech becomes text on this Mac. Audio is never saved or sent.")
@@ -61,7 +73,7 @@ struct PrivacyPane: View {
   /// Only about what's in use now. The rest would be noise.
   private var leaves: (symbol: String, title: String, text: String) {
     func away(_ whom: String) -> String {
-      "While a task runs, screenshots, text on the screen and what you ask go to \(whom), and to nobody else. Without a task, nothing is sent."
+      "While a task runs, screenshots, text on the screen, the names of open apps and what you ask go to \(whom), and to nobody else. Without a task, nothing is sent."
     }
     let values = model.settings.values
     switch values.source {

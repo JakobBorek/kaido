@@ -33,6 +33,7 @@ final class SettingsModel {
   let learning: LearningModel
   let logs: LogsModel
   let permissions: PermissionsModel
+  let phone: PhoneModel
 
   /// `downloads` can be shared with onboarding, so a download goes on in either window.
   init(services: SetupServices, downloads: ModelDownloads? = nil, runSetup: (() -> Void)? = nil) {
@@ -53,6 +54,7 @@ final class SettingsModel {
       // Without the check nothing gets in, so nobody can forget to connect it.
       isSecret: services.isSecret ?? { _ in true })
     developer = DeveloperModel(events: services.events)
+    phone = PhoneModel(settings: settings, secrets: services.secrets, line: services.phone)
     voice = VoiceLearningModel(
       settings: settings, teacher: services.voiceLearning, quiet: services.quiet)
     usage = UsageModel(settings: settings, usage: services.usage, history: services.weeklySpend)

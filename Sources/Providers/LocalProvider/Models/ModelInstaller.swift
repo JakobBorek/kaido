@@ -47,7 +47,7 @@ public struct ModelInstaller: ModelInstalling {
   public var hasAny: Bool {
     lock.models.contains { model in
       model.role == .action && !model.files.isEmpty && isSafe(model)
-        && model.files.allSatisfy { $0.isWhole(Self.size(place(of: $0, in: model))) }
+        && model.files.allSatisfy { isUsable($0, in: model) }
     }
   }
 
@@ -55,7 +55,7 @@ public struct ModelInstaller: ModelInstalling {
     guard isSafe(model) else { return .notInstalled }
     let sizes = model.files.map { file in
       let place = self.place(of: file, in: model)
-      if file.isWhole(Self.size(place)) { return (isDone: true, bytes: file.bytes) }
+      if isUsable(file, in: model) { return (isDone: true, bytes: file.bytes) }
       return (isDone: false, bytes: min(Self.size(Self.partial(place)) ?? 0, file.bytes))
     }
     if sizes.allSatisfy(\.isDone), !sizes.isEmpty { return .installed(folder(of: model)) }
@@ -122,7 +122,60 @@ public struct ModelInstaller: ModelInstalling {
       done += file.bytes
       meter.set(done)
     }
+    for old in model.addOns.flatMap({ older($0, in: model) }) {
+      try? FileManager.default.removeItem(at: old)
+    }
     meter.finish()
+  }
+
+  // MARK: What was learned
+
+  /// An update of the app may know of a newer add-on. Until that's here the model goes on with the one it has: nobody's AI is gone after an update.
+  private func isUsable(_ file: ModelFile, in model: LocalModelSpec) -> Bool {
+    if file.isWhole(Self.size(place(of: file, in: model))) { return true }
+    guard model.addOns.contains(file) else { return false }
+    // Without the second one it knows less, but it works as it did before there was one.
+    return file != model.addOn || !older(file, in: model).isEmpty
+  }
+
+  /// "holo-1.lora.gguf" is an older one of "holo-2.lora.gguf". The newest of them first.
+  private func older(_ file: ModelFile, in model: LocalModelSpec) -> [URL] {
+    func parts(_ name: String) -> (stem: Substring, number: Int)? {
+      guard let match = name.wholeMatch(of: /(.+)-(\d+)\.lora\.gguf/), let number = Int(match.2)
+      else { return nil }
+      return (match.1, number)
+    }
+    guard let new = parts(file.path) else { return [] }
+    let home = folder(of: model)
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []
+    return names.compactMap { name -> (place: URL, number: Int)? in
+      guard let old = parts(name), old.stem == new.stem, old.number < new.number else { return nil }
+      let place = home.appending(path: name)
+      return (Self.size(place) ?? 0) > 0 ? (place, old.number) : nil
+    }.sorted { $0.number > $1.number }.map(\.place)
+  }
+
+  /// What the model has learned, as far as it's here. Their order says which is which, so nothing comes after one that's missing.
+  public func addOns(of model: LocalModelSpec) -> [URL] {
+    var found: [URL] = []
+    for file in model.addOns {
+      let place = place(of: file, in: model)
+      guard let one = file.isWhole(Self.size(place)) ? place : older(file, in: model).first else {
+        break
+      }
+      found.append(one)
+    }
+    return found
+  }
+
+  /// Fetches what installed models have learned since: a few megabytes. Without internet the old one stays, and it's tried again another time.
+  public func updateAddOns() async {
+    for model in lock.models where isSafe(model) {
+      guard !Task.isCancelled, case .installed = await state(of: model),
+        model.addOns.contains(where: { !$0.isWhole(Self.size(place(of: $0, in: model))) })
+      else { continue }
+      try? await run(model) { _ in }
+    }
   }
 
   /// The same file in the folder of another model, for models that differ only in what was learned later.

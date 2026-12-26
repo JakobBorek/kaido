@@ -50,12 +50,13 @@ public actor LlamaServerRuntime: LocalRuntime, Reachable {
 
   public nonisolated var isLoaded: Bool { loaded.withLock { $0 } }
 
-  public func load(_ model: LocalModelSpec, at folder: URL, adapter: URL?) async throws {
-    let key = [model.id, model.revision, folder.path, adapter?.path ?? ""].joined(separator: "\n")
+  public func load(_ model: LocalModelSpec, at folder: URL, adapters: [URL]) async throws {
+    let key = ([model.id, model.revision, folder.path] + adapters.map(\.path))
+      .joined(separator: "\n")
     if let running, running.key == key, running.process.isRunning { return }
     await unload()
     let ticket = generation
-    let work = Task { try await start(model, at: folder, adapter: adapter, key: key) }
+    let work = Task { try await start(model, at: folder, adapters: adapters, key: key) }
     loading = work
     let result: Running
     do {
@@ -143,9 +144,11 @@ public actor LlamaServerRuntime: LocalRuntime, Reachable {
     """
 
   private func start(
-    _ model: LocalModelSpec, at folder: URL, adapter: URL?, key: String
+    _ model: LocalModelSpec, at folder: URL, adapters: [URL], key: String
   ) async throws -> Running {
-    let files = model.files.filter { $0 != model.addOn }.map { folder.appending(path: $0.path) }
+    let files = model.files.filter { !model.addOns.contains($0) }.map {
+      folder.appending(path: $0.path)
+    }
     guard let weights = files.first(where: { !$0.lastPathComponent.contains("mmproj") }),
       let vision = files.first(where: { $0.lastPathComponent.contains("mmproj") }),
       files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) })
@@ -155,10 +158,19 @@ public actor LlamaServerRuntime: LocalRuntime, Reachable {
     var arguments = [
       "--model", weights.path, "--mmproj", vision.path, "--host", "127.0.0.1", "--port", "0",
     ]
-    if let adapter { arguments += ["--lora", adapter.path] }
+    if !adapters.isEmpty {
+      arguments += ["--lora", adapters.map(\.path).joined(separator: ",")]
+    }
     let process = Process()
     process.executableURL = URL(filePath: "/bin/sh")
-    process.arguments = ["-c", Self.guardian, binary.path] + arguments + options
+    // The later ones win. What two of them have read is kept apart, so that each request finds its page read ahead.
+    let more =
+      adapters.count > 1
+      ? [
+        "--parallel", "\(adapters.count)", "--kv-unified", "--ctx-size", "24576",
+        "--ctx-checkpoints", "4", "--lora-init-without-apply",
+      ] : []
+    process.arguments = ["-c", Self.guardian, binary.path] + arguments + options + more
     // Not among the arguments: other programs can read those.
     process.environment = ["LLAMA_API_KEY": token, "HOME": NSTemporaryDirectory()]
     let lifeline = Pipe()

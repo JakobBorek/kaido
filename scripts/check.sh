@@ -30,7 +30,7 @@ say "Format (fix with: scripts/format.sh ${paths[*]})"
 swift format lint --strict --parallel --recursive "${paths[@]}"
 
 say "Architecture: feature modules import only WingsuitCore"
-features='Perception|Watcher|Actuation|OverlayA|OverlayB|Overlay|Voice|SpeculationA|SpeculationB|Speculation|InstantLayer|ClaudeProvider|LocalProvider|Agent|AgentTools|Safety|Learning|ShellUI|SetupUI|FixtureKit|PracticeKit|BenchKit|WingsuitMocks|SnapshotKit|AppCore'
+features='Perception|Watcher|Actuation|OverlayA|OverlayB|Overlay|Voice|SpeculationA|SpeculationB|Speculation|InstantLayer|Reach|Crew|ClaudeProvider|LocalProvider|Agent|AgentTools|Safety|Learning|ShellUI|SetupUI|FixtureKit|PracticeKit|BenchKit|WingsuitMocks|SnapshotKit|AppCore'
 # Indented imports count too: they hide inside `#if canImport`.
 bad="$(grep -rnE "^[[:space:]]*((@testable|@preconcurrency|public|package|internal|private|fileprivate) )*import ($features)([[:space:]]|\$)" \
   Sources --include='*.swift' |
@@ -48,7 +48,7 @@ fi
 named="$({
   grep -rni 'skydive' Sources assets Support
   grep -rni 'chatgpt' Sources assets Support | grep -vE \
-    '/(PlanAccount|ChatGPTAccount|ResponsesShape|ChatModelProvider|PlanModel|PlanFields|ModelWish|SetupServices|Settings|ModelsPane|ModelSections|SettingsGallery|SettingsPane|AISource|PrivacyPane|EndpointModel|AppDelegate|LiveTalk|TaskRunner\+Steering|StepPage|StepButtons)\.swift:'
+    '/(PlanAccount|ChatGPTAccount|ResponsesShape|ChatModelProvider|PlanModel|PlanFields|ModelWish|SetupServices|Settings|ModelsPane|ModelSections|SettingsGallery|SettingsPane|AISource|PrivacyPane|EndpointModel|AppDelegate|LiveTalk|TaskRunner\+Steering|StepPage|StepButtons|CodingPane|Workshop)\.swift:'
 } 2>/dev/null | cut -c1-160 || true)"
 [[ -z "$named" ]] || fail "names that must not ship:"$'\n'"$named"
 

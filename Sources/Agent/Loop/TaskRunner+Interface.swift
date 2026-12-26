@@ -12,14 +12,16 @@ extension TaskRunner {
       case .screenshot, .zoom, .cursorPosition, .wait: true
       default: false
       }
-    case .annotate, .draw, .quitSelf, .takeDictation, .editDrawing, .showModel, .clearAnnotations,
+    case .annotate, .draw, .quitSelf, .hideSelf, .takeDictation, .editDrawing, .showModel,
+      .clearAnnotations,
       .say, .askUser,
       .taskDone,
       .askModel,
       .findFiles,
       .switchDisplay, .changeVolume:
       true
-    case .requestReview, .openApp, .quitApps, .media, .openURL, .axPress, .axSetValue,
+    case .requestReview, .openApp, .quitApps, .media, .direct, .coding, .openURL, .axPress,
+      .axSetValue,
       .revealInFinder, .attachFile:
       false
     }
@@ -207,8 +209,9 @@ extension TaskRunner {
       .map { ContextWriter.quoted($0, limit: 40) }.joined(separator: ", ")
   }
 
-  func say(_ text: String) -> CallOutcome {
+  func say(_ text: String) async -> CallOutcome {
     if let back = sentBackToLook(text) { return back }
+    if let back = await tryDirectly(insteadOf: text) { return back }
     messages.append(.init(role: .assistant, text: text))
     lastSaid = text
     // Next to what was just drawn, a short sentence is easier to follow than in the bar.
@@ -219,7 +222,7 @@ extension TaskRunner {
     return .ok
   }
 
-  func askForModel(_ question: String) -> CallOutcome {
+  func askForModel(_ question: String) async -> CallOutcome {
     if asksNothing {
       return CallOutcome(
         result: .text(
@@ -232,6 +235,7 @@ extension TaskRunner {
         "Not asked: you've just said yourself what they mean, and that's reason enough to do it. Do it now. Whatever needs a yes is asked about by itself."
       )
     }
+    if engine != .local, let back = await tryDirectly(insteadOf: question) { return back }
     if !hasBeenSentBack, let doors = unseenDoors() {
       hasBeenSentBack = true
       return .failed(
@@ -280,6 +284,40 @@ extension TaskRunner {
     )
   }
 
+  /// "I couldn't play it, because the search bar isn't accessible." Nobody hears that before every way that needs no screen has been tried.
+  /// A small model doesn't get another chance to think of one: the app takes the user's words and does it.
+  private func tryDirectly(insteadOf excuse: String) async -> CallOutcome? {
+    guard !hasTriedDirectly, !hasMovedDirectly, !isTeaching, !hasJustSaidNo,
+      Wording.givesUp(excuse)
+    else { return nil }
+    hasTriedDirectly = true
+    let words = messages.last { $0.role == .user }?.text ?? request
+    if engine == .local {
+      guard let move = dependencies.instant.guess(words) else { return nil }
+      do {
+        let (action, command) = try await named(.direct(move))
+        guard case .direct(let real) = action else { return nil }
+        try await takeInput(for: nil)
+        var target = ActionTarget(app: app)
+        target.element = command
+        _ = try await clear(action, input: nil, target: target, nil)
+        setStatus(StatusWords.doing(real))
+        let result = try await inTheirTongue { try await dependencies.moves.run(real) }
+        history.append(result.said)
+        draft.changesSince = draft.changesSince ?? clock.now()
+        lastAction = SurpriseRules.LastAction(endedAt: clock.now(), effect: .anything)
+        guard result.isOnlyAStep else {
+          finish(result.said)
+          return CallOutcome(result: .ok, end: .finished)
+        }
+        return CallOutcome(result: .text("Not finished: \(result.said)"), end: .question)
+      } catch { return nil }
+    }
+    return .failed(
+      "Not accepted yet. What isn't on the screen can still be reached: `search` works in every app without its search field, `media` plays anything by name, `menu` has nearly every command of an app, `go_to` finds windows on other desktops, settings and files, and `mac` changes the Mac itself. Use whichever fits, now. Only when that fails too, say what was in the way."
+    )
+  }
+
   /// One thing was pressed, it only opened a part of the app, and nobody has seen what's there. That's rarely the end of what was asked.
   private func hasOnlyOpenedSomething() async -> CallOutcome? {
     guard !hasBeenSentBack, !isTeaching, engine != .local, pressed.count == 1,
@@ -310,6 +348,7 @@ extension TaskRunner {
         end: .correction)
     }
     if let back = sentBackToLook(summary) { return back }
+    if let back = await tryDirectly(insteadOf: summary) { return back }
     if let back = await hasOnlyOpenedSomething() { return back }
     if let doubt {
       self.doubt = nil
@@ -326,8 +365,39 @@ extension TaskRunner {
     }
     // A small model likes to say that it's done, also when the user has just said no to it.
     let isUntrue = engine == .local && hasJustSaidNo && !Wording.saysNotDone(summary)
-    finish(isUntrue ? "Okay, I left it." : summary)
+    finish(isUntrue ? "Okay, I left it." : isMadeUp(summary) ? whatToSayInstead : summary)
     return CallOutcome(result: .ok, end: .finished)
+  }
+
+  /// Nothing it has tried worked, and still it says that it's done: "13 words", after it couldn't read the letter. Only what it has read off the screen may
+  /// be true.
+  private func isMadeUp(_ summary: String) -> Bool {
+    guard engine == .local, !isTeaching, actionsDone == 0, !failures.isEmpty, doneCommands.isEmpty,
+      deed == nil, !Wording.saysNotDone(summary)
+    else { return false }
+    let shown = Self.words(
+      in: (sent?.scene?.elements ?? []).flatMap { [$0.label, $0.value ?? ""] })
+    let news = Self.words(in: [summary])
+      .subtracting(Self.words(in: messages.filter { $0.role == .user }.map(\.text) + [request]))
+    let numbers = news.filter { $0.contains(where: \.isNumber) }
+    return !numbers.isSubset(of: shown)
+      || news.filter { $0.count > 3 }.union(numbers).isDisjoint(with: shown)
+  }
+
+  private var whatToSayInstead: String {
+    let isGerman = Tongue.isGerman(request)
+    guard request.contains("?") else {
+      return isGerman ? "Das hat leider nicht geklappt." : "Sorry, that didn't work."
+    }
+    return isGerman
+      ? "Das konnte ich leider nicht herausfinden." : "Sorry, I couldn't find that out."
+  }
+
+  private static func words(in texts: [String]) -> Set<String> {
+    Set(
+      texts.flatMap {
+        $0.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+      })
   }
 
   // MARK: News from the user

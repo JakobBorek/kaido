@@ -54,8 +54,13 @@ import WingsuitMocks
     fourth.finish()
     let fifth = await provider.next()
     fifth.call(.say(text: "I can't tell, the number isn't visible."))
-    fifth.call(.done)
     fifth.finish()
+    // The app isn't everything there is.
+    let sixth = await provider.next()
+    #expect(sixth.request.answers.first?.contains("can still be reached") == true)
+    sixth.call(.say(text: "I can't tell, the number isn't visible."))
+    sixth.call(.done)
+    sixth.finish()
     await rig.waitForEnd(of: task)
     #expect(replies(rig).contains("I can't tell, the number isn't visible."), "it has looked now")
   }
@@ -161,5 +166,5 @@ import WingsuitMocks
 
 extension ModelRequest {
   /// What the calls of the last reply were answered with.
-  fileprivate var answers: [String] { (lastUserTurn?.results ?? []).map(\.result.text) }
+  var answers: [String] { (lastUserTurn?.results ?? []).map(\.result.text) }
 }

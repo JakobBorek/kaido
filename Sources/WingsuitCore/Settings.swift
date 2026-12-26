@@ -144,6 +144,13 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   /// The most that may be spent in a day. Nil means only the week counts.
   public var dailyLimitUSD: Double?
   public var showsDockIcon = true
+  /// Where new coding projects go. Nil is `~/Developer`, or `~/Projects` where that isn't there.
+  public var codingFolder: String?
+  /// The name of the Telegram bot that belongs to the user, and the one chat it talks to. The key is in the Keychain.
+  public var phoneBot: String?
+  public var phoneChat: Int?
+  /// Whatever the user writes to it is done on the Mac, not only what's about coding projects.
+  public var takesPhoneTasks = false
   public var keepsSessionLogs = false
   /// Consent to on-device learning (§5b). Nothing is recorded without it.
   public var isLearningEnabled = false
@@ -162,6 +169,15 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var onboardingStep = 0
 
   public init() {}
+
+  /// Where new coding projects go.
+  public var codingPlace: URL {
+    if let codingFolder { return URL(filePath: codingFolder) }
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    let usual = home.appending(path: "Developer")
+    return FileManager.default.fileExists(atPath: usual.path)
+      ? usual : home.appending(path: "Projects")
+  }
 
   /// Whether tasks cost money, so the limits count.
   public var isPaid: Bool {
@@ -237,6 +253,10 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     weeklyBudgetUSD = read(.weeklyBudgetUSD, defaults.weeklyBudgetUSD)
     dailyLimitUSD = (try? values.decodeIfPresent(Double.self, forKey: .dailyLimitUSD)) ?? nil
     showsDockIcon = read(.showsDockIcon, defaults.showsDockIcon)
+    codingFolder = (try? values.decodeIfPresent(String.self, forKey: .codingFolder)) ?? nil
+    phoneBot = (try? values.decodeIfPresent(String.self, forKey: .phoneBot)) ?? nil
+    phoneChat = (try? values.decodeIfPresent(Int.self, forKey: .phoneChat)) ?? nil
+    takesPhoneTasks = read(.takesPhoneTasks, defaults.takesPhoneTasks)
     keepsSessionLogs = read(.keepsSessionLogs, defaults.keepsSessionLogs)
     isLearningEnabled = read(.isLearningEnabled, defaults.isLearningEnabled)
     showsOwnWords = read(.showsOwnWords, defaults.showsOwnWords)

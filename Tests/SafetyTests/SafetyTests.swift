@@ -243,3 +243,56 @@ private func key(_ name: String) -> AgentAction { .computer(.key(chord: name, co
   #expect(kept.contains { $0.lastPathComponent.hasPrefix("frame-") })
   #expect(fm.fileExists(atPath: other.path))
 }
+
+/// A command of a menu counts by its real name, and what can't be undone still asks.
+@Suite struct DirectMoveRules {
+  private func judge(_ move: DirectMove, _ command: String = "") -> String {
+    decision(.direct(move), command, role: command.isEmpty ? "" : "MenuCommand")
+  }
+
+  @Test(arguments: [
+    "New Playlist", "Export as PDF…", "Merge All Windows", "Find…", "Zoom In", "Copy",
+  ])
+  func ordinaryCommandsJustHappen(command: String) {
+    #expect(judge(.menu("File > \(command)", app: nil), command) == "allow")
+  }
+
+  @Test(arguments: [
+    ("Empty Trash…", "delete"), ("Delete Account…", "delete"), ("Send Message", "send"),
+    ("Papierkorb leeren …", "delete"),
+  ])
+  func theOthersAsk(command: String, kind: String) {
+    #expect(judge(.menu("File > \(command)", app: nil), command) == kind)
+  }
+
+  @Test func theMacMayBeChangedButNotEmptied() {
+    for change in [MacChange.darkMode, .wifi, .brightness, .window, .lockScreen, .hideDock] {
+      #expect(judge(.change(change, to: "on", app: nil)) == "allow")
+    }
+    #expect(judge(.change(.emptyTrash, to: nil, app: nil)) == "delete")
+    #expect(
+      judge(.change(.shortcut, to: "Morning", app: nil)) != "allow",
+      "only when the user has named it")
+  }
+
+  @Test func whatGoesAwayIsTheUsersDecision() {
+    #expect(judge(.files(FileJob(.trash, folder: "Downloads", files: ["*"]))) == "delete")
+    for deed in [FileJob.Deed.rename, .move, .copy, .list, .undo, .zip, .newFolder] {
+      #expect(judge(.files(FileJob(deed, files: ["*"], to: "x"))) == "allow")
+    }
+    #expect(judge(.plan(PlanRequest(.remove, title: "Dentist"))) == "delete")
+    #expect(judge(.plan(PlanRequest(.remove, title: "Pasta timer"))) == "allow")
+    #expect(judge(.plan(PlanRequest(.remove, id: "t4"))) == "allow")
+    #expect(judge(.plan(PlanRequest(.addReminder, title: "Call mum"))) == "allow")
+    #expect(judge(.read(ReadRequest(file: "Contract.pdf"))) == "allow")
+  }
+
+  @Test func secretsGoNowhere() {
+    let key = "sk-ant-test" + String(repeating: "a1", count: 24)
+    #expect(judge(.search(key, place: "Google")) == "refuse")
+    #expect(judge(.change(.copyText, to: key, app: nil)) == "refuse")
+    #expect(judge(.plan(PlanRequest(.addReminder, title: "Key", notes: key))) == "refuse")
+    #expect(judge(.files(FileJob(.rename, files: ["a"], to: key))) == "refuse")
+    #expect(judge(.search("brazilian funk", place: "Spotify")) == "allow")
+  }
+}

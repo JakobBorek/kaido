@@ -20,7 +20,7 @@ struct VoicePane: View {
     Section {
       Toggle(isOn: settings.binding(\.voiceOnStart)) {
         Text("Listen when \(AppIdentity.name) opens")
-        Text("You can always switch with ⌘D")
+        Text("You can always switch with ⌘D. Say “hide” and it’s gone until you call it")
       }
       Toggle(isOn: settings.binding(\.listensForName)) {
         Text("Open with “Hey \(AppIdentity.name)”")

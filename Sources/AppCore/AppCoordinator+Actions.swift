@@ -30,6 +30,10 @@ extension AppCoordinator {
       self?.state.reply = nil
     }
     actions.openSettings = { [weak self] in self?.windows.openSettings() }
+    actions.openProject = { [weak self] in self?.windows.openProject($0) }
+    actions.cancelCountdown = { [countdowns = dependencies.countdowns] id in
+      Task { await countdowns.remove(id) }
+    }
     actions.openHistory = { [weak self] in
       guard let self else { return }
       Task {

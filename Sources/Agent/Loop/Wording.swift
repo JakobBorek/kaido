@@ -199,12 +199,170 @@ enum Wording {
     return ownNames.contains(String(name))
   }
 
+  /// "Hey Kaido, hide", "geh mal weg": out of sight, and not gone. "Hide this window" is about something else.
+  static func asksToHide(_ text: String) -> Bool { means(text, hidePhrases, hideVerbs) }
+
+  /// "Undo that", "nein, mach das rückgängig": what was just done should be as it was.
+  static func takesBack(_ text: String) -> Bool {
+    var words = droppingCourtesy(normalized(text))
+    for start in ["no ", "oh no ", "oh ", "wait ", "sorry ", "nein ", "oh nein ", "halt ", "ach "]
+    where words.hasPrefix(start) {
+      words = droppingCourtesy(String(words.dropFirst(start.count)))
+    }
+    for end in [" please", " again", " bitte", " wieder", " now", " right away"]
+    where words.hasSuffix(end) {
+      words = String(words.dropLast(end.count))
+    }
+    if takebackPhrases.contains(words) { return true }
+    // "Take back what you just did with my files", "mach das Sortieren rückgängig"
+    let all = words.split(separator: " ")
+    let isBack =
+      ["take back", "undo", "revert"].contains { words.hasPrefix($0 + " ") }
+      || contains(words, "rückgängig")
+      || ["put", "leg", "nimm", "bring"].contains(all.first.map(String.init) ?? "")
+        && (contains(words, "back") || contains(words, "zurück"))
+    return isBack && all.count <= 12
+      && takebackThings.contains { contains(words, $0) }
+  }
+
+  private static let takebackThings = [
+    "you just did", "you did", "the renaming", "the sorting", "the moving", "the files", "my files",
+    "the photos", "my photos", "the appointment", "the event", "the reminder", "umbenennen",
+    "sortieren", "verschieben", "die dateien", "meine dateien", "die fotos", "du gerade",
+    "du gemacht", "den termin", "die erinnerung",
+  ]
+
+  private static let takebackPhrases: Set<String> = [
+    "undo", "undo that", "undo it", "undo this", "undo the last thing", "undo the last step",
+    "undo what you did", "undo what you just did", "undo your last step", "take that back",
+    "take it back", "revert that", "revert it", "put that back", "put it back", "put them back",
+    "put everything back", "put the files back", "bring them back", "bring it back",
+    "turn that back", "change it back", "change that back", "rückgängig", "mach das rückgängig",
+    "mach es rückgängig", "mach's rückgängig", "machs rückgängig", "das rückgängig machen",
+    "mach das wieder rückgängig", "nimm das zurück", "nimm es zurück", "leg sie zurück",
+    "leg sie wieder zurück", "leg die dateien zurück", "leg die dateien wieder zurück",
+    "alles zurück", "wieder zurück", "stell das wieder her", "stell es wieder her",
+  ]
+
+  /// "Delete the old screenshots", "wirf die Installer weg", "cancel the dentist": they want it gone, and have said so.
+  static func ordersRemoval(_ text: String) -> Bool {
+    let words = normalized(text)
+    let all = Set(words.split(separator: " ").map(String.init))
+    let phrases = [
+      "throw away", "throw out", "throw them away", "throw it away", "throw them out", "get rid of",
+      "call off", "take off my calendar", "move to the trash", "in the trash", "in den papierkorb",
+      "sag ab", "sage ab", "turn off the timer", "stop the timer",
+    ]
+    let isOrder =
+      !all.isDisjoint(with: removals) || phrases.contains { contains(words, $0) }
+      || all.contains("throw") && !all.isDisjoint(with: ["away", "out"])
+      // "Trash" and "bin" are places, too: "show the trash" throws nothing away.
+      || ["trash", "bin"].contains { word in
+        words.hasPrefix(word + " ")
+          || ["please", "just", "and", "you", "to", "kaido"].contains {
+            contains(words, "\($0) \(word)")
+          }
+      }
+      // "Wirf die alten Installer weg"
+      || !all.isDisjoint(with: ["wirf", "werf", "wirfst", "schmeiß", "schmeiss", "pack"])
+        && all.contains("weg")
+    // "Everything but don't delete the photos" needs somebody who thinks about it.
+    let doubts: Set = [
+      "don't", "dont", "not", "never", "nicht", "nie", "keine", "kein", "should", "sollte", "maybe",
+      "vielleicht", "before", "bevor", "undelete", "recently",
+    ]
+    return isOrder && all.isDisjoint(with: doubts)
+  }
+
+  private static let removals: Set = [
+    "delete", "remove", "erase", "discard", "cancel", "scrap", "clear", "lösche",
+    "lösch", "löschen", "löscht", "entferne", "entfern", "entfernen", "streich", "streiche",
+    "storniere", "stornier", "absagen", "wegwerfen", "stop",
+  ]
+
+  /// "Pause the music, I'm on the phone": the second half says why, and asks for nothing. "I'm looking for my tax return" does.
+  static func isOnlyAReason(_ text: String) -> Bool {
+    let words = normalized(text)
+    guard reasons.contains(where: { words == $0 || words.hasPrefix($0 + " ") }) else {
+      return false
+    }
+    return wishes.isDisjoint(with: words.split(separator: " ").map(String.init))
+  }
+
+  private static let reasons = [
+    "i'm", "i am", "i've", "i have", "i can't hear", "i can't see", "i can't sleep", "i can't read",
+    "i can't concentrate", "i can't focus", "i have to go", "i'm going", "because", "cause",
+    "somebody is", "somebody's", "someone is", "someone's", "it's late", "it is late", "it's night",
+    "it's too loud", "it's too bright", "it's too dark", "it's too quiet", "my eyes", "my ears",
+    "my mom", "my dad", "my boss", "my head", "the baby", "the kids", "weil", "denn", "ich bin",
+    "ich geh", "ich gehe", "ich muss los", "ich muss weg", "ich telefoniere", "ich schlafe",
+    "ich arbeite", "ich hab", "ich habe", "ich hör nichts", "ich höre nichts", "ich seh nichts",
+    "ich sehe nichts", "jemand", "es ist spät", "es ist zu laut", "es ist zu hell",
+    "es ist zu dunkel", "meine augen", "meine mutter", "mein vater", "mein chef", "das baby",
+    "die kinder",
+  ]
+  private static let wishes: Set<String> = [
+    "looking", "searching", "trying", "want", "need", "like", "would", "please", "can", "could",
+    "open", "play", "search", "find", "send", "write", "tell", "show", "put", "make", "turn", "set",
+    "close", "read", "but", "then", "instead", "suche", "such", "finde", "find", "brauche",
+    "brauch", "will", "möchte", "hätte", "bitte", "öffne", "spiel", "schick", "schreib", "zeig",
+    "mach", "stell", "schließ", "lies", "aber", "dann", "sondern",
+  ]
+
+  static func namesTheApp(_ text: String) -> Bool {
+    !ownNames.isDisjoint(with: normalized(text).split(separator: " ").map(String.init))
+  }
+
+  /// "Show yourself", "come back". Its name has already done that.
+  static func asksToShow(_ text: String) -> Bool { means(text, showPhrases, showVerbs) }
+
+  /// One of the phrases, or a verb with its own name behind it: "hide Kaido".
+  private static func means(_ text: String, _ phrases: Set<String>, _ verbs: [String]) -> Bool {
+    var words = droppingCourtesy(normalized(text))
+    for start in ["yes ", "no ", "i want you to ", "you can ", "you should ", "just ", "go and "]
+    where words.hasPrefix(start) {
+      words = droppingCourtesy(String(words.dropFirst(start.count)))
+    }
+    for end in [
+      " for a moment", " for a minute", " for a second", " for a while", " for a bit", " for now",
+      " right now", " until i call you", " till i call you", " again", " then", " mal", " jetzt",
+      " kurz", " wieder", " eben", " mal kurz", " bis ich dich rufe", " for",
+    ] where words.hasSuffix(end) {
+      words = String(words.dropLast(end.count))
+    }
+    if phrases.contains(words) { return true }
+    guard let verb = verbs.first(where: { words.hasPrefix($0 + " ") }) else { return false }
+    return ownNames.contains(String(words.dropFirst(verb.count + 1)))
+  }
+
+  private static let hideVerbs = ["hide", "minimize", "minimise", "verstecke", "versteck"]
+  private static let hidePhrases: Set<String> = [
+    "hide", "hide yourself", "go hide", "go away", "disappear", "vanish", "get lost",
+    "minimize yourself", "minimise yourself", "make yourself invisible", "get out of the way",
+    "get out of my way", "out of the way", "get out of my face", "get out of the picture",
+    "go to the background", "go into the background", "stay in the background", "hide the bar",
+    "versteck dich", "verstecke dich", "blend dich aus", "blende dich aus", "geh weg",
+    "verschwinde",
+    "mach dich unsichtbar", "mach dich weg", "mach dich klein", "mach dich vom acker",
+    "geh aus dem weg", "geh aus dem bild", "geh in den hintergrund", "verzieh dich", "hau ab",
+    "minimier dich", "minimiere dich",
+  ]
+  private static let showVerbs = ["show", "reveal", "zeig", "zeige"]
+  private static let showPhrases: Set<String> = [
+    "show", "show yourself", "show up", "reveal", "reveal yourself", "come back", "come out",
+    "come here", "come to the front", "appear", "reappear", "unhide", "unhide yourself",
+    "stop hiding", "be visible", "zeig dich", "zeige dich", "komm zurück", "komm raus", "komm her",
+    "komm nach vorne", "komm wieder her", "blend dich ein", "blende dich ein", "tauch auf",
+    "komm",
+  ]
+
   /// Whether there's a word in it that could send the app away. The model decides if it does.
   static func mayBeAboutLeaving(_ text: String) -> Bool {
     let words = normalized(text)
     return !ownNames.isDisjoint(with: words.split(separator: " ").map(String.init))
       || (quitVerbs + [
-        "leave", "go away", "get lost", "disappear", "bye", "goodbye", "good night", "see you",
+        "leave", "go away", "get lost", "disappear", "hide", "invisible", "out of the way", "bye",
+        "goodbye", "good night", "see you", "versteck", "unsichtbar",
         "you're done", "that's all for today", "stop", "off", "beenden", "schließen", "geh weg",
         "weg", "verschwinde", "hau ab", "tschüss", "ciao", "gute nacht", "bis morgen", "aus",
         "schluss", "feierabend",
@@ -246,7 +404,10 @@ enum Wording {
   static func asksForPicture(_ text: String) -> Bool {
     let words = normalized(text)
     // Pointing something out has to be quick.
-    let points = ["around", "arrow", "underline", "highlight", "circle the", "line under", "pfeil"]
+    let points = [
+      "around", "arrow", "underline", "highlight", "circle the", "line under", "pfeil", "take a",
+      "take the", "take me a",
+    ]
     guard !points.contains(where: { contains(words, $0) }) else { return false }
     return [
       "draw", "redraw", "paint", "sketch", "illustrate", "a drawing", "a picture of",
@@ -315,6 +476,23 @@ enum Wording {
       "nicht bestimmen", "sehe ich nicht", "finde ich nicht", "steht hier nicht",
     ].contains { contains(words, $0) }
       || words.contains("kein") && contains(words, "zu sehen")
+  }
+
+  /// "I could not play it because the search bar was not accessible." An ending that says it can't be done, not one that says what was found.
+  static func givesUp(_ said: String) -> Bool {
+    let words = normalized(said)
+    let excuses = [
+      "could not", "couldn't", "cannot", "can't", "can not", "unable to", "not able to",
+      "wasn't able",
+      "was not able", "not accessible", "isn't accessible", "inaccessible", "not possible",
+      "isn't possible", "impossible", "no way to", "don't have access", "do not have access",
+      "not supported", "konnte nicht", "konnte ich nicht", "kann nicht", "kann ich nicht",
+      "kann das nicht", "konnte das nicht", "konnte es nicht", "nicht möglich", "nicht erreichbar",
+      "nicht zugänglich", "keinen zugriff", "geht nicht", "ging nicht",
+    ]
+    if saysItIsNotThere(said) || excuses.contains(where: { contains(words, $0) }) { return true }
+    // "Ich konnte Brazilian Funk nicht abspielen": the two halves stand apart.
+    return words.contains(#/(?:^| )(?:kann|konnte|könnte) (?:\S+ ){1,8}?nicht(?: |$)/#)
   }
 
   /// "Do you mean 16 point?" Whoever can ask that knows it already. With an "or" it's a real choice.
@@ -499,6 +677,15 @@ enum Wording {
   private static func count(in words: String) -> Int {
     let several = ["and", "all", "everyone", "each", "both", "und", "alle", "beiden", "jedem"]
     return several.contains(where: { contains(words, $0) }) ? 5 : 1
+  }
+
+  /// "Turn on dark mode and open Safari" is two things, "turn on dark mode" is one.
+  static func hasSeveralParts(_ request: String) -> Bool {
+    let words = normalized(request)
+    return request.dropLast().contains { ",;.\n".contains($0) }
+      || ["and", "then", "also", "after", "before", "und", "dann", "danach", "außerdem", "&"]
+        .contains { contains(words, $0) }
+      || words.split(separator: " ").count > 16
   }
 
   /// Plans for several apps or many items deserve more thought on the first turn (§4).

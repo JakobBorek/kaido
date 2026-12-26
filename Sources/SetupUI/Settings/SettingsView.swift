@@ -48,6 +48,7 @@ struct SettingsView: View {
     switch model.pane {
     case .models: ModelsPane(model: model)
     case .teach: TeachPane(model: model)
+    case .coding: CodingPane(model: model)
     case .voice: VoicePane(model: model)
     case .general: GeneralPane(model: model)
     case .usage: UsagePane(usage: model.usage, isPaid: model.settings.values.isPaid)

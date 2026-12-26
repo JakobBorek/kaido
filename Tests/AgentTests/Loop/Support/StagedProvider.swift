@@ -41,6 +41,18 @@ final class StagedProvider: ModelProvider {
       return call
     }
 
+    /// A small model presses something by a name that isn't on the screen.
+    func press(missing name: String) {
+      let call = calls.update { calls in
+        var call = ToolCall(
+          id: "r\(number)c\(calls.count + 1)", toolset: nil, name: "ax_press", inputText: "{}")
+        call.action = .failure(.notOnScreen(name: name))
+        calls.append(call)
+        return call
+      }
+      stream.yield(.toolCall(call))
+    }
+
     func send(_ event: ModelStreamEvent) { stream.yield(event) }
 
     func finish(

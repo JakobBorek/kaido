@@ -16,6 +16,8 @@ struct ContextWriter: Sendable {
   var geometry: FrameGeometry?
   /// What earlier tasks have found behind the tabs of this app.
   var places: String?
+  /// Other desktops, and the apps that have windows there.
+  var elsewhere: String?
   /// The compact element list. Nil when the app offers none.
   var elements: String?
 
@@ -36,6 +38,7 @@ struct ContextWriter: Sendable {
       }
       lines.append(line)
     }
+    if let elsewhere { lines.append("not in the picture: \(elsewhere)") }
     if let url { lines.append("address: \(Self.quoted(url, limit: 200))") }
     if !marks.isEmpty {
       lines.append("drawn on screen (not in the picture; x,y is the centre): " + drawings())

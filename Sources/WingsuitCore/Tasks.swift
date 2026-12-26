@@ -9,7 +9,7 @@ public struct TaskID: Sendable, Hashable, Codable, CustomStringConvertible {
 /// What the user asked for.
 public struct TaskRequest: Sendable, Hashable {
   public enum Origin: String, Sendable, Hashable, Codable {
-    case typed, voice, onboarding, bench
+    case typed, voice, onboarding, bench, phone
   }
 
   public enum Mode: String, Sendable, Hashable, Codable {

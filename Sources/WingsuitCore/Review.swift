@@ -64,6 +64,8 @@ public enum ApprovalGesture: String, Sendable, Hashable {
   case approveButton, returnKey
   /// The user said "approve" while the card was open (D-046).
   case spoken
+  /// The user has pressed Yes on their own phone, in the one chat that has shown the code.
+  case phone
 }
 
 public enum ReviewCancellation: String, Sendable, Hashable {

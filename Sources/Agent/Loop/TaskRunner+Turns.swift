@@ -24,11 +24,13 @@ extension TaskRunner {
       let keyframes = await motionPictures(for: picture.geometry)
       // Also from earlier tasks: "a bit more to the right" is a new one.
       let marks = await environment.overlay.marks()
+      let elsewhere = await whatElseIsOpen()
       await mind
       guard machine.isCurrent(attempt) else { return }
 
       let userTurn = userTurn(
-        picture: picture, list: list, places: places, keyframes: keyframes, marks: marks)
+        picture: picture, list: list, places: places, elsewhere: elsewhere, keyframes: keyframes,
+        marks: marks)
       var next = conversation
       if !resumesReply { next.append(userTurn) }
       let advice = needsCompaction
@@ -78,6 +80,25 @@ extension TaskRunner {
       return line
     }
     return nil
+  }
+
+  /// The windows on other desktops and the software somebody builds for them, once at the beginning: "the headline should be green" may well be
+  /// about that. The model on this Mac knows how to go there without being told.
+  private func whatElseIsOpen() async -> String? {
+    guard turn == 0, engine != .local, !isTeaching else { return nil }
+    let (moves, coding) = (dependencies.moves, dependencies.coding)
+    let found = await clock.within(tuning.elsewhere) { () -> [String] in
+      async let windows = moves.elsewhere().line
+      let projects = await coding.projects().filter {
+        !$0.phase.isOver || -($0.finishedAt ?? .distantPast).timeIntervalSinceNow < 3 * 86_400
+      }.prefix(3).map { "\($0.title) (\($0.phase.isOver ? "finished" : "being built"))" }
+      let software =
+        projects.isEmpty
+        ? nil : "coding projects of the user: \(projects.joined(separator: ", "))"
+      return [await windows, software].compactMap(\.self)
+    }
+    guard let found, !found.isEmpty else { return nil }
+    return ContextWriter.quoted(found.joined(separator: "; "), limit: 500)
   }
 
   /// Gets everything a first request needs, all at the same time.
@@ -257,7 +278,7 @@ extension TaskRunner {
   }
 
   private func userTurn(
-    picture: EncodedImage, list: ElementList.Prepared?, places: String?,
+    picture: EncodedImage, list: ElementList.Prepared?, places: String?, elsewhere: String?,
     keyframes: [(image: EncodedImage, note: String)], marks: [Annotation]
   ) -> UserTurn {
     var turn = UserTurn(results: draft.results)
@@ -283,7 +304,8 @@ extension TaskRunner {
     let writer = ContextWriter(
       isTeaching: isTeaching, display: displays.first { $0.id == picture.geometry.displayID },
       displays: displays, picture: picture.size, url: list?.snapshot.url, notes: notes,
-      marks: marks, geometry: picture.geometry, places: places, elements: list?.text)
+      marks: marks, geometry: picture.geometry, places: places, elsewhere: elsewhere,
+      elements: list?.text)
     turn.content.append(.context(writer.text()))
     turn.content += keyframes.map { .image($0.image, note: $0.note) }
 
@@ -529,7 +551,23 @@ extension TaskRunner {
     {
       return finish("")
     }
+    // The same when one thing was told to the Mac and it has said that it's done.
+    if review == .goOn, isUsable, !isTeaching, !isInputOpen, draft.messages.isEmpty,
+      machine.isRunning, let said = whatWasAll(exchange)
+    {
+      return finish(said)
+    }
     goOn(after: review, hadCalls: !calls.isEmpty)
+  }
+
+  /// "Dark mode is on.", when that was the whole request.
+  private func whatWasAll(_ exchange: TaskMachine.Exchange) -> String? {
+    let (calls, results) = (exchange.ledger.calls, exchange.ledger.results)
+    guard calls.count == 1, turn == 1, let result = results.first?.result, !result.isError,
+      messages.count(where: { $0.role == .user }) == 1, !Wording.hasSeveralParts(request)
+    else { return nil }
+    if result.saysItAll { return result.text }
+    return engine == .local ? result.answer : nil
   }
 
   private func store(_ reply: AssistantTurn, results: [ToolResult], _ sent: SentTurn) {

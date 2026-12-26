@@ -38,6 +38,7 @@ private struct BarGroup: View {
     let status = model.whisper
     let isCompact = !model.showsField
     let chips = model.chips
+    let projects = state.projects.filter { !$0.phase.isOver }
     // Pieces only flow together when they touch, on their way out of the pill.
     GlassEffectContainer(spacing: BarMetrics.gap / 2) {
       UnderTheDrop(lean: lean, width: width, spacing: BarMetrics.gap) {
@@ -68,9 +69,11 @@ private struct BarGroup: View {
                 .modifier(DragsBar(model: model)).transition(emerge).zIndex(2)
             }
           case .chips:
-            if !chips.isEmpty {
-              TaskChips(model: model, chips: chips)
-                .modifier(DragsBar(model: model)).transition(emerge).zIndex(1)
+            if !chips.isEmpty || !projects.isEmpty || !state.countdowns.isEmpty {
+              TaskChips(
+                model: model, chips: chips, projects: projects, countdowns: state.countdowns
+              )
+              .modifier(DragsBar(model: model)).transition(emerge).zIndex(1)
             }
           case .cards: CardStack(state: state, actions: model.actions)
           }
@@ -99,6 +102,8 @@ private struct BarGroup: View {
     .animation(preferences.transition, value: model.showsLine)
     .animation(preferences.transition, value: isCompact)
     .animation(preferences.transition, value: chips.map(\.id))
+    .animation(preferences.transition, value: projects.map(\.id))
+    .animation(preferences.transition, value: state.countdowns.map(\.id))
   }
 
   /// From the bar outwards.

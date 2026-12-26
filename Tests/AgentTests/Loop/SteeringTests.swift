@@ -223,6 +223,61 @@ import WingsuitMocks
   ])
   func otherThingsAreNotAboutTheApp(_ words: String) { #expect(!Wording.asksToQuit(words)) }
 
+  @Test(arguments: [
+    "Hey Kaido, hide", "hide", "Kaido, hide yourself please", "hide for now", "go away",
+    "disappear",
+    "Hey Kaido, versteck dich mal", "geh weg", "you can hide now", "get out of the way",
+    "hide Kaido",
+  ])
+  func hidingIsNotQuitting(_ words: String) async {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    _ = await rig.run(words)
+    await rig.wait("being sent away") {
+      rig.allEvents.contains { if case .hideRequested = $0 { true } else { false } }
+    }
+    #expect(!rig.allEvents.contains { if case .quitRequested = $0 { true } else { false } })
+    #expect(provider.requests.value.isEmpty, "nobody is asked")
+  }
+
+  @Test func onlyTheAppItselfIsMeant() {
+    for words in [
+      "hide this window", "hide the sidebar", "hide it", "hide others", "hide Safari",
+      "show me the files", "show the desktop", "come back to the first page", "zeig mir das",
+      "hide the second column and save",
+    ] {
+      #expect(!Wording.asksToHide(words) && !Wording.asksToShow(words), "\(words)")
+    }
+    for words in [
+      "Hey Kaido, show again", "reveal", "Kaido, show yourself", "come back", "zeig dich wieder",
+      "komm zurück", "show Kaido", "hey Kaido, reveal",
+    ] {
+      #expect(Wording.asksToShow(words) && !Wording.asksToHide(words), "\(words)")
+    }
+  }
+
+  /// "Hey Kaido, show again" opens it. The words are no task.
+  @Test func beingCalledIsNoTask() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    _ = await rig.run("Hey Kaido, show again")
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(provider.requests.value.isEmpty)
+    #expect(!rig.allEvents.contains { if case .taskAdded = $0 { true } else { false } })
+  }
+
+  @Test func theModelCanHideTheAppToo() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("I'd like to see the whole film without you in it")
+    let reply = await provider.next()
+    reply.call(.hideSelf)
+    reply.call(.done)
+    reply.finish()
+    await rig.waitForEnd(of: task)
+    #expect(rig.allEvents.contains { if case .hideRequested = $0 { true } else { false } })
+  }
+
   @Test func theModelCanQuitTheAppToo() async throws {
     let provider = StagedProvider()
     let rig = EngineRig(provider: provider)

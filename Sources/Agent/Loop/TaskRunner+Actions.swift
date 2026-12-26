@@ -49,7 +49,13 @@ extension TaskRunner {
       default: return true
       }
     }
-    return ToolCatalog.definition(named: action.toolName)?.access == .input
+    return Self.needsHands(action, ToolCatalog.definition(named: action.toolName)?.access)
+  }
+
+  /// Playing something by its name presses keys in the player. Everything else that tool does works in the background.
+  static func needsHands(_ action: AgentAction, _ access: ToolDefinition.Access?) -> Bool {
+    if case .direct(.play) = action { return true }
+    return access == .input
   }
 
   private func isBackground(_ call: ToolCall) -> Bool {
@@ -78,7 +84,15 @@ extension TaskRunner {
     events.send(.actionStarted(id, record))
     publish()
 
-    let outcome = await isSpoken() ? perform(call) : interrupted()
+    var outcome = await isSpoken() ? perform(call) : interrupted()
+    if outcome.result.isError, outcome.end == nil, isGoingInCircles(call) {
+      fail(
+        Tongue.isGerman(request)
+          ? "Das klappt so nicht. Sag es bitte mit anderen Worten, oder wie der Knopf heißt."
+          : "That doesn't work like this. Please say it in other words, or what the button is called."
+      )
+      outcome.end = .finished
+    }
     gate.setAction(nil)
     // The interruption can get here before the news about its cause.
     if gate.isClosed(by: .takeover), machine.isRunning { takeOver() }
@@ -91,6 +105,14 @@ extension TaskRunner {
     if case .surprise(let change)? = outcome.end { noteSurprise(change) }
     events.send(.actionFinished(id, record))
     apply(machine.completed(call.id, with: outcome.result, ending: outcome.end))
+  }
+
+  /// A small model that has been told that something isn't there may ask for just that again, twenty times.
+  private func isGoingInCircles(_ call: ToolCall) -> Bool {
+    guard engine == .local, !isTeaching else { return false }
+    let key = call.name + call.inputText
+    failures[key, default: 0] += 1
+    return failures[key, default: 0] >= 3
   }
 
   /// Waits until the user has finished their sentence. False when they said something else instead.
@@ -126,11 +148,18 @@ extension TaskRunner {
   }
 
   private func perform(_ call: ToolCall) async -> CallOutcome {
-    let action: AgentAction
+    var action: AgentAction
     switch call.action {
     case .success(let parsed): action = parsed
+    case .failure(.notOnScreen(let name)):
+      // It can't be seen, but the app may still have a command for it.
+      guard let command = await hiddenCommand(for: name) else {
+        return .failed(ToolInputError.notOnScreen(name: name).modelMessage)
+      }
+      action = command
     case .failure(let error): return .failed(error.modelMessage)
     }
+    if engine == .local, let command = await commandInstead(of: action) { action = command }
     guard !isTeaching || Self.isAllowedWhileTeaching(action) else {
       return .failed(
         "Not done: this is a lesson, so clicks, keys and typing are off. Point with annotate and explain with say; the user does each step."
@@ -155,6 +184,9 @@ extension TaskRunner {
         events.send(.quitRequested)
         finish("")
         return CallOutcome(result: .ok, end: .finished)
+      case .hideSelf:
+        events.send(.hideRequested)
+        return .ok
       case .takeDictation:
         // Ended first: dictation waits for every task that's still under way.
         finish("")
@@ -168,8 +200,8 @@ extension TaskRunner {
         if ids == nil { hasDrawn = false }
         return .ok
       case .requestReview(let declaration): return try await declareReview(declaration, call)
-      case .say(let text): return say(text)
-      case .askUser(let question): return askForModel(question)
+      case .say(let text): return await say(text)
+      case .askUser(let question): return await askForModel(question)
       case .switchDisplay(let index): return try await switchDisplay(to: index, call)
       case .taskDone(let summary): return try await finishTask(summary)
       default: return try await use(action, call)
@@ -202,6 +234,7 @@ extension TaskRunner {
       return outcome(for: Self.passwordStop)
     case ActuationError.unknownKey(let key): return .failed("Unknown key \"\(key)\".")
     case ActuationError.failed(let message): return .failed(message)
+    case let error as DirectMoveError: return .failed(ProblemWords.describe(error))
     case CaptureError.permissionDenied:
       return outcome(for: ActionStop.missingPermission(.screenRecording))
     case let error as ReviewError:
@@ -368,11 +401,12 @@ extension TaskRunner {
 
   // MARK: Tools
 
-  private func use(_ action: AgentAction, _ call: ToolCall) async throws -> CallOutcome {
-    guard let tool = environment.tools[action.toolName] else {
-      throw ActionStop.failed("\(action.toolName) isn't available here.")
+  private func use(_ wanted: AgentAction, _ call: ToolCall) async throws -> CallOutcome {
+    guard let tool = environment.tools[wanted.toolName] else {
+      throw ActionStop.failed("\(wanted.toolName) isn't available here.")
     }
-    guard tool.definition.access == .input else {
+    let (action, command) = try await named(wanted)
+    guard Self.needsHands(action, tool.definition.access) else {
       let target = ActionTarget(app: app)
       _ = try await clear(action, input: nil, target: target, call)
       let result = try await run(tool, action)
@@ -382,7 +416,8 @@ extension TaskRunner {
     let place = try dropPoint(for: action)
     let isBehind = await worksBehindTheFrontApp(action)
     if !isBehind { try await takeInput(for: call) }
-    let target = await finder.find(for: action, input: nil, at: place, scene: sent?.scene)
+    var target = await finder.find(for: action, input: nil, at: place, scene: sent?.scene)
+    if let command { target.element = command }
     try Task.checkCancellation()
     async let arrival: Void = glide(to: isBehind ? nil : target.point)
     let clearance = try await clear(action, input: nil, target: target, call)
@@ -390,6 +425,52 @@ extension TaskRunner {
     return try await touch(
       action, .tool(tool, isBehind: isBehind), target: target,
       effect: effect(of: action, target: target), clearance: clearance)
+  }
+
+  /// A command of a menu goes by its real name before anybody judges it: "get rid of it" may turn out to be "Delete Account…".
+  func named(_ action: AgentAction) async throws -> (AgentAction, AXElement?) {
+    guard case .direct(.menu(let name, let app)) = action else { return (action, nil) }
+    let moves = dependencies.moves
+    let path: [String]
+    do {
+      path = try await moves.command(named: name, app: app)
+    } catch DirectMoveError.notFound(let said, let near) {
+      // Told which commands there are, a small model says the same once more. The user's own words decide between them.
+      let words = messages.filter { $0.role == .user }.map(\.text) + [request, name]
+      guard engine == .local, let best = MenuHints.clearest(of: near, for: words),
+        let found = try? await moves.command(named: best, app: app)
+      else { throw DirectMoveError.notFound(said, near: near) }
+      path = found
+    }
+    return (
+      .direct(.menu(path.joined(separator: " > "), app: app)),
+      AXElement(
+        id: "menu", role: "MenuCommand", label: path.last ?? name, frame: .zero, isPressable: true)
+    )
+  }
+
+  /// What a small model wanted to press and couldn't see, if the app has a command that's called just that.
+  private func hiddenCommand(for name: String) async -> AgentAction? {
+    let moves = dependencies.moves
+    let path = await clock.within(tuning.hiddenCommand) {
+      try? await moves.command(named: name, app: nil)
+    }
+    guard let last = (path ?? nil)?.last,
+      Wording.normalized(last) == Wording.normalized(name)
+    else { return nil }
+    return .direct(.menu((path ?? nil)?.joined(separator: " > ") ?? name, app: nil))
+  }
+
+  /// "Open private window": there's no app of that name, but the one in front has a command for it.
+  private func commandInstead(of action: AgentAction) async -> AgentAction? {
+    guard case .openApp(let name) = action, dependencies.apps.resolve(name) == nil else {
+      return nil
+    }
+    let moves = dependencies.moves
+    let path = await clock.within(tuning.hiddenCommand) {
+      try? await moves.command(named: name, app: nil)
+    }
+    return (path ?? nil).map { .direct(.menu($0.joined(separator: " > "), app: nil)) }
   }
 
   // MARK: One button, without the model
@@ -482,6 +563,7 @@ extension TaskRunner {
     case .revealInFinder:
       return ExpectedEffect(kind: .appSwitch, appBundleID: "com.apple.finder")
     case .attachFile: return ExpectedEffect(kind: .newContent, target: target.rect)
+    case .direct: return ExpectedEffect(kind: .anything)
     default: return ExpectedEffect(kind: .anything)
     }
   }
@@ -499,9 +581,17 @@ extension TaskRunner {
           await self.charge(event)
         }
       })
-    let result = await clock.within(nil) { await tool.run(action, context: context) }
+    let isGerman = Tongue.isGerman(request)
+    let result = await clock.within(nil) {
+      await Tongue.$speaksGerman.withValue(isGerman) { await tool.run(action, context: context) }
+    }
     guard let result else { throw CancellationError() }
     return result
+  }
+
+  /// What a move says by itself is in the language it was asked for in.
+  func inTheirTongue<T: Sendable>(_ work: @Sendable () async throws -> T) async throws -> T {
+    try await Tongue.$speaksGerman.withValue(Tongue.isGerman(request)) { try await work() }
   }
 
   // MARK: Touching the Mac
@@ -608,7 +698,8 @@ extension TaskRunner {
     let isActing = SharedFlag(true)
     let limit = tuning.verdict(for: effect.kind) + duration(of: input, at: speed)
     let judging = Task { () -> EffectVerdict in
-      if isBehind { return .asExpected(at: start) }
+      // What's told to do something says itself what came of it.
+      if isBehind || action.isDirect { return .asExpected(at: start) }
       let verdict = await watcher.verdict(for: token, timeout: limit)
       if case .unexpected = verdict, isActing.value { actuator.interrupt() }
       return verdict
@@ -673,7 +764,15 @@ extension TaskRunner {
     typed.record(action, in: target.element?.id)
     if let geometry = sent?.geometry { Task { await elementList.refresh(for: geometry) } }
     let outcome = judge(seen, result, action, effect: effect, target: target)
-    if !outcome.result.isError { (hasJustSaidNo, actionsDone) = (false, actionsDone + 1) }
+    if !outcome.result.isError {
+      (hasJustSaidNo, actionsDone) = (false, actionsDone + 1)
+      if case .direct(let move) = action {
+        hasMovedDirectly = true
+        environment.takeback.note(move, at: endedAt)
+      } else if !isBehind {
+        environment.takeback.forget()
+      }
+    }
     // What needed a yes is no door.
     if !outcome.result.isError, case .unrestricted = clearance, let element = target.element,
       let scene = sent?.scene
@@ -897,6 +996,10 @@ extension TaskRunner {
   }
 }
 
+extension AgentAction {
+  var isDirect: Bool { if case .direct = self { true } else { false } }
+}
+
 extension TaskMachine.Exchange {
   var runningCall: ToolCall? {
     runningID.flatMap { id in ledger.calls.first { $0.id == id } }
@@ -915,10 +1018,43 @@ final class SharedFlag: Sendable {
 
 /// Picks the menu commands that have to do with the task.
 enum MenuHints {
+  /// "Combine Windows" isn't there, but "Window > Merge All Windows" is, and the user has said "all these windows". Nil unless one of them clearly fits best.
+  static func clearest(of near: [String], for said: [String]) -> String? {
+    let small: Set = [
+      "the", "this", "that", "and", "with", "into", "for", "from", "make", "please", "can", "you",
+      "der", "die", "das", "den", "und", "mit", "bitte", "mach", "als", "von", "ein", "eine",
+    ]
+    let wanted = Set(
+      said.flatMap { Wording.normalized($0).split(separator: " ").map(String.init) }
+        .filter { $0.count > 2 && !small.contains($0) })
+    func fits(_ word: String) -> Bool {
+      wanted.contains {
+        $0 == word
+          || min($0.count, word.count) >= 4 && ($0.hasPrefix(word) || word.hasPrefix($0))
+            && abs($0.count - word.count) <= 3
+      }
+    }
+    let scored = near.map { path -> (path: String, score: Double) in
+      let parts = path.components(separatedBy: " > ").map {
+        Wording.normalized($0).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+          .filter { $0.count > 2 && !small.contains($0) }
+      }
+      let last = parts.last ?? []
+      let own = last.reduce(0) { $0 + (fits($1) ? 2 : -0.3) }
+      return (path, own + parts.dropLast().joined().reduce(0) { $0 + (fits($1) ? 1 : 0) })
+    }.sorted { $0.score > $1.score }
+    guard let best = scored.first, best.score >= 2.5,
+      scored.dropFirst().allSatisfy({ best.score >= $0.score + 1 })
+    else { return nil }
+    return best.path
+  }
+
   static func fitting(_ request: String, in paths: [[String]]) -> [String] {
     let words = Set(
       Wording.normalized(request).split(separator: " ").map(String.init).filter { $0.count > 3 })
-    let scored = paths.compactMap { path -> (score: Int, text: String)? in
+    // The Apple menu lists what the user has opened lately, which is nobody's business.
+    let scored = paths.filter { $0.first != "Apple" }.compactMap {
+      path -> (score: Int, text: String)? in
       let title = Set(
         Wording.normalized(path.joined(separator: " ")).split(separator: " ").map(String.init))
       let isHelp = ["help", "hilfe", "ajuda", "aide", "ayuda"].contains(

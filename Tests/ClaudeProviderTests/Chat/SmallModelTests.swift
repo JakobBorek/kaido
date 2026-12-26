@@ -571,4 +571,35 @@ import WingsuitMocks
       calls.first.map { $0.inputText.contains("1232") && $0.inputText.contains("800") } == true)
     #expect(server.requests.first?.headers["authorization"] == "Bearer secret")
   }
+
+  /// What was done without the screen stands on the page like everything else. The lessons say it word for word like this.
+  @Test func directMovesAreRemembered() {
+    var talk = Conversation()
+    talk.append(UserTurn(content: [.context("app: Mail"), .instruction("play Drake")]))
+    let moves: [DirectMove] = [
+      .play("Drake", app: nil), .search("shoes", place: "Amazon"), .go("desktop 3", kind: nil),
+      .menu("New Playlist", app: nil), .change(.darkMode, to: "on", app: nil),
+      .change(.window, to: "left", app: "Safari"), .change(.lockScreen, to: nil, app: nil),
+    ]
+    let calls = moves.enumerated().map {
+      ToolCall(id: "c\($0.offset)", action: .direct($0.element))
+    }
+    talk.append(
+      AssistantTurn(
+        providerID: "x", model: "x", rawContent: Data(), text: "", toolCalls: calls,
+        stopReason: .toolUse))
+    talk.append(
+      UserTurn(results: calls.map { ToolResult($0, .ok) }, content: [.context("app: Mail")]))
+    let request = ModelRequest(
+      taskID: TaskID(), turn: 2, system: SystemPrompt(base: "", customInstructions: ""),
+      tools: [], conversation: talk)
+    let page = SmallModel.messages(for: request, form: .short)[1]["content"]?.stringValue ?? ""
+    for line in [
+      #"1. played "Drake""#, #"2. searched for "shoes" in Amazon"#, #"3. went to "desktop 3""#,
+      #"4. chose "New Playlist" in the menus"#, "5. changed dark mode to on",
+      "6. changed window to left for Safari", "7. changed lock screen",
+    ] {
+      #expect(page.contains(line), "\(line)")
+    }
+  }
 }

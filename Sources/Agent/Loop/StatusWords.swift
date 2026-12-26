@@ -35,11 +35,15 @@ enum StatusWords {
     case .showModel: return "Building it in 3D"
     case .draw: return "Drawing"
     case .quitSelf: return "Quitting"
+    case .hideSelf: return "Hiding"
+    case .coding(.start): return "Getting Codex and Claude to work"
+    case .coding: return "Asking Codex and Claude"
     case .takeDictation: return "Ready to write"
     case .quitApps(let request):
       return request.isAll
         ? "Closing your apps" : "Quitting \(request.names.first.flatMap(clean) ?? "an app")"
     case .media(let command): return doing(.media(command))
+    case .direct(let move): return doing(move)
     case .changeVolume(.to(let percent)): return "Setting the volume to \(percent) %"
     case .changeVolume(.by(let points)): return points > 0 ? "Turning it up" : "Turning it down"
     case .changeVolume(.muted(let isMuted)): return isMuted ? "Muting" : "Unmuting"
@@ -71,6 +75,11 @@ enum StatusWords {
     case "edit_drawing": "Changing the drawing"
     case "show_3d": "Building it in 3D"
     case "find_files": "Searching your files"
+    case "search": "Searching"
+    case "go_to": "Going there"
+    case "read": "Reading"
+    case "files": "Working on the files"
+    case "calendar": "Looking at your calendar"
     default: nil
     }
   }
@@ -103,7 +112,7 @@ enum StatusWords {
     case .media(.playPause): "Play or pause"
     case .media(.seek(let seconds)): "Skipping to \(time(seconds))"
     case .media(.skip(let seconds)): seconds > 0 ? "Skipping ahead" : "Going back"
-    case .media(.search(let words, _)): "Searching for \(clean(words) ?? "music")"
+    case .direct(let move): doing(move)
     case .setVolume(let percent): "Setting the volume to \(percent) %"
     case .changeVolume(let points): points > 0 ? "Turning it up" : "Turning it down"
     case .mute: "Muting"
@@ -113,6 +122,48 @@ enum StatusWords {
     case .press(let chord): "Pressing \(symbols(for: chord))"
     case .takeScreenshot: "Taking a screenshot"
     case .clearDrawings: "Clearing the drawings"
+    }
+  }
+
+  static func doing(_ move: DirectMove) -> String {
+    switch move {
+    case .change(.window, _, _): "Moving the window"
+    case .change(.lockScreen, _, _): "Locking the screen"
+    case .change(.screenshot, _, _): "Taking a screenshot"
+    case .change(.newFolder, _, _): "Making a folder"
+    case .change(.copyText, _, _): "Copying"
+    case .change(.emptyTrash, _, _): "Emptying the Trash"
+    case .change(let change, let value, _):
+      [change.name.prefix(1).uppercased() + change.name.dropFirst(), value.flatMap(clean)]
+        .compactMap(\.self).joined(separator: " ")
+    case .search(let words, let place):
+      "Searching for \(clean(words) ?? "it")" + (place.flatMap(clean).map { " in \($0)" } ?? "")
+    case .play(let words, _): "Playing \(clean(words) ?? "music")"
+    case .go(let name, _): "Going to \(clean(name) ?? "it")"
+    case .menu(let name, _):
+      "Choosing \(name.split(separator: ">").last.flatMap { clean(String($0)) } ?? "a command")"
+    case .read(let request): "Reading \(request.file.map(file) ?? "it")"
+    case .files(let job):
+      switch job.deed {
+      case .list: "Looking into \(job.folder.map(file) ?? "the folder")"
+      case .rename: "Renaming files"
+      case .move: "Moving files"
+      case .copy: "Copying files"
+      case .newFolder: "Making a folder"
+      case .zip: "Packing files"
+      case .unzip: "Unpacking"
+      case .trash: "Putting files into the Trash"
+      case .undo: "Undoing it"
+      }
+    case .plan(let request):
+      switch request.deed {
+      case .show: "Looking at your calendar"
+      case .addEvent: "Adding it to your calendar"
+      case .addReminder: "Making a reminder"
+      case .timer: "Setting a timer"
+      case .change: "Changing it"
+      case .remove: "Removing it"
+      }
     }
   }
 

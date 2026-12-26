@@ -21,11 +21,22 @@ private final class Windows: AppWindows {
   }
   /// Looks at the app at the moment its first window appears.
   var shown: () -> Void = {}
+  /// How often it came back by itself, without taking the keyboard.
+  var returns = 0
+  func returnBar() {
+    returns += 1
+    showBar()
+  }
   func hideBar() { state.isVisible = false }
+  /// Behind something, or taken off the screen by macOS.
+  var isCovered = false
+  var isBarInSight: Bool { state.isVisible && !isCovered }
   func showOnboarding() { setup += 1 }
   var settingsOpened = 0
   var logsOpened = 0
   func openSettings() { settingsOpened += 1 }
+  var projectsOpened: [UUID?] = []
+  func openProject(_ id: UUID?) { projectsOpened.append(id) }
   var history: [ChatTranscript]?
   func openHistory(_ recent: [ChatTranscript]) { history = recent }
   func openLogFolder() { logsOpened += 1 }
@@ -83,10 +94,11 @@ private final class Rig {
       switch decision {
       case .ignore: #expect(bit(0))
       case .show(let mode):
-        #expect(!bit(0) && !bit(2) && !bit(3))
+        #expect(
+          !bit(0) && !bit(2), "what can't be seen is shown, also while something is being done")
         #expect((mode == .voice) == (bit(4) && bit(5)))
       case .minimize: #expect(!bit(0) && bit(2) && !bit(3))
-      case .stopAndMinimize: #expect(!bit(0) && bit(3))
+      case .stopAndMinimize: #expect(!bit(0) && bit(2) && bit(3))
       }
     }
   }
@@ -112,6 +124,118 @@ private final class Rig {
     #expect(rig.keys.registered[.toggleVoice] == nil)
     await rig.app.shutdown()
     #expect(rig.keys.registered.isEmpty)
+  }
+
+  /// "Kaido should always be in the front, unless you say hide. Then: hey Kaido, show again, or the shortcut."
+  @Test func itGoesOnlyWhenItsSentAwayAndComesWhenItsCalled() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.state.isListening }
+    #expect(!rig.dependencies.settings.current.listensForName)
+    rig.dependencies.events.send(.hideRequested)
+    // Whoever says "hide" can say "show", too, whatever is chosen in Settings.
+    await rig.wait { !rig.state.isVisible && rig.voice.waitsForName.value }
+    rig.app.set(.screenLocked, active: true)
+    await rig.wait { !rig.voice.waitsForName.value }
+    rig.app.set(.screenLocked, active: false)
+    await rig.wait { rig.voice.waitsForName.value }
+    #expect(!rig.state.isVisible, "sent away is sent away")
+    rig.dependencies.events.send(.voice(.called))
+    await rig.wait { rig.state.isVisible && rig.voice.isListening }
+    // Put away by hand, it only listens for its name when that's switched on.
+    rig.keys.press(.toggleBar)
+    await rig.wait {
+      !rig.state.isVisible && !rig.voice.isListening && !rig.voice.waitsForName.value
+    }
+    await rig.app.shutdown()
+  }
+
+  /// The way it was found: a project was finished behind the lock screen, and nobody ever heard of it.
+  @Test func newsWaitUntilSomebodyIsThere() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.state.isListening }
+    rig.app.set(.screenLocked, active: true)
+    await rig.wait { !rig.state.isVisible }
+    rig.app.showNews("Big Clock is finished.")
+    #expect(!rig.state.isVisible && rig.state.reply == nil)
+    rig.app.set(.screenLocked, active: false)
+    await rig.wait { rig.state.isVisible && rig.state.reply?.text == "Big Clock is finished." }
+
+    // It comes for that even when the bar was closed before, and only once.
+    rig.state.reply = nil
+    rig.app.minimize()
+    rig.app.set(.sleep, active: true)
+    rig.app.showNews("The shop is finished.")
+    rig.app.set(.sleep, active: false)
+    await rig.wait { rig.state.isVisible && rig.state.reply?.text == "The shop is finished." }
+    rig.state.reply = nil
+    rig.app.minimize()
+    rig.app.set(.sleep, active: true)
+    rig.app.set(.sleep, active: false)
+    #expect(!rig.state.isVisible)
+
+    // Sent away with "hide", it stays away. They hear it when they call.
+    rig.app.openBar()
+    await rig.wait { rig.state.isVisible && rig.state.isListening }
+    rig.dependencies.events.send(.hideRequested)
+    await rig.wait { !rig.state.isVisible }
+    rig.app.showNews("The game is finished.")
+    #expect(!rig.state.isVisible && rig.state.reply == nil)
+    rig.app.openBar()
+    await rig.wait { rig.state.isVisible && rig.state.reply?.text == "The game is finished." }
+    await rig.app.shutdown()
+  }
+
+  @Test func afterTheLockScreenItsThereAgain() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.state.isListening }
+    for interruption in [AppCoordinator.Interruption.screenLocked, .screensAsleep] {
+      rig.app.set(interruption, active: true)
+    }
+    await rig.wait { !rig.state.isVisible && !rig.voice.isListening }
+    rig.app.set(.screensAsleep, active: false)
+    #expect(!rig.state.isVisible, "still locked")
+    rig.app.set(.screenLocked, active: false)
+    await rig.wait { rig.state.isVisible && rig.state.isListening }
+    #expect(rig.windows.returns == 1)
+
+    // With the microphone off it stays off, and what was closed stays closed.
+    rig.app.toggleVoice()
+    await rig.wait { !rig.voice.isListening }
+    rig.app.set(.sleep, active: true)
+    rig.app.set(.sleep, active: false)
+    #expect(rig.state.isVisible && rig.windows.returns == 2 && !rig.voice.isListening)
+    rig.app.minimize()
+    rig.app.set(.sleep, active: true)
+    rig.app.set(.sleep, active: false)
+    #expect(!rig.state.isVisible && rig.windows.returns == 2)
+    await rig.app.shutdown()
+  }
+
+  /// Out of sight the shortcut always brings it back, also in the middle of a task. The next press stops.
+  @Test func theShortcutShowsWhatCantBeSeen() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    rig.windows.isCovered = true
+    rig.windows.shown = { rig.windows.isCovered = false }
+    rig.keys.press(.toggleBar)
+    #expect(rig.windows.isBarInSight)
+    rig.windows.actions.submit("sort my downloads")
+    await rig.wait { rig.state.tasks.contains { !$0.state.isTerminal } }
+    rig.dependencies.events.send(.hideRequested)
+    await rig.wait { !rig.state.isVisible }
+    rig.keys.press(.toggleBar)
+    #expect(rig.state.isVisible && !rig.agent.calls.value.contains(.stop(nil, .hotkey)))
+    rig.keys.press(.toggleBar)
+    await rig.wait { rig.agent.calls.value.contains(.stop(nil, .hotkey)) }
+    #expect(!rig.state.isVisible)
+    await rig.app.shutdown()
   }
 
   @Test func itOpensWhereItBelongsWhereverItWasDragged() async {
@@ -607,8 +731,12 @@ private final class Rig {
     await rig.wait { !rig.state.reviews.isEmpty }
     rig.dependencies.events.send(
       .voice(.transcript(TranscriptUpdate(utterance: 1, stableText: "Yes.", isFinal: true))))
-    try? await Task.sleep(for: ReviewSession.minimumWait + .milliseconds(300))
-    #expect((session.outcomeIfResolved?.isApproved == true) == counts)
+    if counts {
+      await rig.wait { session.outcomeIfResolved?.isApproved == true }
+    } else {
+      try? await Task.sleep(for: ReviewSession.minimumWait + .milliseconds(300))
+      #expect(session.outcomeIfResolved == nil)
+    }
     session.cancel(.taskStopped)
     await rig.app.shutdown()
   }

@@ -151,8 +151,8 @@ import WingsuitMocks
       """)
     defer { try? FileManager.default.removeItem(at: folder) }
     let runtime = LlamaServerRuntime(binary: binary, options: [], startLimit: .seconds(20))
-    try await runtime.load(Self.spec, at: folder, adapter: nil)
-    try await runtime.load(Self.spec, at: folder, adapter: nil)
+    try await runtime.load(Self.spec, at: folder, adapters: [])
+    try await runtime.load(Self.spec, at: folder, adapters: [])
     #expect(runtime.isLoaded)
     #expect(await runtime.residentMegabytes() != nil)
     var text = ""
@@ -184,7 +184,7 @@ import WingsuitMocks
       """)
     defer { try? FileManager.default.removeItem(at: folder) }
     let runtime = LlamaServerRuntime(binary: binary, options: [], startLimit: .seconds(20))
-    try await runtime.load(Self.spec, at: folder, adapter: nil)
+    try await runtime.load(Self.spec, at: folder, adapters: [])
     for id in processes("sleep 300")
     where getppid(of: id).map(processes(folder.path).contains) == true {
       kill(id, SIGKILL)
@@ -193,7 +193,7 @@ import WingsuitMocks
     while !processes(folder.path).isEmpty, ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(20))
     }
-    try await runtime.load(Self.spec, at: folder, adapter: nil)
+    try await runtime.load(Self.spec, at: folder, adapters: [])
     let starts = try String(contentsOf: folder.appending(path: "starts"), encoding: .utf8)
     #expect(starts.split(separator: "\n").count == 2)
     await runtime.unload()
@@ -206,7 +206,7 @@ import WingsuitMocks
     let runtime = LlamaServerRuntime(binary: binary, options: [], startLimit: .milliseconds(1500))
     await #expect(throws: ProviderError.localModelNotReady("The local model couldn't be started."))
     {
-      try await runtime.load(Self.spec, at: folder, adapter: nil)
+      try await runtime.load(Self.spec, at: folder, adapters: [])
     }
     #expect(!runtime.isLoaded)
   }

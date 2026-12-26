@@ -1,0 +1,257 @@
+agenda Dienstag	looked at the calendar
+agenda Montag	looked at the calendar
+agenda diese Woche	looked at the calendar
+agenda heute	looked at the calendar
+agenda next week	looked at the calendar
+agenda nächste Woche	looked at the calendar
+agenda this week	looked at the calendar
+agenda today	looked at the calendar
+build	had the programmers begin with it
+build change	told the programmers
+build in "Bandseite"	had the programmers begin with it
+build in "Rezepte-App"	had the programmers begin with it
+build in "Urlaubsplaner"	had the programmers begin with it
+build in "bike shop"	had the programmers begin with it
+build status	asked how far the project is
+build stop	stopped the project
+cancel "Augenarzt"	removed "Augenarzt" from the calendar
+cancel "Breakfast with Ben"	removed "Breakfast with Ben" from the calendar
+cancel "Call with the team"	removed "Call with the team" from the calendar
+cancel "Coffee with Sofia"	removed "Coffee with Sofia" from the calendar
+cancel "Dinner with Mia"	removed "Dinner with Mia" from the calendar
+cancel "Meeting with Mr Krüger"	removed "Meeting with Mr Krüger" from the calendar
+cancel "Schwimmen"	removed "Schwimmen" from the calendar
+cancel "Swimming"	removed "Swimming" from the calendar
+cancel "Vorstellungsgespräch"	removed "Vorstellungsgespräch" from the calendar
+do app windows	changed app windows
+do bluetooth off	changed bluetooth to off
+do bluetooth on	changed bluetooth to on
+do brightness 100	changed brightness to 100
+do brightness 20	changed brightness to 20
+do brightness 30	changed brightness to 30
+do brightness 40	changed brightness to 40
+do brightness 50	changed brightness to 50
+do brightness 60	changed brightness to 60
+do brightness 70	changed brightness to 70
+do brightness 75	changed brightness to 75
+do brightness down	changed brightness to down
+do brightness up	changed brightness to up
+do copy text bis um acht	changed copy text to bis um acht
+do dark mode off	changed dark mode to off
+do display off	changed display off
+do dock magnification on	changed dock magnification to on
+do dock position right	changed dock position to right
+do dock size 25	changed dock size to 25
+do eject	changed eject
+do empty trash	changed empty trash
+do hide dock off	changed hide dock to off
+do hide others	changed hide others
+do keyboard light 50	changed keyboard light to 50
+do lock screen	changed lock screen
+do mission control	changed mission control
+do new folder Für Nora	changed new folder to Für Nora
+do next song	pressed next song
+do night shift off	changed night shift to off
+do pause music	pressed pause music
+do previous song	pressed previous song
+do screen saver	changed screen saver
+do screenshot area	changed screenshot to area
+do screenshot clipboard	changed screenshot to clipboard
+do screenshot screen	changed screenshot to screen
+do screenshot window	changed screenshot to window
+do shortcut Feierabend	changed shortcut to Feierabend
+do shortcut Filmabend	changed shortcut to Filmabend
+do shortcut Good Morning	changed shortcut to Good Morning
+do shortcut Guten Morgen	changed shortcut to Guten Morgen
+do shortcut Log Water	changed shortcut to Log Water
+do shortcut Resize Photos	changed shortcut to Resize Photos
+do shortcut Start Work	changed shortcut to Start Work
+do shortcut Text to PDF	changed shortcut to Text to PDF
+do shortcut Wasser eintragen	changed shortcut to Wasser eintragen
+do show desktop	changed show desktop
+do sleep	changed sleep
+do sound output speakers	changed sound output to speakers
+do stage manager off	changed stage manager to off
+do stay awake 20	changed stay awake to 20
+do true tone off	changed true tone to off
+do volume 10	changed volume to 10
+do volume 100	changed volume to 100
+do volume 20	changed volume to 20
+do volume 25	changed volume to 25
+do volume 30	changed volume to 30
+do volume 50	changed volume to 50
+do volume 60	changed volume to 60
+do volume 70	changed volume to 70
+do volume 80	changed volume to 80
+do volume down	changed volume to down
+do volume off	changed volume to off
+do volume on	changed volume to on
+do volume up	changed volume to up
+do wi fi off	changed wi fi to off
+do window bottom right Photos	changed window to bottom right for Photos
+do window center	changed window to center
+do window full Calendar	changed window to full for Calendar
+do window left Messages	changed window to left for Messages
+do window next display Finder	changed window to next display for Finder
+do window right Finder	changed window to right for Finder
+do window top left	changed window to top left
+event "Coffee with Sofia" tomorrow at 9:30	put "Coffee with Sofia" into the calendar
+event "Essen mit Mia" am Dienstag um 11	put "Essen mit Mia" into the calendar
+event "Frühstück mit Ben" morgen um 5	put "Frühstück mit Ben" into the calendar
+event "Kaffee mit Sofia" heute um 3	put "Kaffee mit Sofia" into the calendar
+event "Meeting with Mr Krüger" the day after tomorrow at half past one	put "Meeting with Mr Krüger" into the calendar
+event "Parents' evening" tomorrow at 8 am	put "Parents' evening" into the calendar
+event "Probe" am Montag um 18 Uhr 30	put "Probe" into the calendar
+event "Probe" heute um 14 Uhr	put "Probe" into the calendar
+event "Schwimmen" am Sonntag um 3	put "Schwimmen" into the calendar
+event "Telefonat mit dem Team" heute um halb zehn	put "Telefonat mit dem Team" into the calendar
+event "Termin mit Herrn Krüger" übermorgen um 18 Uhr 30	put "Termin mit Herrn Krüger" into the calendar
+event "Vorstellungsgespräch" morgen um 5	put "Vorstellungsgespräch" into the calendar
+files move "Archive" "Pictures" Documents	changed files: move in Pictures
+files move "PDFs" "Desktop" Pictures	changed files: move in Desktop
+files rename "Bilder" "Documents" Garten	changed files: rename in Documents
+files rename "Videos" "Desktop" Sommer 2026	changed files: rename in Desktop
+files rename "Videos" "Pictures" Sommer 2026	changed files: rename in Pictures
+files rename "pictures" "Pictures" Garden	changed files: rename in Pictures
+files rename "screenshots" "Documents" Birthday	changed files: rename in Documents
+files sort "Documents"	changed files: move in Documents
+files trash "pictures" "Downloads"	changed files: trash in Downloads
+files trash "receipts" "Pictures"	changed files: trash in Pictures
+files undo	changed files: undo
+go "Accessibility"	went to "Accessibility"
+go "Applications"	went to "Applications"
+go "Batterie"	went to "Batterie"
+go "Bilder"	went to "Bilder"
+go "Budget 2027"	went to "Budget 2027"
+go "Date & Time"	went to "Date & Time"
+go "Drucker & Scanner"	went to "Drucker & Scanner"
+go "Filme"	went to "Filme"
+go "Floor plan"	went to "Floor plan"
+go "Invoice June"	went to "Invoice June"
+go "Language"	went to "Language"
+go "Lease agreement"	went to "Lease agreement"
+go "Logo draft"	went to "Logo draft"
+go "Mikrofon"	went to "Mikrofon"
+go "Mouse"	went to "Mouse"
+go "Movies"	went to "Movies"
+go "Pictures"	went to "Pictures"
+go "Programme"	went to "Programme"
+go "Quarterly report"	went to "Quarterly report"
+go "Recipe book"	went to "Recipe book"
+go "Roadmap"	went to "Roadmap"
+go "Speech"	went to "Speech"
+go "Team photo"	went to "Team photo"
+go "Thesis draft"	went to "Thesis draft"
+go "Touch ID"	went to "Touch ID"
+go "Trip plan"	went to "Trip plan"
+go "Users & Groups"	went to "Users & Groups"
+go "VPN"	went to "VPN"
+go "desktop 1"	went to "desktop 1"
+go "desktop 2"	went to "desktop 2"
+go "desktop 3"	went to "desktop 3"
+go "desktop 4"	went to "desktop 4"
+go "iCloud Drive"	went to "iCloud Drive"
+go "next desktop"	went to "next desktop"
+go "previous desktop"	went to "previous desktop"
+menu "Check Spelling"	chose "Check Spelling" in the menus
+menu "Drucken"	chose "Drucken" in the menus
+menu "Duplicate"	chose "Duplicate" in the menus
+menu "Export as PDF"	chose "Export as PDF" in the menus
+menu "Get Info"	chose "Get Info" in the menus
+menu "Mark as Unread"	chose "Mark as Unread" in the menus
+menu "Page Break"	chose "Page Break" in the menus
+menu "Reopen Last Closed Tab"	chose "Reopen Last Closed Tab" in the menus
+menu "Select All"	chose "Select All" in the menus
+menu "Undo"	chose "Undo" in the menus
+menu "Version History"	chose "Version History" in the menus
+menu "Zoom In"	chose "Zoom In" in the menus
+play "AnnenMayKantereit"	played "AnnenMayKantereit"
+play "Bob Marley" Spotify	played "Bob Marley"
+play "Dein Mix der Woche" Music	played "Dein Mix der Woche"
+play "Dua Lipa"	played "Dua Lipa"
+play "K-pop"	played "K-pop"
+play "Ludovico Einaudi"	played "Ludovico Einaudi"
+play "Norah Jones" Spotify	played "Norah Jones"
+play "Rockmusik"	played "Rockmusik"
+play "Rosalía" Spotify	played "Rosalía"
+play "Top 50 Deutschland"	played "Top 50 Deutschland"
+play "Weihnachtslieder" Music	played "Weihnachtslieder"
+play "piano music" Music	played "piano music"
+quit Discord	quit Discord
+quit Finder	quit Finder
+quit Keynote	quit Keynote
+quit Mail	quit Mail
+quit Numbers	quit Numbers
+quit Pages	quit Pages
+quit Safari	quit Safari
+quit Spotify	quit Spotify
+quit Zoom	quit Zoom
+read "Beginn"	read it about "Beginn"
+read "Kaution"	read it about "Kaution"
+read "Kaution" Anleitung	read "Anleitung" about "Kaution"
+read "Passwortlänge"	read it about "Passwortlänge"
+read "Rednerin"	read it about "Rednerin"
+read "deadline" lease	read "lease" about "deadline"
+read "deposit"	read it about "deposit"
+read "password length" cake recipe	read "cake recipe" about "password length"
+read "password length" offer from the painter	read "offer from the painter" about "password length"
+read "start time" invitation	read "invitation" about "start time"
+read "temperature" programme	read "programme" about "temperature"
+remind "Auto aus der Werkstatt holen" um 6	made a reminder "Auto aus der Werkstatt holen"
+remind "Book the train"	made a reminder "Book the train"
+remind "Call grandma" at 9	made a reminder "Call grandma"
+remind "Feed the cat" tomorrow at 11 am	made a reminder "Feed the cat"
+remind "Kuchen aus dem Ofen holen"	made a reminder "Kuchen aus dem Ofen holen"
+remind "Oma anrufen"	made a reminder "Oma anrufen"
+remind "Oma anrufen" übermorgen um 16 Uhr	made a reminder "Oma anrufen"
+remind "Send the invoice" every day at 9	made a reminder "Send the invoice"
+remind "Tabletten nehmen" nächsten Sonntag um 18 Uhr 30	made a reminder "Tabletten nehmen"
+remind "Tabletten nehmen" um 2	made a reminder "Tabletten nehmen"
+remind "Zug buchen" morgen Abend	made a reminder "Zug buchen"
+remind "Zug buchen" nächsten Donnerstag um 8	made a reminder "Zug buchen"
+search "Autoversicherung"	searched for "Autoversicherung"
+search "Bücherregale" Kleinanzeigen	searched for "Bücherregale" in Kleinanzeigen
+search "Laufschuhe" Amazon	searched for "Laufschuhe" in Amazon
+search "Lesekreis"	searched for "Lesekreis"
+search "Papas Geburtstag"	searched for "Papas Geburtstag"
+search "Reise nach Lissabon"	searched for "Reise nach Lissabon"
+search "Vorstellungsgespräch"	searched for "Vorstellungsgespräch"
+search "Winterreifen" Kleinanzeigen	searched for "Winterreifen" in Kleinanzeigen
+search "Zoo Leipzig" Maps	searched for "Zoo Leipzig" in Maps
+search "car insurance"	searched for "car insurance"
+search "dad's birthday"	searched for "dad's birthday"
+search "deposit"	searched for "deposit"
+search "how to descale a kettle" Kleinanzeigen	searched for "how to descale a kettle" in Kleinanzeigen
+search "höhenverstellbare Schreibtische" YouTube	searched for "höhenverstellbare Schreibtische" in YouTube
+search "interview"	searched for "interview"
+search "main station" Maps	searched for "main station" in Maps
+search "neue Küche"	searched for "neue Küche"
+search "noise cancelling headphones" Idealo	searched for "noise cancelling headphones" in Idealo
+search "standing desks" Amazon	searched for "standing desks" in Amazon
+search "training plan"	searched for "training plan"
+search "vegan lasagna" Zalando	searched for "vegan lasagna" in Zalando
+search "weather in Lisbon" Etsy	searched for "weather in Lisbon" in Etsy
+shift "Dinner with Mia" Monday	moved "Dinner with Mia"
+shift "Elternabend" um 7 Uhr 30	moved "Elternabend"
+shift "Frühstück mit Ben" morgen um 10 Uhr	moved "Frühstück mit Ben"
+shift "Haircut" at 11	moved "Haircut"
+shift "Physio" Wednesday	moved "Physio"
+shift "Physio" tomorrow	moved "Physio"
+shift "Schwimmen" morgen um 11 Uhr 15	moved "Schwimmen"
+shift "Telefonat mit dem Team" Montag um 13 Uhr	moved "Telefonat mit dem Team"
+shift "Telefonat mit dem Team" um 11	moved "Telefonat mit dem Team"
+shift "Vet" at 10	moved "Vet"
+shift "Yoga" at 8	moved "Yoga"
+shift "Yoga" übermorgen um 14 Uhr 30	moved "Yoga"
+timer 10 "Tee"	set a timer for 10 minutes, Tee
+timer 15 "Pause"	set a timer for 15 minutes, Pause
+timer 20 "Laundry"	set a timer for 20 minutes, Laundry
+timer 20 "Tea"	set a timer for 20 minutes, Tea
+timer 25 "Pause"	set a timer for 25 minutes, Pause
+timer 30 "Wäsche"	set a timer for 30 minutes, Wäsche
+timer 4 "Tea"	set a timer for 4 minutes, Tea
+timer 45 "Pizza"	set a timer for 45 minutes, Pizza
+timer 45 "Rice"	set a timer for 45 minutes, Rice
+timer 6 "Eggs"	set a timer for 6 minutes, Eggs
+timer 6 "Pause"	set a timer for 6 minutes, Pause
+timer 60 "Pizza"	set a timer for 60 minutes, Pizza

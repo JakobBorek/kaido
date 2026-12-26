@@ -26,7 +26,7 @@ public struct LocalModelProvider: ModelProvider {
   /// Loads the model and lets it read the part of the prompt that never changes.
   public func warmUp() async throws {
     let isFresh = !runtime.isLoaded
-    try await runtime.load(model, at: folder, adapter: nil)
+    try await runtime.load(model, at: folder, adapters: [])
     guard isFresh else { return }
     let greeting = LocalGenerationRequest(
       messages: [
@@ -42,7 +42,7 @@ public struct LocalModelProvider: ModelProvider {
     AsyncThrowingStream { output in
       let work = Task {
         do {
-          try await runtime.load(model, at: folder, adapter: nil)
+          try await runtime.load(model, at: folder, adapters: [])
           if request.includesComputerTools {
             try await act(request, output)
           } else {

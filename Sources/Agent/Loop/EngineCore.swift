@@ -11,6 +11,7 @@ actor EngineCore {
   private var transcripts: [TaskID: ChatTranscript] = [:]
   /// Requests and results of the last few tasks, so "now send it to Anna" makes sense.
   private var earlier: [String] = []
+  var notes: [String] { earlier }
   /// Tasks that are over and written down.
   private var ended: Set<TaskID> = []
 
@@ -23,6 +24,8 @@ actor EngineCore {
   private var awaited: (name: String?, until: MonotonicTime)?
   /// What the user said or typed last, for "no, I said …".
   private var lastWords: String?
+  /// Something was ordered out loud a moment ago, and they may not be done describing it.
+  private var ordered: (words: String, until: MonotonicTime)?
   private var quiet: Task<Void, Never>?
   private var budgetTicker: Task<Void, Never>?
   private var permissionWatch: Task<Void, Never>?
@@ -50,6 +53,26 @@ actor EngineCore {
       dependencies.events.send(.quitRequested)
       return focused ?? TaskID()
     }
+    if !request.isOpenEnded, Wording.asksToHide(text) {
+      dependencies.events.send(.hideRequested)
+      return focused ?? TaskID()
+    }
+    // It's there already. Nobody has to think about that.
+    if !request.isOpenEnded, Wording.asksToShow(text) { return focused ?? TaskID() }
+    if !request.isOpenEnded, request.mode != .teach {
+      let pause = request.origin == .voice ? tuning.orderPause : tuning.typedOrderPause
+      if let ordered, clock.now() < ordered.until, Self.callsOff(text),
+        focused.map({ !isActive($0) }) ?? true
+      {
+        await callOff()
+        return focused ?? TaskID()
+      }
+      if let ordered, clock.now() < ordered.until, belongs(text, to: ordered.words) {
+        await add(text, toOrder: ordered.words, pause: pause)
+        return focused ?? TaskID()
+      }
+      if await code(text, pause: pause) { return focused ?? TaskID() }
+    }
     let current = runner(for: request.placement, text: text)
     // Someone who's still talking may be about to say something else.
     if !request.isOpenEnded {
@@ -67,11 +90,14 @@ actor EngineCore {
     }
     var commands: [InstantCommand] = []
     var rest: String? = text
-    if request.mode != .teach, !Wording.asksToBeShown(text) {
+    if request.mode != .teach, let back = environment.takeback(text) {
+      (commands, rest) = ([.direct(back)], nil)
+    } else if request.mode != .teach, !Wording.asksToBeShown(text) {
       while let words = rest, commands.count < 4, let parsed = dependencies.instant.parse(words) {
         commands.append(parsed.command)
         rest = parsed.remainder
       }
+      if !commands.isEmpty, let reason = rest, Wording.isOnlyAReason(reason) { rest = nil }
     }
     return await begin(
       TaskRunner.Brief(
@@ -636,6 +662,8 @@ actor EngineCore {
     if update.utterance != speech.utterance {
       await endSpeech()
       speech = SpeechSession(utterance: update.utterance)
+      // It counts when they begin to speak. The sentence itself may take a while.
+      if let ordered, clock.now() > ordered.until { self.ordered = nil }
     }
     if update.isFinal, update.text.isEmpty { return await endSpeech() }
     guard !speech.isClosed, !update.text.isEmpty else { return }
@@ -647,11 +675,41 @@ actor EngineCore {
         return await endSpeech()
       }
     }
+    if speech.started == nil, ordered != nil, Self.callsOff(update.text),
+      focused.map({ !isActive($0) }) ?? true
+    {
+      guard update.isFinal else { return }
+      await callOff()
+      return await endSpeech()
+    }
+    if speech.started == nil, let ordered, belongs(update.text, to: ordered.words) {
+      guard update.isFinal else { return }
+      await add(update.text, toOrder: ordered.words, pause: tuning.orderPause)
+      return await endSpeech()
+    }
     if update.isFinal, speech.started == nil, Wording.asksToQuit(update.text) {
       speech.isClosed = true
       dependencies.events.send(.quitRequested)
       return
     }
+    if update.isFinal, speech.started == nil, await !isAnswer(update.text) {
+      if Wording.asksToHide(update.text) {
+        dependencies.events.send(.hideRequested)
+        return await endSpeech()
+      }
+      if Wording.asksToShow(update.text) { return await endSpeech() }
+      if await code(update.text, pause: tuning.orderPause) { return await endSpeech() }
+      // "Undo that" is about what was just done, and the keyboard shortcut would undo something else.
+      if environment.takeback(update.text) != nil,
+        focused.map({ !isActive($0) }) ?? true
+      {
+        speech.task = await submit(
+          TaskRequest(text: update.text, origin: .voice, placement: .newTask, createdAt: update.at))
+        return await endSpeech()
+      }
+    }
+    // Whether that's all is only known at the end of the sentence.
+    if !update.isFinal, speech.started == nil, environment.takeback(update.text) != nil { return }
     if let request = ModelWish(update.text),
       dependencies.safety.containsSecret(update.text) == nil
     {
@@ -697,6 +755,9 @@ actor EngineCore {
     }
     defer { if update.isFinal { lastWords = update.text } }
 
+    // An order for software counts as a whole, at the end of the sentence. Whoever thought ahead about its beginning would have that built.
+    if !update.isFinal, speech.started == nil, await codingWish(in: update.text) != nil { return }
+
     if update.isLikelyOver, !update.isFinal, speech.started == nil, running == nil,
       Self.isForTheModel(update.text, dependencies.instant)
     {
@@ -720,10 +781,89 @@ actor EngineCore {
     await act(on: decision, update, running)
   }
 
+  /// "… and a contact form", after a pause to think. "And open Mail" is something new.
+  private func belongs(_ text: String, to order: String) -> Bool {
+    guard OrderTail.goesOn(text, after: order), !Wording.isStop(text) else { return false }
+    let rest = OrderTail.withoutStart(text)
+    return dependencies.instant.parse(rest) == nil && !Wording.asksToHide(rest)
+      && !Wording.asksToQuit(rest) && dependencies.safety.containsSecret(text) == nil
+  }
+
+  private static func callsOff(_ text: String) -> Bool {
+    Wording.isStop(text) || Wording.takesBack(text)
+  }
+
+  /// "Never mind", right after an order: it was a slip, or misheard.
+  private func callOff() async {
+    ordered = nil
+    let isGerman = lastWords.map(Tongue.isGerman) ?? false
+    if let answer = try? await dependencies.coding.answer(.stop(project: nil), isGerman: isGerman) {
+      dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
+    }
+  }
+
+  private func add(_ text: String, toOrder order: String, pause: Duration) async {
+    guard let project = await dependencies.coding.projects().first,
+      let answer = try? await dependencies.coding.tell(project.id, text)
+    else { return }
+    ordered = (order + " " + text, clock.now() + pause)
+    dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
+  }
+
+  /// "Build me a website", "how far are Codex and Claude?" Nobody has to think about that, and whatever is under way isn't disturbed by it.
+  private func code(_ text: String, pause: Duration) async -> Bool {
+    guard let wish = await codingWish(in: text) else { return false }
+    let coding = dependencies.coding
+    let request: CodingRequest =
+      switch wish {
+      case .build(let goal): .start(CodingOrder(goal: goal))
+      case .repair(let goal, let folder): .start(CodingOrder(goal: goal, folder: folder))
+      case .change(let words): .change(project: nil, words: words)
+      case .status: .status(project: nil)
+      case .stop: .stop(project: nil)
+      case .goOn: .goOn(project: nil)
+      case .open: .open(project: nil)
+      }
+    do {
+      let answer = try await coding.answer(request, isGerman: Tongue.isGerman(text))
+      if case .start = request { ordered = (text, clock.now() + pause) }
+      dependencies.events.send(.reply(focused ?? TaskID(), Reply(text: answer)))
+    } catch {
+      dependencies.events.send(
+        .problem(nil, (error as? CodingError)?.message ?? "That didn't work. Please try again."))
+    }
+    return true
+  }
+
+  private func codingWish(in text: String) async -> CodingWish? {
+    let (coding, apps) = (dependencies.coding, dependencies.apps)
+    guard !(coding is NoCoding), dependencies.safety.containsSecret(text) == nil else {
+      return nil
+    }
+    // What was finished yesterday can still be asked about.
+    let projects = await coding.projects()
+    let isBusy = projects.contains {
+      !$0.phase.isOver || -($0.finishedAt ?? .distantPast).timeIntervalSinceNow < 86_400
+    }
+    let isFresh = projects.contains(where: \.isNews)
+    return CodingWish(
+      text, isBusy: isBusy, isFresh: isFresh, folders: { coding.places() },
+      isApp: { apps.resolve($0)?.confidence == 1 })
+  }
+
+  /// "Shall I hide the sidebar or show it?" "Hide." The app itself is only meant when it's called by its name.
+  private func isAnswer(_ text: String) async -> Bool {
+    guard !Wording.namesTheApp(text), let focused, isActive(focused), let runner = runners[focused],
+      case .paused(.waitingForAnswer) = await runner.state
+    else { return false }
+    return true
+  }
+
   /// Not for the memory, the vocabulary, a single button or anything else that needs no model.
   private static func isForTheModel(_ text: String, _ instant: any InstantHandling) -> Bool {
     MemoryRequest(text) == nil && instant.parse(text) == nil && Wording.button(in: text) == nil
-      && !Wording.isStop(text) && !Wording.asksToQuit(text)
+      && !Wording.isStop(text) && !Wording.asksToQuit(text) && !Wording.asksToHide(text)
+      && !Wording.asksToShow(text) && CodingWish(text, isBusy: true) == nil
       // A picture costs more than most requests. It's only begun once.
       && !Wording.asksForPicture(text)
   }
@@ -753,7 +893,9 @@ actor EngineCore {
           recognizedAt: update.at))
     case .start(.model(let text)):
       let new = speech.unconsumed(in: text)
-      guard !new.isEmpty else { return }
+      guard !new.isEmpty, !isOnlyAReason(new) else { return }
+      // What needs no model waits for the end of the sentence: "set a timer for 12 minutes, for the pasta" is one timer with a name.
+      if !update.isFinal, speech.started == nil, dependencies.instant.parse(new) != nil { return }
       speech.started = speech.started ?? .model(text)
       speech.consume(new)
       if let target, target.id == speech.task || !Wording.asksForParallelTask(new) {
@@ -776,7 +918,7 @@ actor EngineCore {
     case .finish(let remainder):
       if let remainder {
         var new = speech.unconsumed(in: remainder)
-        if !new.isEmpty {
+        if !new.isEmpty, !isOnlyAReason(new) {
           speech.consume(new)
           if let target {
             // "Remember that…" counts in the middle of a task, too. A new task looks for it itself.
@@ -807,13 +949,18 @@ actor EngineCore {
     _ text: String, _ kind: UserMessage.Kind, to target: TaskRunner?, _ update: TranscriptUpdate
   ) async {
     let new = speech.unconsumed(in: text)
-    guard !new.isEmpty else { return }
+    guard !new.isEmpty, !isOnlyAReason(new) else { return }
     speech.consume(new)
     if let target {
       await hand(new, to: target, kind)
     } else {
       await startOver(with: new, update)
     }
+  }
+
+  /// What follows a command that's done already, and only says what it was for.
+  private func isOnlyAReason(_ text: String) -> Bool {
+    !speech.commands.isEmpty && Wording.isOnlyAReason(text)
   }
 
   /// More speech, but the task it was for is over already.

@@ -259,7 +259,7 @@ public final class MockLocalRuntime: LocalRuntime {
   public init(_ replies: [String] = []) { self.replies = Locked(replies) }
 
   public var isLoaded: Bool { loaded.value }
-  public func load(_ model: LocalModelSpec, at folder: URL, adapter: URL?) async throws {
+  public func load(_ model: LocalModelSpec, at folder: URL, adapters: [URL]) async throws {
     loaded.value = true
   }
   public func unload() async { loaded.value = false }

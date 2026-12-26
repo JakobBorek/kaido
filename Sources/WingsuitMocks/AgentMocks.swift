@@ -141,8 +141,10 @@ public final class MockProvider: ModelProvider {
 /// Decides reviews for tests. It approves only through `ReviewSession`, after the real three
 /// seconds, unless the session was made with a test clock.
 public final class MockReviewer: ReviewPresenting {
-  public enum Answer: Sendable { case approve, cancel, ignore }
+  /// `lock`: the card closes because the Mac is locked or everything is stopped.
+  public enum Answer: Sendable { case approve, cancel, ignore, lock }
   public let answer: Locked<Answer>
+  public let onLock = Locked<@Sendable () -> Void>({})
   public let presented = Locked<[ReviewRequest]>([])
 
   public init(_ answer: Answer = .cancel) { self.answer = Locked(answer) }
@@ -151,6 +153,9 @@ public final class MockReviewer: ReviewPresenting {
     presented.update { $0.append(session.request) }
     switch answer.value {
     case .cancel: session.cancel(.cancelButton)
+    case .lock:
+      onLock.value()
+      session.cancel(.taskStopped)
     case .approve:
       try? await Task.sleep(for: session.remainingWait)
       while !session.canApprove, session.outcomeIfResolved == nil {
@@ -220,6 +225,8 @@ public final class MockActionLog: ActionLogging {
 public final class MockTool: AgentTool {
   public let definition: ToolDefinition
   public let runs = Locked<[AgentAction]>([])
+  /// What it answers instead of what it was made with.
+  public let result = Locked<ActionResult?>(nil)
   private let body: @Sendable (AgentAction, ToolContext) async -> ActionResult
 
   public init(
@@ -232,6 +239,7 @@ public final class MockTool: AgentTool {
 
   public func run(_ action: AgentAction, context: ToolContext) async -> ActionResult {
     runs.update { $0.append(action) }
+    if let result = result.value { return result }
     return await body(action, context)
   }
 }

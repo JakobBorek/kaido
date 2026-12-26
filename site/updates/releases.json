@@ -1,6 +1,24 @@
 {
   "releases": [
     {
+      "version": "1.8.0",
+      "build": 504,
+      "date": "2026-12-26",
+      "notes": [
+        "Say “Build me a website for my bakery”. Kaido makes a plan, has Codex and Claude Code build it on the plans you already have, tests it, lets one check the other, and shows you the result.",
+        "Results and yes-or-no questions can come to your phone, through a Telegram bot of your own.",
+        "Sort, rename or zip any number of files, find one sentence in a long contract, add appointments, reminders, timers and alarms: one step each, and “undo that” takes it back.",
+        "Songs, windows on other desktops, menu commands and settings are reached by name, without looking for a button.",
+        "The AI on your Mac has learned these ways, too: it now does 26 of our 29 tests for them, before it was 3, most of them in a good second. The new part (24 MB) comes by itself after the update.",
+        "Kaido stays in front of everything until you say “hide”."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.8.0/Kaido-1.8.0.zip",
+      "size": 56441675,
+      "sha256": "fc339ac7a21cef474570cd4dbce50bb4b8c277a9a6bad3c2e0f73cdc2d1cfa88",
+      "minimumSystem": "26.0",
+      "dmgSize": 51414864
+    },
+    {
       "version": "1.7.0",
       "build": 456,
       "date": "2026-12-26",

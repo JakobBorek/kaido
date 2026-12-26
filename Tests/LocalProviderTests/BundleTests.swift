@@ -16,11 +16,11 @@ import WingsuitMocks
     #expect(Set(lock.models.map(\.id)).count == lock.models.count)
     for model in lock.models {
       #expect(model.residentMegabytes > 0, "\(model.id): measure it first")
-      let whole = model.files.filter { $0 != model.addOn }
+      let whole = model.files.filter { !model.addOns.contains($0) }
       #expect(whole.contains { $0.path.contains("mmproj") } && whole.count == 2)
       // What was learned for this app is a small file of our own, and needs the model's own language.
       #expect((model.addOn != nil) == (model.actionFormat == .lines))
-      if let learned = model.addOn {
+      for learned in model.addOns {
         #expect(learned.sha256.count == 64 && learned.bytes > 10_000_000)
         #expect(learned.url.absoluteString.hasPrefix("\(AppIdentity.source)/releases/download/"))
         #expect(learned.url.lastPathComponent == learned.path)

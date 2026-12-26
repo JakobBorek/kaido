@@ -168,8 +168,10 @@ public final class MockSpeculation: SpeculativeStarting {
 public final class MockInstantLayer: InstantHandling {
   public let commands: Locked<[String: InstantParse]>
   public let executed = Locked<[InstantCommand]>([])
+  public let guesses = Locked<[String: DirectMove]>([:])
   public init(_ commands: [String: InstantParse] = [:]) { self.commands = Locked(commands) }
   public func parse(_ text: String) -> InstantParse? { commands.value[text.lowercased()] }
+  public func guess(_ text: String) -> DirectMove? { guesses.value[text.lowercased()] }
   public func execute(_ command: InstantCommand) async throws {
     executed.update { $0.append(command) }
   }

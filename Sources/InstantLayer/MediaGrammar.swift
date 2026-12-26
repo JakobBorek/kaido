@@ -1,6 +1,6 @@
 import WingsuitCore
 
-/// "Skip to one minute twenty", "go back ten seconds", "next song", "search for chill music on Spotify".
+/// "Skip to one minute twenty", "go back ten seconds", "next song".
 enum MediaGrammar {
   private static let songs: Set<String> = ["song", "track", "title", "one", "lied", "titel"]
   private static let toward: Set<String> = [
@@ -101,17 +101,5 @@ enum MediaGrammar {
     if let index = names.firstIndex(of: word) { return Double(index) }
     let tens = ["twenty", "thirty", "forty", "fifty"]
     return tens.firstIndex(of: word).map { Double($0 + 2) * 10 }
-  }
-
-  /// "search for chill music on Spotify": what to look for and where.
-  static func search(_ words: [String]) -> (range: Range<Int>, app: String)? {
-    guard words.count >= 4, let app = words.last, ["spotify", "music"].contains(app),
-      ["on", "in"].contains(words[words.count - 2])
-    else { return nil }
-    for start in [["search", "for"], ["look", "for"], ["look", "up"], ["find"], ["search"]]
-    where words.starts(with: start) && words.count > start.count + 2 {
-      return (start.count..<(words.count - 2), app)
-    }
-    return nil
   }
 }

@@ -15,6 +15,19 @@ extension AppCoordinator {
       owner.set(.noDisplay, active: displays.isEmpty)
       owner.dependencies.overlay.configure(displays: displays)
     }
+    followPhone()
+    follow(dependencies.countdowns.changes()) { $0.state.countdowns = $1 }
+    follow(dependencies.coding.changes()) { owner, project in
+      if let index = owner.state.projects.firstIndex(where: { $0.id == project.id }) {
+        owner.state.projects[index] = project
+      } else {
+        owner.state.projects.insert(project, at: 0)
+      }
+    }
+    Task { [weak self, coding = dependencies.coding] in
+      let all = await coding.projects()
+      if let self, self.state.projects.isEmpty { self.state.projects = all }
+    }
     follow(dependencies.recorder.recordingChanges()) { owner, recording in
       owner.state.isRecording = recording && owner.canWork
     }
@@ -27,7 +40,7 @@ extension AppCoordinator {
     }
   }
 
-  private func follow<T: Sendable>(
+  func follow<T: Sendable>(
     _ stream: AsyncStream<T>,
     receive: @escaping @MainActor (AppCoordinator, T) -> Void
   ) {
@@ -100,6 +113,7 @@ extension AppCoordinator {
     }
     let previous = state.tasks
     state.apply(event)
+    tellPhone(event)
     // "Should I open the page?" at the end of an answer is one, too.
     let isAsked = state.question != nil || state.reply?.text.contains("?") == true
     let explains = state.reply.map { WingsuitSettings.asksForSkill($0.text) } ?? false
@@ -157,6 +171,7 @@ extension AppCoordinator {
     case .problem:
       if canWork, !state.isVisible { windows.showBar() }
     case .quitRequested: quit()
+    case .hideRequested: sendAway()
     case .dictationRequested: beginDictation()
     default: break
     }

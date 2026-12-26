@@ -40,6 +40,8 @@ public enum AgentEvent: Sendable {
 
   /// The user wants the app gone. It's never discussed.
   case quitRequested
+  /// The user wants it out of sight, but not gone.
+  case hideRequested
   /// The user wants to dictate, and the text field is ready.
   case dictationRequested
 

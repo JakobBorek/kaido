@@ -97,20 +97,33 @@ final class SpatialPainter: @unchecked Sendable {
 
   func build(_ parts: [SpatialModel.Part]) {
     Self.queue.async { [self] in
-      _ = renderer
-      for node in turntable.childNodes { node.removeFromParentNode() }
-      let solids = parts.map(Solids.node)
-      let (center, radius) = Solids.ball(around: solids)
-      for node in solids {
-        node.simdPosition -= center
-        turntable.addChildNode(node)
+      change {
+        _ = renderer
+        for node in turntable.childNodes { node.removeFromParentNode() }
+        let solids = parts.map(Solids.node)
+        let (center, radius) = Solids.ball(around: solids)
+        for node in solids {
+          node.simdPosition -= center
+          turntable.addChildNode(node)
+        }
+        // From here the whole ball around the object fits, so no turn ever cuts it off.
+        let distance = Double(radius) / sin(Self.opening / 2 * .pi / 180) * 1.02
+        camera.simdPosition = SIMD3(0, 0, Float(distance))
+        camera.camera?.zNear = max(distance - Double(radius) * 1.2, distance * 0.01)
+        camera.camera?.zFar = distance + Double(radius) * 1.2
       }
-      // From here the whole ball around the object fits, so no turn ever cuts it off.
-      let distance = Double(radius) / sin(Self.opening / 2 * .pi / 180) * 1.02
-      camera.simdPosition = SIMD3(0, 0, Float(distance))
-      camera.camera?.zNear = max(distance - Double(radius) * 1.2, distance * 0.01)
-      camera.camera?.zFar = distance + Double(radius) * 1.2
     }
+  }
+
+  /// What's changed in a scene is kept by the thread that did it, and a queue may go on with another one. Whatever hasn't been handed over by then is
+  /// missing in the next picture: without its light, red comes out as dark green.
+  private func change(_ work: () -> Void) {
+    SCNTransaction.begin()
+    SCNTransaction.animationDuration = 0
+    SCNTransaction.disableActions = true
+    work()
+    SCNTransaction.commit()
+    SCNTransaction.flush()
   }
 
   // MARK: Pictures
@@ -121,7 +134,7 @@ final class SpatialPainter: @unchecked Sendable {
       Self.queue.async { [self] in
         let across = simd_quatf(angle: Float(around * .pi / 180), axis: SIMD3(0, 1, 0))
         let over = simd_quatf(angle: Float(tilt * .pi / 180), axis: SIMD3(1, 0, 0))
-        turntable.simdOrientation = over * across
+        change { turntable.simdOrientation = over * across }
         guard let target = target(side: side), let inks, let buffer = commands.makeCommandBuffer()
         else { return continuation.resume(returning: nil) }
         let pass = MTLRenderPassDescriptor()
@@ -133,16 +146,15 @@ final class SpatialPainter: @unchecked Sendable {
         pass.depthAttachment.texture = inks.depth
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .dontCare
-        // Building the first shaders may take a moment, the animations of a scene aren't used.
-        SCNTransaction.flush()
         renderer.render(
           atTime: 0, viewport: CGRect(x: 0, y: 0, width: side, height: side),
           commandBuffer: buffer, passDescriptor: pass)
         let picture = Picture(surface: target.surface)
-        buffer.addCompletedHandler { buffer in
-          continuation.resume(returning: buffer.status == .completed ? picture : nil)
-        }
         buffer.commit()
+        // All objects share their shaders and their light, and SceneKit hands both on before they're ready. So one picture is done before the next begins:
+        // a few milliseconds each, and nothing comes out dark green.
+        buffer.waitUntilCompleted()
+        continuation.resume(returning: buffer.status == .completed ? picture : nil)
       }
     }
   }

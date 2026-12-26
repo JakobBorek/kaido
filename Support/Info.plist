@@ -34,11 +34,17 @@
     <true/>
   </dict>
   <key>NSAppleEventsUsageDescription</key>
-  <string>@NAME@ skips to the time you say in Spotify and Music.</string>
+  <string>@NAME@ tells an app what you've asked for, such as which song to play or which tab to show.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSHumanReadableCopyright</key>
   <string>MIT License</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>@NAME@ switches Bluetooth on and off when you ask for it.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>@NAME@ looks into your calendar and adds events when you ask for it.</string>
+  <key>NSRemindersFullAccessUsageDescription</key>
+  <string>@NAME@ makes reminders and tells you about them when you ask for it.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>@NAME@ listens while the microphone is on, so you can speak your requests. Speech is turned into text on this Mac.</string>
   <key>NSScreenCaptureUsageDescription</key>

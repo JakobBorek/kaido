@@ -55,7 +55,7 @@ struct Words {
     text.folding(
       options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil
     )
-    .replacing("’", with: "'")
+    .replacing("’", with: "'").replacing("\u{2011}", with: "-").replacing("\u{2010}", with: "-")
   }
 
   /// The original text of these words, from the first to the last.

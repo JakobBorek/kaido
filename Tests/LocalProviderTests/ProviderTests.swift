@@ -15,7 +15,7 @@ private final class ScriptedRuntime: LocalRuntime {
   init(_ replies: [String]) { self.replies = Locked(replies) }
 
   var isLoaded: Bool { loaded.value }
-  func load(_ model: LocalModelSpec, at folder: URL, adapter: URL?) async throws {
+  func load(_ model: LocalModelSpec, at folder: URL, adapters: [URL]) async throws {
     if !loaded.value { loads.update { $0 += 1 } }
     loaded.value = true
   }
@@ -273,7 +273,7 @@ private final class ScriptedRuntime: LocalRuntime {
   private final class AddressedRuntime: LocalRuntime, Reachable {
     let loads = Locked<[String]>([])
     var isLoaded: Bool { !loads.value.isEmpty }
-    func load(_ model: LocalModelSpec, at folder: URL, adapter: URL?) async throws {
+    func load(_ model: LocalModelSpec, at folder: URL, adapters: [URL]) async throws {
       loads.update { $0.append(model.id) }
     }
     func unload() async { loads.value = [] }

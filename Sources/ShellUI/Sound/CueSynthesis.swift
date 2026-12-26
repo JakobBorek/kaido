@@ -13,6 +13,8 @@ enum CueSynthesis {
     case .listen: notes([(587.33, 0), (783.99, 0.075)], length: 0.34, fall: 0.085)
     // Up a major third: C, then E. Settled.
     case .success: notes([(523.25, 0), (659.26, 0.11)], length: 0.46, fall: 0.12)
+    // A small bell: E, G sharp, B.
+    case .ring: notes([(659.26, 0), (830.61, 0.1), (987.77, 0.2)], length: 0.49, fall: 0.12)
     case .tick: tick()
     case .stop: thud()
     }

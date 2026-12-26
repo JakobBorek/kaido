@@ -37,7 +37,9 @@ public enum MemoryRequest: Sendable, Hashable {
     guard words.prefixMatch(of: Self.pointing) == nil else { return nil }
     if words.wholeMatch(of: Self.asking) != nil {
       self = .list
-    } else if words.wholeMatch(of: Self.forgettingAll) != nil {
+    } else if words.wholeMatch(of: Self.forgettingAll) != nil
+      || words.wholeMatch(of: Self.deletingAll) != nil
+    {
       self = .forgetEverything
     } else if let match = words.wholeMatch(of: Self.fromNowOn) {
       self = .fromNowOn(Self.tidied(String(match.0)))
@@ -59,6 +61,8 @@ public enum MemoryRequest: Sendable, Hashable {
       self = .remember(note)
     } else if let match = words.wholeMatch(of: Self.forgetting) {
       let note = Self.tidied(String(match.1))
+      // "Vergiss die Milch nicht" is the opposite.
+      guard !note.lowercased().hasSuffix(" nicht") else { return nil }
       // "Forget it" means never mind.
       guard !["it", "that", "this", "es", "das", "nicht"].contains(note.lowercased()) else {
         return nil
@@ -99,7 +103,12 @@ public enum MemoryRequest: Sendable, Hashable {
     /(?:forget|vergiss)\b\s*(?:(?:that|about|what i said about|dass|das mit)\b\s*)?(.+)/
     .ignoresCase()
   nonisolated(unsafe) private static let forgettingAll =
-    /(?:forget|vergiss|delete|lösche) (?:everything|all|alles)\b.{0,60}/.ignoresCase()
+    /(?:forget|vergiss)\s+(?:everything|all|alles)(?:\s+(?:of it|of that|davon|about me|über mich)|,?\s+(?:that\s+|what\s+|was\s+)?(?:you|you['’]ve|i|i['’]ve|we|du|ich|wir)\b.{0,60})?[.!]?/
+    .ignoresCase()
+  /// "Delete all the photos on my desktop" has nothing to do with the memory. "Delete everything you know about me" does.
+  nonisolated(unsafe) private static let deletingAll =
+    /(?:delete|erase|clear|wipe|remove|lösche?)\s+(?:(?:everything|all|alles),?\s+(?:that\s+|what\s+|was\s+)?(?:you|you['’]ve|du)\b.{0,30}\b(?:know|remember|remembered|memori[sz]ed|learned|learnt|weißt|weisst|gemerkt|gelernt)\b.{0,40}|(?:all\s+(?:of\s+)?|alle\s+)?(?:your|deine[ns]?|dein)\s+(?:memory|memories|erinnerungen|gedächtnis)\b.{0,30})/
+    .ignoresCase()
   nonisolated(unsafe) private static let asking =
     /(?:what (?:do|did|have|can) you (?:remember|remembered|memori[sz]ed?|know about me)|was (?:hast du dir gemerkt|merkst du dir|wei(?:ß|ss)t du über mich))\b.{0,40}/
     .ignoresCase()

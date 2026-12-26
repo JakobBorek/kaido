@@ -17,6 +17,9 @@ struct LoopTuning: Sendable {
   /// A page that's visibly loading gets this much longer, because a turn spent looking at a spinner
   /// costs more.
   var loading = Duration.milliseconds(2500)
+  /// So long after an order for software what's said can still belong to it.
+  var orderPause = Duration.seconds(12)
+  var typedOrderPause = Duration.seconds(90)
   /// An instant command's window gets this long to appear in the first picture.
   var instantResult = Duration.milliseconds(500)
 
@@ -31,6 +34,10 @@ struct LoopTuning: Sendable {
   /// Takes about 50 ms. Generous, because the safety rules know nothing about such a button without it.
   var textRecognition = Duration.milliseconds(1000)
   var examples = Duration.milliseconds(60)
+  /// Reading all menus of an app takes half a second the first time. Asking the model again takes longer.
+  var hiddenCommand = Duration.milliseconds(900)
+  /// Which windows are on other desktops. Useful, but nothing the user should wait for.
+  var elsewhere = Duration.milliseconds(150)
   /// For the user's earlier tasks. They're looked up while the screen is being prepared, which takes about as long anyway.
   var memory = Duration.milliseconds(250)
   /// How much longer than its nominal time a glide may take when the main thread is busy.
