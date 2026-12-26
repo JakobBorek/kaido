@@ -481,6 +481,35 @@ public actor VoiceController: VoiceControlling {
     await closeInput()
   }
 
+  /// What somebody says in a recording, such as a voice message. Nil when nothing was understood, or when no recognizer is there.
+  public func words(in recording: Data) async -> String? {
+    guard let samples = try? Recording.samples(of: recording), samples.count > 3200 else {
+      return nil
+    }
+    try? await prepare()
+    if let local = engine as? ParakeetEngine { return await local.words(in: samples) }
+    guard let engine else { return nil }
+    // It wants to hear it as if it were spoken now, only faster, with a pause at the end.
+    let start = MonotonicTime.now()
+    let sound = samples + [Float](repeating: 0, count: 48_000)
+    let stream = AsyncStream<AudioChunk> { stream in
+      for at in stride(from: 0, to: sound.count, by: 1600) {
+        stream.yield(
+          AudioChunk(
+            samples: Array(sound[at..<min(at + 1600, sound.count)]),
+            startedAt: start + .seconds(Double(at) / 16_000)))
+      }
+      stream.finish()
+    }
+    var said: [String] = []
+    do {
+      for try await event in engine.transcribe(stream) {
+        if case .transcript(let update) = event, update.isFinal { said.append(update.text) }
+      }
+    } catch { if said.isEmpty { return nil } }
+    return said.isEmpty ? nil : said.joined(separator: " ")
+  }
+
   public func setMuted(_ muted: Bool) async {
     guard isMuted != muted else { return }
     status.withLock { $0.muted = muted }

@@ -45,6 +45,57 @@ struct CodingWishTests {
     #expect(CodingWish(text, isBusy: true) == nil)
   }
 
+  /// Nobody orders in one tidy sentence. They tell what they have in mind.
+  @Test(arguments: [
+    "I have an idea for an app. People can write down what they eat, and at the end of the day they see how healthy it was, with a chart",
+    "So I want a website where people can book my flat for a weekend, it should have a calendar and a nice dark design",
+    "Okay imagine a little game where you catch falling stars, there should be a score, and the background needs to be a dark sky",
+    "Ich hätte gern eine App, in der meine Freunde ihre Ausgaben eintragen, es soll eine Liste geben und man muss sehen wer wem was schuldet",
+  ])
+  func ideas(_ text: String) { #expect(CodingWish(text, isBusy: false) == .build(text)) }
+
+  @Test(arguments: [
+    "Write Anna a message that I need a new app for my taxes, and that she should send me the list of the ones she likes",
+    "Open the website of the bakery on the corner, and tell me on which page they have the list of all their cakes and prices",
+    "I read about an app yesterday that people use to find lost dogs in their city and I thought it was a really great thing",
+    "I want to build a website in Lovable where people can see my photos, it should have a dark design and a menu",
+  ])
+  func notEverythingWithAnAppInIt(_ text: String) {
+    #expect(CodingWish(text, isBusy: false) == nil)
+  }
+
+  @Test func whoShouldDoIt() throws {
+    for (text, worker, rest) in [
+      (
+        "Start a new Claude Code session and build a snake game", CodingWorker.claude,
+        "build a snake game"
+      ),
+      ("start a new cloud code session: a timer for eggs", .claude, "a timer for eggs"),
+      ("Paste this into Claude: a page with my recipes", .claude, "a page with my recipes"),
+      ("Kaido, tell Codex to write tests for the shop", .codex, "write tests for the shop"),
+      ("Put that into Claude", .claude, ""), ("run it in a new Claude session", .claude, ""),
+      ("Gib das an Codex", .codex, ""),
+    ] {
+      let found = CodingWish.handsOver(text)
+      #expect(
+        found?.worker == worker && found?.rest == rest, "\(text): \(String(describing: found))")
+    }
+    for text in [
+      "let Codex and Claude build it", "open iCloud", "put it into the cloud", "tell Anna to call",
+      "Claude Monet was a painter",
+    ] {
+      #expect(CodingWish.handsOver(text) == nil, "\(text)")
+    }
+    #expect(
+      CodingWish("Tell Claude to make the headline bigger", isBusy: true)
+        == .change("make the headline bigger"))
+    #expect(
+      CodingWish("tell Claude to write tests for the parser", isBusy: false)
+        == .build("write tests for the parser"))
+    #expect(CodingWish.worker(in: "Build me a website in Claude") == .claude)
+    #expect(CodingWish.worker(in: "Codex and Claude should build it") == nil)
+  }
+
   /// Kaido has just said: "Say “open it” to see it."
   @Test func openIt() {
     for text in ["open it", "Open it, please", "show me", "öffne es", "zeig mal her", "let me see"]

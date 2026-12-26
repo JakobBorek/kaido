@@ -160,6 +160,12 @@ extension TaskRunner {
     case .failure(let error): return .failed(error.modelMessage)
     }
     if engine == .local, let command = await commandInstead(of: action) { action = command }
+    // It can't be closed like the others, and a small model doesn't know another word for it.
+    if case .quitApps(let request) = action, !request.isAll, !request.names.isEmpty,
+      request.names.allSatisfy(QuitWish.isTheApp)
+    {
+      action = .quitSelf
+    }
     guard !isTeaching || Self.isAllowedWhileTeaching(action) else {
       return .failed(
         "Not done: this is a lesson, so clicks, keys and typing are off. Point with annotate and explain with say; the user does each step."

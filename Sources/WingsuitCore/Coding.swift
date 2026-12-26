@@ -65,6 +65,8 @@ public struct CodingProject: Sendable, Hashable, Codable, Identifiable {
   public var title: String
   /// Where the user finds it.
   public var folder: String
+  /// The user has named one of the two. Nil: whoever has more allowance.
+  public var only: CodingWorker?
   /// Its own branch in a project that was there before. Nil for a new one.
   public var branch: String?
   public var phase: Phase
@@ -160,9 +162,13 @@ public struct CodingOrder: Sendable, Hashable {
   public var folder: String?
   /// What a new one is called.
   public var name: String?
+  /// "In Claude": only this one works on it.
+  public var only: CodingWorker?
 
-  public init(goal: String, folder: String? = nil, name: String? = nil) {
-    (self.goal, self.folder, self.name) = (goal, folder, name)
+  public init(
+    goal: String, folder: String? = nil, name: String? = nil, only: CodingWorker? = nil
+  ) {
+    (self.goal, self.folder, self.name, self.only) = (goal, folder, name, only)
   }
 }
 
@@ -251,6 +257,12 @@ extension CodingLeading {
     func say(_ english: String, _ german: String) -> String { isGerman ? german : english }
     if case .start(let order) = request {
       let project = try await start(order)
+      if let one = project.only?.name {
+        return say(
+          "\(one) has begun with “\(project.title)”. It plans, builds and checks it by itself. You hear from me when it's done.",
+          "\(one) hat mit „\(project.title)“ angefangen. Es wird geplant, gebaut und geprüft. Ich melde mich, wenn es fertig ist."
+        )
+      }
       return say(
         "Codex and Claude have begun with “\(project.title)”. They plan, build and check it by themselves. You hear from me when it's done.",
         "Codex und Claude haben mit „\(project.title)“ angefangen. Sie planen, bauen und prüfen alles selbst. Ich melde mich, wenn es fertig ist."
@@ -377,6 +389,12 @@ public protocol PhoneTalking: OwnerLine {
   func words() -> AsyncStream<String>
   /// Hears what's written, from now on.
   func listen() async
+  /// "Kaido is typing…", so they know that it has arrived.
+  func showBusy() async
+}
+
+extension PhoneTalking {
+  public func showBusy() async {}
 }
 
 public struct OwnerNews: Sendable, Hashable {

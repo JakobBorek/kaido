@@ -96,6 +96,12 @@ public enum TaskState: Sendable, Hashable {
     default: false
     }
   }
+
+  /// It waits, and doesn't go on by itself.
+  public var isHeld: Bool {
+    if case .paused(let reason) = self { return !reason.endsByItself }
+    return false
+  }
 }
 
 /// Everything the interface shows about a task.

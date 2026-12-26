@@ -81,7 +81,8 @@ struct Endpoint {
   /// Nothing happens at the end of a dictated sentence, so there's no hurry. The longer one stretch is, the better the
   /// recognizer knows where its sentences end. Only "Kaido, stop dictating" counts at once.
   static func dictationPatience(after text: String) -> Duration {
-    Dictation.isEnding(text) ? .milliseconds(450) : .milliseconds(2000)
+    Dictation.isEnding(text)
+      ? .milliseconds(Dictation.isSending(text) ? 250 : 450) : .milliseconds(2000)
   }
 
   /// How long to wait for more. People stop to think in the middle of a sentence, and being cut off is
@@ -89,6 +90,10 @@ struct Endpoint {
   static func patience(after text: String, trailsOff: Bool = false) -> Duration {
     let words = words(in: text).map { $0.lowercased() }
     if !words.isEmpty, words.allSatisfy(emergencies.contains) { return .milliseconds(350) }
+    // There's nothing to add to "quit Kaido".
+    if QuitWish.isMeant(by: text) { return .milliseconds(300) }
+    // Nor to "click send".
+    if Dictation.isSending(text) { return .milliseconds(250) }
     if trailsOff || Self.trailsOff(text) { return .milliseconds(2500) }
     // Whoever explains a skill thinks between the sentences.
     if SkillRequest.mayBegin(text) { return .milliseconds(2000) }

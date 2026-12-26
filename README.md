@@ -12,8 +12,8 @@ shortcut brings it back.
 - **Software, built while you do something else.** "Build me a website for my bakery." Kaido makes a plan and gives the pieces to Codex and Claude Code, on
   the plans you're signed in with, at the same time and each in a copy of its own. It runs the checks itself, lets one judge the other's work,
   sends back what's wrong, and shows you the finished thing. A project of yours is only changed on a branch until you say "take it over".
-- **On your phone, too.** Connect a Telegram bot of your own: you get a picture when something is finished, two buttons when only you can decide, and
-  you can order the next thing from there.
+- **On your phone, too.** Connect a Telegram bot of your own and it's one more microphone: write or send a voice message, and Kaido does it
+  on your Mac as if you were sitting there, with a picture of how it looks. When only you can decide, you get two buttons.
 
 [**Download for Mac**](https://github.com/JakobBorek/kaido/releases/latest/download/Kaido.dmg) ·
 [Website and film](https://kaido-assistant.vercel.app)
@@ -75,12 +75,13 @@ scripts/talk.sh "Set the level to 60"   # the real model on a practice window, c
 ## What leaves your Mac
 
 While a task runs, screenshots, text on the screen, the names of the apps you have open on other desktops and your request go to the provider you
-chose. What a window or a file is called only goes along when the model looks for it, and what's in a document or your calendar only when you ask about it.
-With the AI on your Mac all of that stays on it. When you order software, your order and the project's files go to Codex (OpenAI) and Claude Code
-(Anthropic), the way they always do when you use them. Messages to your phone go through Telegram, if you've connected it. Speech
-becomes text on your Mac. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you can read. So are your earlier tasks and the names
-of the buttons that stood behind the tabs of an app: only what fits goes along with a request, and Settings, Teach has a switch for it. Once a day Kaido
-asks its website whether there's a new version, which you can switch off. There's no account and no tracking.
+chose. What a window or a file is called only goes along when the model looks for it, and what's in a document or your calendar only when you ask
+about it. With the AI on your Mac all of that stays on it. When you order software, your order and the project's files go to Codex (OpenAI) and Claude
+Code (Anthropic), the way they always do when you use them. Messages to your phone go through Telegram, if you've connected it, and so do the pictures
+of your screen that come with them. Speech becomes text on your Mac. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you
+can read. So are your earlier tasks and the names of the buttons that stood behind the tabs of an app: only what fits goes along with a request, and
+Settings, Teach has a switch for it. Once a day Kaido asks its website whether there's a new version, which you can switch off. There's no account and
+no tracking.
 
 ## Help out
 

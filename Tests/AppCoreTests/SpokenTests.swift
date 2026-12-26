@@ -14,10 +14,12 @@ import WingsuitMocks
     let moves = MockDirectMoves()
     let coding = MockCoding()
     let provider = MockProvider()
+    let events: AgentEventBus
     let engine: AgentEngine
 
     init() {
       var parts = AgentDependencies.mock()
+      events = parts.events
       let (provider, moves) = (provider, moves)
       let apps = MockAppCatalog(["Safari", "Mail", "Notes", "Calendar", "Spotify", "Music"])
       parts.provider = { _ in provider }
@@ -70,6 +72,28 @@ import WingsuitMocks
     try? await Task.sleep(for: .milliseconds(60))
     #expect(rig.moves.made.value.count == 1, "\(rig.moves.made.value)")
     #expect(rig.provider.requests.value.isEmpty, "nobody has to think about that")
+  }
+
+  /// "Quit" by itself may be the beginning of anything. Whoever thought ahead about it took the name to the model.
+  @Test(arguments: [
+    "Quit Kaido", "Kaido, quit yourself", "Can you please quit Kai Do", "Mach Kaido aus",
+    "Quit Keto.",
+  ])
+  func tellingItToGoNeedsNobody(_ sentence: String) async {
+    let rig = Rig()
+    let quits = Locked(0)
+    let news = rig.events.subscribe()
+    let listener = Task {
+      for await event in news {
+        if case .quitRequested = event { quits.update { $0 += 1 } }
+      }
+    }
+    defer { listener.cancel() }
+    await rig.say(sentence)
+    await rig.wait { quits.value > 0 }
+    try? await Task.sleep(for: .milliseconds(60))
+    #expect(quits.value == 1)
+    #expect(rig.provider.requests.value.isEmpty && rig.moves.made.value.isEmpty)
   }
 
   @Test(arguments: [

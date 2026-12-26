@@ -131,6 +131,7 @@ struct ListeningEngine: SpeechEngine {
       #expect(waits(text, 1900) && !waits(text, 2000), "\(text)")
     }
     #expect(!waits("See you. Kaido, stop dictating.", 450), "that counts at once")
+    #expect(!waits("See you. Click send.", 250), "and that even sooner")
   }
 
   @Test func peopleMayThink() {
@@ -154,12 +155,16 @@ struct ListeningEngine: SpeechEngine {
     for text in ["Stop!", "stop stop", "Cancel."] {
       #expect(waits(text, 300) && !waits(text, 350), "\(text)")
     }
+    for text in ["Quit Kaido", "Quit Kaido.", "Kaido, quit yourself"] {
+      #expect(waits(text, 250) && !waits(text, 300), "\(text)")
+    }
+    #expect(waits("Click send.", 200) && !waits("Click send", 250))
     #expect(waits("Stop the music", 1100), "that's a sentence")
     // The recognizer hears that the sentence is over.
     #expect(waits("Send the report to Anna.", 800) && !waits("Send the report to Anna.", 850))
     #expect(waits("How are you?", 600) && !waits("How are you?", 650))
     #expect(waits("Send the report to.", 2400), "not with that last word")
-    #expect(waits("Click send.", 650) && !waits("Click send.", 700))
+    #expect(waits("Click save.", 650) && !waits("Click save.", 700))
     #expect(waits("Okay.", 1400) && waits("Hey Kaido.", 340), "more is to come")
     #expect(Endpoint.isLikelyOver("Write to Anna that I'm late."))
     for text in ["Write to Anna", "Send it to.", "Okay.", "Click send."] {

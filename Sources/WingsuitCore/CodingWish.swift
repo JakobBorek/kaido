@@ -17,7 +17,7 @@ public enum CodingWish: Sendable, Hashable {
     isApp: (String) -> Bool = { _ in false }
   ) {
     let words = Self.words(text)
-    guard words.count >= 2, words.count <= 400 else { return nil }
+    guard words.count >= 2, words.count <= 1500 else { return nil }
     if Self.asksToOpen(words, isBusy: isBusy, isFresh: isFresh) {
       self = .open
       return
@@ -34,7 +34,18 @@ public enum CodingWish: Sendable, Hashable {
       self = .repair(text.trimmingCharacters(in: .whitespacesAndNewlines), folder: folder)
       return
     }
-    guard Self.isOrder(words, isApp) else { return nil }
+    if Self.isOrder(words, isApp) {
+      self = .build(text.trimmingCharacters(in: .whitespacesAndNewlines))
+      return
+    }
+    // "Tell Claude to make the headline bigger", "paste this into Claude: an app where …".
+    if let (_, rest) = Self.handsOver(text), case let left = Self.words(rest), left.count >= 3 {
+      let isNew =
+        Self.isDescription(left) || Self.thing(in: left.prefix(25)[...], isBuilt: true) != nil
+      self = isBusy && !isNew ? .change(rest) : .build(rest)
+      return
+    }
+    guard Self.isDescription(words), !Self.isElsewhere(words, isApp) else { return nil }
     self = .build(text.trimmingCharacters(in: .whitespacesAndNewlines))
   }
 
@@ -176,8 +187,11 @@ public enum CodingWish: Sendable, Hashable {
   }
 
   private static func isOrder(_ words: [String], _ isApp: (String) -> Bool) -> Bool {
-    guard isPlainOrder(words) || isGermanOrder(words) || needsOne(words) else { return false }
-    // One of these builds it itself, on the screen, and that's what they want.
+    (isPlainOrder(words) || isGermanOrder(words) || needsOne(words)) && !isElsewhere(words, isApp)
+  }
+
+  /// "In Lovable": one of these builds it itself, on the screen, and that's what they want.
+  private static func isElsewhere(_ words: [String], _ isApp: (String) -> Bool) -> Bool {
     let places: Set = [
       "lovable", "wix", "squarespace", "wordpress", "webflow", "framer", "figma", "canva", "roblox",
       "studio", "bubble", "bolt", "v0", "replit", "cursor", "xcode", "shopify", "notion",
@@ -185,9 +199,11 @@ public enum CodingWish: Sendable, Hashable {
     ]
     for (index, word) in words.enumerated() where index > 0 && index + 1 < words.count {
       guard ["in", "with", "on", "using", "mit", "bei", "auf"].contains(word) else { continue }
-      if places.contains(words[index + 1]) || isApp(words[index + 1]) { return false }
+      let name = words[index + 1]
+      if ["claude", "codex", "cloud"].contains(name) { continue }
+      if places.contains(name) || isApp(name) { return true }
     }
-    return true
+    return false
   }
 
   /// It has to be called the new one, or the project: any page on the screen can have a headline.

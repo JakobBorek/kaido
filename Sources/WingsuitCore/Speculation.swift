@@ -88,6 +88,8 @@ public enum InstantCommand: Sendable, Hashable {
   case press(chord: String)
   case takeScreenshot
   case clearDrawings
+  /// A circle, an arrow, a heart: drawn without asking anybody.
+  case sketch([Sketch])
 
   /// Both safety checks and the actuator must see the same shortcut.
   package var shortcutChord: String? {
@@ -109,7 +111,8 @@ public enum InstantCommand: Sendable, Hashable {
     case .takeScreenshot: "shift+super+3"
     case .press(let chord): chord
     case .openApp, .quitApp, .quitAll, .scroll, .find, .type, .volumeUp, .volumeDown,
-      .setVolume, .changeVolume, .media, .direct, .mute, .unmute, .playPause, .clearDrawings:
+      .setVolume, .changeVolume, .media, .direct, .mute, .unmute, .playPause, .clearDrawings,
+      .sketch:
       nil
     }
   }
@@ -129,7 +132,7 @@ public enum InstantCommand: Sendable, Hashable {
   package var requiresFinalSpeech: Bool {
     switch self {
     case .press, .type, .find, .quitApp, .quitAll, .volumeUp, .volumeDown, .setVolume,
-      .changeVolume, .media, .direct:
+      .changeVolume, .media, .direct, .sketch:
       true
     default: false
     }

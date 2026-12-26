@@ -24,7 +24,10 @@ private final class Telegram: URLProtocol, @unchecked Sendable {
 
   override func startLoading() {
     let parts = request.url!.path.split(separator: "/").map(String.init)
-    let (key, method) = (String(parts[0].dropFirst(3)), parts[1])
+    // "/file/bot123:AA/voice/file_7.oga" is a download.
+    let isFile = parts[0] == "file"
+    let key = String(parts[isFile ? 1 : 0].dropFirst(3))
+    let method = isFile ? "download" : parts[1]
     var data = request.httpBody ?? Data()
     if let stream = request.httpBodyStream {
       stream.open()
@@ -44,6 +47,7 @@ private final class Telegram: URLProtocol, @unchecked Sendable {
       return server
     }
     if method == "getMe" { result = ["id": 1, "username": "my_kaido_bot"] }
+    if method == "getFile" { result = ["file_id": "f7", "file_path": "voice/file_7.oga"] }
     if method == "getUpdates" {
       result = .array(server.updates)
       if server.updates.isEmpty { Thread.sleep(forTimeInterval: 0.02) }
@@ -57,7 +61,7 @@ private final class Telegram: URLProtocol, @unchecked Sendable {
       url: request.url!, statusCode: server.isUnknown ? 401 : 200, httpVersion: nil,
       headerFields: nil)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-    client?.urlProtocol(self, didLoad: answer.serialized())
+    client?.urlProtocol(self, didLoad: isFile ? Data(parts.last!.utf8) : answer.serialized())
     client?.urlProtocolDidFinishLoading(self)
   }
 }
@@ -66,13 +70,16 @@ private final class Telegram: URLProtocol, @unchecked Sendable {
   private let key = "12345678:\(UUID().uuidString)"
   private let chat = Note<Int?>(42)
 
-  private func line() -> PhoneLine {
+  private func line(
+    transcribe: @escaping @Sendable (Data) async -> String? = { _ in nil }
+  ) -> PhoneLine {
     let setup = URLSessionConfiguration.ephemeral
     setup.protocolClasses = [Telegram.self]
     let (key, chat) = (key, chat)
     return PhoneLine(
       session: URLSession(configuration: setup),
-      account: { PhoneLine.Account(key: key, chat: chat.value) }, paired: { chat.value = $0 })
+      account: { PhoneLine.Account(key: key, chat: chat.value) }, paired: { chat.value = $0 },
+      transcribe: transcribe)
   }
 
   private var asked: [(method: String, body: String)] { Telegram.servers.value[key]?.asked ?? [] }
@@ -92,6 +99,50 @@ private final class Telegram: URLProtocol, @unchecked Sendable {
         "text": .string(text), "from": ["id": .int(from)], "chat": ["id": .int(chat ?? from)],
       ],
     ]
+  }
+
+  /// It counts like something written, and what was understood is sent back.
+  @Test func aVoiceMessageIsHeard() async throws {
+    let line = line { sound in
+      sound == Data("file_7.oga".utf8) ? "Open Safari and draw a circle on the screen." : nil
+    }
+    let heard = Note<[String]>([])
+    let words = line.words()
+    let listener = Task { for await one in words { heard.change { $0.append(one) } } }
+    defer { listener.cancel() }
+    func sent(by user: Int, _ number: Int) -> JSONValue {
+      [
+        "update_id": .int(number),
+        "message": [
+          "voice": ["file_id": "f7", "duration": 3, "mime_type": "audio/ogg"],
+          "from": ["id": .int(user)], "chat": ["id": .int(user)],
+        ],
+      ]
+    }
+    Telegram.change(key) { $0.updates = [sent(by: 7, 1), sent(by: 42, 2)] }
+    await line.listen()
+    await wait { heard.value == ["Open Safari and draw a circle on the screen."] }
+    #expect(asked.map(\.method) == ["sendChatAction", "getFile", "download", "sendMessage"])
+    #expect(asked.last?.body.contains("“Open Safari and draw a circle on the screen.”") == true)
+    await line.stop()
+  }
+
+  @Test func whatNobodyUnderstandsIsSaid() async throws {
+    let line = line()
+    Telegram.change(key) {
+      $0.updates = [
+        [
+          "update_id": 1,
+          "message": [
+            "voice": ["file_id": "f7"], "from": ["id": 42], "chat": ["id": 42],
+          ],
+        ]
+      ]
+    }
+    await line.listen()
+    await wait { self.asked.last?.method == "sendMessage" }
+    #expect(asked.last?.body.contains("couldn't understand") == true)
+    await line.stop()
   }
 
   @Test func onlyWhoShowsTheCodeIsTheUser() async throws {

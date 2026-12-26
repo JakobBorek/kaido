@@ -20,7 +20,7 @@ extension InstantCommand {
   var usesInput: Bool {
     switch self {
     case .volumeUp, .volumeDown, .setVolume, .changeVolume, .media, .mute, .unmute, .playPause,
-      .clearDrawings, .direct(.plan), .direct(.files), .direct(.read):
+      .clearDrawings, .sketch, .direct(.plan), .direct(.files), .direct(.read):
       false
     default: true
     }
@@ -137,6 +137,17 @@ extension TaskRunner {
     }
     if command == .clearDrawings {
       environment.overlay.send { $0.remove(nil) }
+    } else if case .sketch(let sketches) = command {
+      let displays = dependencies.displays
+      guard let display = await displays.activeDisplay() ?? displays.displays().first else {
+        throw ActionStop.failed("There's no screen to draw on.")
+      }
+      let color = dependencies.settings.current.annotationColor ?? .markerRed
+      let marks = sketches.flatMap {
+        $0.marks(in: display.visibleFrame, on: display.id, color: color, task: id)
+      }
+      environment.overlay.send { $0.add(marks) }
+      hasDrawn = true
     } else if case .direct(let move) = command {
       // It says itself what came of it: "Playing Baile de Favela by MC João."
       deed = try await inTheirTongue { try await dependencies.moves.run(move) }

@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.pwr_mgt
 import Foundation
 import ShellUI
 import WingsuitCore
@@ -62,6 +63,27 @@ public final class AppCoordinator {
   var wasHiddenBeforeDictation = false
   /// What the user has asked for from their phone. They're told there how it went.
   var phoneTasks: Set<TaskID> = []
+  /// The last tasks that have changed something one can see, wherever they came from.
+  var phoneSights: [TaskID] = []
+  var phoneCommand: InstantCommand?
+  var phoneDrew: TaskID?
+  /// Why one of them waits, as far as they've been told.
+  var phoneHeld: [TaskID: PauseReason] = [:]
+  var phonePatience = Duration.seconds(3)
+  /// What's being done with the last message.
+  var phoneWork: Task<Void, Never>?
+  /// The last message, and when something was last done on the Mac because of one.
+  var phoneWords: (words: String, at: Date)?
+  var phoneDid = Date.distantPast
+  /// How long the screen gets to settle before it's photographed.
+  var phoneMoment = Duration.milliseconds(700)
+  /// The whole screen as it is now, with everything the app has drawn on it. A file that's thrown away once it's sent.
+  public var photograph: @MainActor () async -> URL? = { nil }
+  var wakeDisplay: () -> Void = {
+    var id = IOPMAssertionID(0)
+    IOPMAssertionDeclareUserActivity(
+      "A message from the phone" as CFString, kIOPMUserActiveLocal, &id)
+  }
   /// Sent away with "hide". It listens for its name until it's back, whatever is chosen in Settings.
   private var isAway = false
   /// What was ordered from the phone a moment ago. The next message may still belong to it.
@@ -366,6 +388,16 @@ public final class AppCoordinator {
     Task { [agent] in await agent.stop(nil, cause: cause) }
   }
 
+  /// The display has only gone dark, and nobody has locked it. Somebody on their phone wants something done here, so it's switched on.
+  func wakeTheScreen() async {
+    guard interruptions == [.screensAsleep] else { return }
+    wakeDisplay()
+    let end = MonotonicTime.now() + .seconds(3)
+    while !interruptions.isEmpty, .now() < end {
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+  }
+
   /// Do not resume work merely because the display wakes or a different login ends.
   public func set(_ interruption: Interruption, active: Bool) {
     if active {
@@ -528,7 +560,14 @@ public final class AppCoordinator {
   }
 
   public func shutdown() async {
-    guard started else { return }
+    let rest = leave()
+    await rest()
+    await voiceWork?.value
+  }
+
+  /// Everything that can be done at once. What's returned takes a moment, and needs nothing from the main thread.
+  func leave() -> @Sendable () async -> Void {
+    guard started else { return {} }
     started = false
     sessionObserver = nil
     dependencies.session.setSuspended(true)
@@ -542,12 +581,14 @@ public final class AppCoordinator {
     banner?.cancel()
     quiet?.cancel()
     minimize()
-    await agent.stop(nil, cause: .quit)
-    await voiceWork?.value
-    await dependencies.voice.stopSpeaking()
-    await dependencies.takeover.stop()
-    await learning.pause()
     dependencies.overlay.tearDown()
-    await dependencies.log.flush()
+    return { [agent, dependencies, learning] in
+      async let silence: Void = dependencies.voice.stopSpeaking()
+      async let work: Void = agent.stop(nil, cause: .quit)
+      async let lessons: Void = learning.pause()
+      _ = await (silence, work, lessons)
+      await dependencies.takeover.stop()
+      await dependencies.log.flush()
+    }
   }
 }

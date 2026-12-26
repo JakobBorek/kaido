@@ -78,7 +78,6 @@ final class PhoneModel {
     try? secrets.delete(.phoneBotKey)
     settings.set(\.phoneBot, to: nil)
     settings.set(\.phoneChat, to: nil)
-    settings.set(\.takesPhoneTasks, to: false)
     (step, problem) = (.off, nil)
   }
 

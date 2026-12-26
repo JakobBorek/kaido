@@ -174,6 +174,32 @@ import WingsuitMocks
     #expect(MenuHints.clearest(of: near, for: ["count the clouds"]) == nil)
   }
 
+  /// "It just does it." Nobody is asked, and the circle is there.
+  @Test func aCircleIsDrawnAtOnce() async {
+    let provider = StagedProvider(engine: .local)
+    let rig = local(provider, MockDirectMoves())
+    rig.instant.commands.value["draw a circle on the screen"] = InstantParse(
+      command: .sketch([Sketch(.circle)]))
+    let task = await rig.run("draw a circle on the screen")
+    await rig.waitForEnd(of: task)
+    let overlay = rig.overlay
+    for _ in 0..<400 where await overlay.annotations.isEmpty {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(await overlay.annotations.map(\.kind) == [.circle])
+    #expect(provider.requests.value.isEmpty)
+  }
+
+  /// Holo looked for a button that draws a house, and pressed five of them.
+  @Test func whoCannotDrawSaysSo() async {
+    let provider = StagedProvider(engine: .local)
+    let rig = local(provider, MockDirectMoves())
+    let task = await rig.run("draw a little house with a garden")
+    await rig.waitForEnd(of: task)
+    guard case .finished(let said) = await rig.state(of: task) else { return }
+    #expect(said.contains("can't draw pictures") && provider.requests.value.isEmpty)
+  }
+
   /// "13 words", after it couldn't read the letter.
   @Test(arguments: [
     ("how many words does this letter have?", "13 words.", "Sorry, I couldn't find that out."),

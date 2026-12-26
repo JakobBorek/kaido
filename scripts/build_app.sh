@@ -41,6 +41,10 @@ if [[ -d build/runtime ]]; then
   cp -R build/runtime/. "$app/Contents/Helpers/"
 fi
 
+# Holds the keys. It's signed already and must stay as it is, down to the last byte.
+mkdir -p "$app/Contents/XPCServices"
+ditto "$(scripts/keeper.sh)" "$app/Contents/XPCServices/Keeper.xpc"
+
 say "Signing"
 while IFS= read -r binary; do
   file "$binary" | grep -q 'Mach-O' && scripts/sign.sh "$binary" Support/Helper.entitlements

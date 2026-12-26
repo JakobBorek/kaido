@@ -126,6 +126,27 @@ private final class Rig {
     #expect(rig.keys.registered.isEmpty)
   }
 
+  /// "Quit Kaido" comes from within a task, and until that's over no other one gets the main thread. The way out waited for one, forever.
+  @Test func leavingNeedsNothingFromTheMainThread() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.state.isListening }
+    let rest = rig.app.leave()
+    #expect(!rig.state.isVisible && rig.keys.registered.isEmpty, "gone at once")
+    #expect(Self.ends(rest))
+  }
+
+  /// Holds on to the main thread until it's over.
+  private static func ends(_ work: @escaping @Sendable () async -> Void) -> Bool {
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+      await work()
+      done.signal()
+    }
+    return done.wait(timeout: .now() + 10) == .success
+  }
+
   /// "Kaido should always be in the front, unless you say hide. Then: hey Kaido, show again, or the shortcut."
   @Test func itGoesOnlyWhenItsSentAwayAndComesWhenItsCalled() async {
     let rig = Rig()
@@ -541,9 +562,9 @@ private final class Rig {
     say(rig, 1, "Open Safari and buy some milk for.")
     say(rig, 2, "The cat.")
     say(rig, 3, "New line.")
-    say(rig, 4, "Click send.")
+    say(rig, 4, "Click save.")
     await rig.wait { rig.state.dictated.contains("Click") }
-    #expect(rig.state.dictated == "Open Safari and buy some milk for the cat.\nClick send.")
+    #expect(rig.state.dictated == "Open Safari and buy some milk for the cat.\nClick save.")
     #expect(actuator.performed.value.isEmpty, "a pause writes nothing")
 
     // Still speaking when the shortcut comes: the last words arrive, then the bar goes again.
@@ -556,7 +577,7 @@ private final class Rig {
     #expect(
       actuator.performed.value == [
         .type("Open Safari and buy some milk for the cat."), .key(chord: "shift+Return", count: 1),
-        .type("Click send. The last words. "),
+        .type("Click save. The last words. "),
       ])
     #expect(rig.agent.calls.value.isEmpty && rig.state.tasks.isEmpty)
     #expect(!rig.state.isVisible)
@@ -569,6 +590,8 @@ private final class Rig {
   @Test func askingForDictationIsEnough() async throws {
     let rig = Rig()
     let actuator = try #require(rig.dependencies.actuator as? MockActuator)
+    let front = try #require(rig.dependencies.accessibility as? MockAccessibility)
+    front.tree.update { $0?.app.bundleID = "net.whatsapp.WhatsApp" }
     rig.app.start()
     rig.app.openBar()
     await rig.wait { rig.voice.isListening }
@@ -583,10 +606,13 @@ private final class Rig {
     #expect(actuator.performed.value.isEmpty)
     say(rig, 3, "Kaido, stop dictating and send it.")
     await rig.wait { !rig.state.isDictating }
-    #expect(actuator.performed.value == [.type("Where is the video from yesterday? ")])
+    // Right behind the text, with nobody to think about it.
+    #expect(
+      actuator.performed.value == [
+        .type("Where is the video from yesterday?"), .key(chord: "Return", count: 1),
+      ])
     #expect(rig.state.isVisible, "it was open before")
-    await rig.wait { rig.agent.calls.value.contains { "\($0)".contains("send it.") } }
-    #expect(rig.agent.calls.value.count == 1, "the text itself is never a request")
+    #expect(rig.agent.calls.value.isEmpty, "none of it is a request")
     say(rig, 4, "Open Safari.", to: .engine)
 
     // The text can come in the same breath, and be thrown away.
@@ -594,7 +620,19 @@ private final class Rig {
     await rig.wait { rig.state.dictated == "Dear Anna." }
     say(rig, 6, "Kaido, never mind.")
     await rig.wait { !rig.state.isDictating }
-    #expect(actuator.performed.value.count == 1)
+    #expect(actuator.performed.value.count == 2)
+
+    // "Click send" alone ends it, too, and what comes after that is done afterwards.
+    say(rig, 7, "Dictate the following: On my way.")
+    await rig.wait { rig.state.isDictating }
+    say(rig, 8, "Click send and then open Safari.")
+    await rig.wait { !rig.state.isDictating }
+    #expect(
+      actuator.performed.value.suffix(2) == [
+        .type("On my way."), .key(chord: "Return", count: 1),
+      ])
+    await rig.wait { rig.agent.calls.value.contains { "\($0)".contains("open Safari.") } }
+    #expect(rig.agent.calls.value.count == 1)
     await rig.app.shutdown()
   }
 

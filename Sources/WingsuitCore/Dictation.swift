@@ -74,6 +74,11 @@ public struct Dictation: Sendable, Equatable {
     end(in: Token.split(words), of: words) != nil
   }
 
+  /// Whether they end with "click send".
+  public static func isSending(_ words: String) -> Bool {
+    end(in: Token.split(words), of: words).map { SendWish.isMeant(by: $0.then) } ?? false
+  }
+
   // MARK: The beginning
 
   /// "Hey Kaido, please dictate the following: Dear Anna" returns "Dear Anna", and nothing said yet is "". Nil when it's
@@ -221,6 +226,7 @@ public struct Dictation: Sendable, Equatable {
   private static func end(in tokens: [Token], of words: String) -> End? {
     // From the front: "stop dictating and stop the music" has two of them.
     for index in tokens.indices {
+      if let end = sending(at: index, in: tokens, of: words) { return end }
       guard let (length, isStrong, isCancel) = ending(at: index, in: tokens) else { continue }
       var first = index
       while first > 0, between.contains(tokens[first - 1].plain) { first -= 1 }
@@ -250,9 +256,10 @@ public struct Dictation: Sendable, Equatable {
       let isBeginning = first == 0 || tokens[first - 1].endsSentence
       if !isNamed, !(isNamedAfter && isBeginning) {
         guard isStrong else { continue }
-        guard
-          isBeginning
-            || next == tokens.count && !notACommand.contains(tokens[first - 1].plain)
+        let isLast =
+          next == tokens.count
+          || SendWish.isMeant(by: String(words[tokens[next].range.lowerBound...]))
+        guard isBeginning || isLast && !notACommand.contains(tokens[first - 1].plain)
         else { continue }
       }
       var then = ""
@@ -266,6 +273,26 @@ public struct Dictation: Sendable, Equatable {
       return End(start: tokens[first].range.lowerBound, then: then, isCancel: isCancel)
     }
     return nil
+  }
+
+  /// "See you tomorrow. Click send." It ends there, and off it goes. "Then you just click send" is about somebody else, and "fill in your name and press
+  /// enter" as well.
+  private static func sending(at index: Int, in tokens: [Token], of words: String) -> End? {
+    let isSend = longest(SendWish.sending, at: index, in: tokens) != nil
+    guard isSend || longest(SendWish.entering, at: index, in: tokens) != nil,
+      SendWish.rest(after: String(words[tokens[index].range.lowerBound...])) != nil
+    else { return nil }
+    var first = index
+    while first > 0, between.contains(tokens[first - 1].plain) || tokens[first - 1].isName {
+      first -= 1
+    }
+    let isOnItsOwn = first == 0 || tokens[first - 1].endsSentence
+    if !isOnItsOwn {
+      let isNamed = tokens[first..<index].contains(where: \.isName)
+      guard isNamed || isSend, !notACommand.contains(tokens[first - 1].plain) else { return nil }
+    }
+    return End(
+      start: tokens[first].range.lowerBound, then: String(words[tokens[index].range.lowerBound...]))
   }
 
   /// The "hey" and "okay" before the name. In "that's okay Kaido, stop dictating" it belongs to the text.
@@ -432,7 +459,7 @@ public struct Dictation: Sendable, Equatable {
 
   // MARK: Words
 
-  private struct Token {
+  struct Token {
     var plain: String
     var range: Range<String.Index>
     /// What stands between this word and the next.
@@ -486,7 +513,7 @@ public struct Dictation: Sendable, Equatable {
   }
 
   /// How many words the longest of these phrases takes here.
-  private static func longest(_ phrases: [String], at index: Int, in tokens: [Token]) -> Int? {
+  static func longest(_ phrases: [String], at index: Int, in tokens: [Token]) -> Int? {
     var best: Int?
     for phrase in phrases {
       let words = phrase.split(separator: " ")

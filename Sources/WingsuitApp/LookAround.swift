@@ -1,9 +1,11 @@
 import Actuation
 import AppKit
+import ClaudeProvider
 import InstantLayer
 import Perception
 import Reach
 import ScreenCaptureKit
+import Security
 import ShellUI
 import WingsuitCore
 import WingsuitMocks
@@ -14,15 +16,33 @@ import WingsuitMocks
 /// `--look read:PID`: how much of what's in a window `read` gets, also the part nobody has scrolled to.
 /// `--look do:WORDS`: does what the quick commands make of these words, for real, and says how long it took.
 /// `--look file:PATH`: what `read` gets out of a file.
+/// `--look keeper:save`, `keeper:read`, `keeper:delete`: whether the helper that holds the keys answers.
 /// `--look same`: gives every switch of the Mac the value it has already, to see which of them this macOS lets be changed.
 @MainActor
 enum LookAround {
   static let flag = "--look"
 
+  /// With an entry of its own, and without a window of macOS: whoever isn't let in gets an error.
+  private static func checkKeeper(_ words: String) -> Never {
+    SecKeychainSetUserInteractionAllowed(false)
+    let store = KeychainStore(service: AppIdentity.bundleID + ".keeper-try")
+    let start = ContinuousClock.now
+    do {
+      switch words {
+      case "keeper:save": try store.save("only a test", as: .phoneBotKey)
+      case "keeper:delete": try store.delete(.phoneBotKey)
+      default: print("it says:", try store.read(.phoneBotKey) ?? "nothing there")
+      }
+      print("\(words) went well [\(ContinuousClock.now - start)]")
+    } catch { print("\(words):", error.localizedDescription) }
+    exit(0)
+  }
+
   static func run(_ bundleID: String?) -> Never {
     setlinebuf(stdout)
     if bundleID == "front" { checkFront() }
     if bundleID == "picture" { checkPicture() }
+    if let words = bundleID, words.hasPrefix("keeper:") { checkKeeper(words) }
     NSApplication.shared.setActivationPolicy(.prohibited)
     Task {
       let reader = AccessibilityService()

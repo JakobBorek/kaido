@@ -40,6 +40,11 @@ public enum AppPaths {
     )
   }
 
+  /// A copy with a home of its own is there to try something. It stays away from what there's only one of, like the user's phone.
+  public static var isElsewhere: Bool {
+    ProcessInfo.processInfo.environment["WINGSUIT_HOME"]?.isEmpty == false
+  }
+
   public static var models: URL { folder(home.appending(path: "models")) }
   public static var logs: URL { folder(home.appending(path: "logs")) }
   public static var learning: URL { folder(home.appending(path: "learning")) }

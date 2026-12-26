@@ -180,24 +180,8 @@ enum Wording {
     return stopPhrases.contains(words)
   }
 
-  /// "Quit", "Kaido, close yourself", "stop operating my Mac": the app is meant, not one of the user's others.
-  static func asksToQuit(_ text: String) -> Bool {
-    var words = droppingCourtesy(normalized(text))
-    for start in ["yes ", "no ", "i want you to ", "i'd like you to ", "you should ", "just "]
-    where words.hasPrefix(start) {
-      words = droppingCourtesy(String(words.dropFirst(start.count)))
-    }
-    if quitPhrases.contains(words) { return true }
-    guard let verb = quitVerbs.first(where: { words.hasPrefix($0 + " ") }) else { return false }
-    var name = Substring(words.dropFirst(verb.count + 1))
-    for filler in ["the ", "app ", "die ", "application "] where name.hasPrefix(filler) {
-      name = name.dropFirst(filler.count)
-    }
-    for filler in [" app", " application", " completely", " again"] where name.hasSuffix(filler) {
-      name = name.dropLast(filler.count)
-    }
-    return ownNames.contains(String(name))
-  }
+  /// "Kaido, close yourself", "stop operating my Mac": the app is meant, not one of the user's others.
+  static func asksToQuit(_ text: String) -> Bool { QuitWish.isMeant(by: text) }
 
   /// "Hey Kaido, hide", "geh mal weg": out of sight, and not gone. "Hide this window" is about something else.
   static func asksToHide(_ text: String) -> Bool { means(text, hidePhrases, hideVerbs) }
@@ -360,7 +344,7 @@ enum Wording {
   static func mayBeAboutLeaving(_ text: String) -> Bool {
     let words = normalized(text)
     return !ownNames.isDisjoint(with: words.split(separator: " ").map(String.init))
-      || (quitVerbs + [
+      || (QuitWish.verbs + [
         "leave", "go away", "get lost", "disappear", "hide", "invisible", "out of the way", "bye",
         "goodbye", "good night", "see you", "versteck", "unsichtbar",
         "you're done", "that's all for today", "stop", "off", "beenden", "schließen", "geh weg",
@@ -369,22 +353,8 @@ enum Wording {
       ]).contains { contains(words, $0) }
   }
 
-  private static let quitVerbs = [
-    "quit", "close", "exit", "shut down", "turn off", "switch off", "kill", "terminate", "end",
-    "beende",
-    "schließ", "schließe",
-  ]
   private static let ownNames: Set<String> =
     AppIdentity.spokenNames.union(AppIdentity.heardAs).union(["cairo", "kyoto"])
-  private static let quitPhrases: Set<String> = [
-    "quit yourself", "close yourself", "shut yourself down", "shut down yourself",
-    "turn yourself off",
-    "switch yourself off", "exit yourself", "end yourself", "terminate yourself",
-    "stop operating my mac", "stop controlling my mac", "stop operating my computer",
-    "stop controlling my computer", "beende dich", "beende dich selbst", "schließ dich",
-    "schließe dich", "schalte dich aus", "schalt dich aus", "mach dich aus",
-  ]
-
   /// The new request should run beside the current task instead of redirecting it (§2.21b).
   static func asksForParallelTask(_ text: String) -> Bool {
     let words = normalized(text)

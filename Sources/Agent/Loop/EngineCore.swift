@@ -49,7 +49,7 @@ actor EngineCore {
   func submit(_ request: TaskRequest) async -> TaskID {
     var text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return focused ?? TaskID() }
-    if !request.isOpenEnded, Wording.asksToQuit(text) {
+    if !request.isOpenEnded, asksToQuit(text) {
       dependencies.events.send(.quitRequested)
       return focused ?? TaskID()
     }
@@ -59,6 +59,11 @@ actor EngineCore {
     }
     // It's there already. Nobody has to think about that.
     if !request.isOpenEnded, Wording.asksToShow(text) { return focused ?? TaskID() }
+    if !request.isOpenEnded, request.mode != .teach, let key = await sendingKey(text) {
+      return await begin(
+        TaskRunner.Brief(
+          request: text, commands: [key], earlier: earlier, recognizedAt: request.createdAt))
+    }
     if !request.isOpenEnded, request.mode != .teach {
       let pause = request.origin == .voice ? tuning.orderPause : tuning.typedOrderPause
       if let ordered, clock.now() < ordered.until, Self.callsOff(text),
@@ -667,6 +672,14 @@ actor EngineCore {
     }
     if update.isFinal, update.text.isEmpty { return await endSpeech() }
     guard !speech.isClosed, !update.text.isEmpty else { return }
+    // Ahead of everything else, whatever is open, asked or begun.
+    if asksToQuit(update.text) {
+      guard update.isFinal else { return }
+      speech.isClosed = true
+      dependencies.events.send(.quitRequested)
+      return
+    }
+    if !update.isFinal, speech.started == nil, QuitWish.mayBegin(update.text) { return }
     // A skill is explained in whole sentences. Nothing in it is a command.
     if speech.started == nil, awaited != nil || SkillRequest.mayBegin(update.text) {
       guard update.isFinal else { return }
@@ -687,17 +700,18 @@ actor EngineCore {
       await add(update.text, toOrder: ordered.words, pause: tuning.orderPause)
       return await endSpeech()
     }
-    if update.isFinal, speech.started == nil, Wording.asksToQuit(update.text) {
-      speech.isClosed = true
-      dependencies.events.send(.quitRequested)
-      return
-    }
     if update.isFinal, speech.started == nil, await !isAnswer(update.text) {
       if Wording.asksToHide(update.text) {
         dependencies.events.send(.hideRequested)
         return await endSpeech()
       }
       if Wording.asksToShow(update.text) { return await endSpeech() }
+      if let key = await sendingKey(update.text) {
+        speech.task = await begin(
+          TaskRunner.Brief(
+            request: update.text, commands: [key], earlier: earlier, recognizedAt: update.at))
+        return await endSpeech()
+      }
       if await code(update.text, pause: tuning.orderPause) { return await endSpeech() }
       // "Undo that" is about what was just done, and the keyboard shortcut would undo something else.
       if environment.takeback(update.text) != nil,
@@ -816,7 +830,8 @@ actor EngineCore {
     let coding = dependencies.coding
     let request: CodingRequest =
       switch wish {
-      case .build(let goal): .start(CodingOrder(goal: goal))
+      case .build(let goal):
+        .start(CodingOrder(goal: goal, only: CodingWish.worker(in: text)))
       case .repair(let goal, let folder): .start(CodingOrder(goal: goal, folder: folder))
       case .change(let words): .change(project: nil, words: words)
       case .status: .status(project: nil)
@@ -849,6 +864,25 @@ actor EngineCore {
     return CodingWish(
       text, isBusy: isBusy, isFresh: isFresh, folders: { coding.places() },
       isApp: { apps.resolve($0)?.confidence == 1 })
+  }
+
+  /// The name is heard in many ways. Something close to it is the app, as long as no other one is called that.
+  private func asksToQuit(_ text: String) -> Bool {
+    let apps = dependencies.apps
+    return QuitWish.isMeant(by: text) {
+      apps.resolve($0).map { $0.confidence == 1 && $0.bundleID != AppIdentity.bundleID } ?? false
+    }
+  }
+
+  /// "Click send", with the cursor in something that's written: Return sends it, now. Nil when the button has to be found.
+  private func sendingKey(_ text: String) async -> InstantCommand? {
+    guard SendWish.isMeant(by: text), focused.map({ !isActive($0) }) ?? true else { return nil }
+    let app = await dependencies.accessibility.frontmostApp()
+    guard let chord = SendWish.chord(in: app?.bundleID) else { return nil }
+    // Many apps don't tell where the cursor is. Where that's known, it has to be a field, and not an empty one.
+    let field = await dependencies.accessibility.focusedElement()
+    if let field, !field.isEditable || field.value?.isEmpty == true { return nil }
+    return .press(chord: chord)
   }
 
   /// "Shall I hide the sidebar or show it?" "Hide." The app itself is only meant when it's called by its name.

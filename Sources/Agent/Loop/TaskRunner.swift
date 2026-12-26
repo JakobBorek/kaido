@@ -330,6 +330,15 @@ actor TaskRunner {
       }
       return
     }
+    // It would look for a button instead, and press some.
+    if turn == 0, engine == .local, isPicture, !isTeaching, !isInputOpen, doneCommands.isEmpty {
+      let isGerman = Tongue.isGerman(request)
+      return finish(
+        isGerman
+          ? "Die KI auf diesem Mac kann keine Bilder malen, nur einfache Formen wie einen Kreis, einen Pfeil oder ein Herz. Für Bilder wähle in den Einstellungen unter „AI Models“ eine größere KI."
+          : "The AI on this Mac can't draw pictures, only simple shapes such as a circle, an arrow or a heart. For pictures choose a bigger AI in Settings, AI Models."
+      )
+    }
     if draft.hasWork || resumesReply {
       apply(machine.proceed())
     } else if isInputOpen {

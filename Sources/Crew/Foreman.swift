@@ -125,6 +125,7 @@ public actor Foreman: CodingLeading {
       let folder = Self.free(place().appending(path: name))
       project = CodingProject(goal: goal, title: order.name ?? name, folder: folder.path)
     }
+    if let only = order.only, await parts.crew.members().contains(only) { project.only = only }
     known[project.id] = project
     store.save(project)
     news.send(project)
@@ -711,6 +712,7 @@ public actor Foreman: CodingLeading {
       let left = await allowances(parts)
       let now = Date()
       var able = here.filter { (left[$0]?.isLeft ?? true) && spent[$0].map { $0 < now } ?? true }
+      if let only = known[id]?.only, able.contains(only) { return only }
       if able.count > 1, let other { able.remove(other) }
       func load(_ worker: CodingWorker) -> Int {
         // Two at the same time are rather one of each: they see different things, and it lasts longer.

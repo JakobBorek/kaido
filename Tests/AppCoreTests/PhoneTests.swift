@@ -1,5 +1,8 @@
+import Agent
 import Foundation
+import InstantLayer
 import ShellUI
+import SpeculationA
 import Testing
 import WingsuitCore
 import WingsuitMocks
@@ -32,6 +35,7 @@ private final class Screen: AppWindows {
     let coding: MockCoding
     let agent: MockAgentController
     let screen = Screen()
+    let photos = Locked(0)
     let dependencies: AgentDependencies
     let app: AppCoordinator
 
@@ -39,7 +43,7 @@ private final class Screen: AppWindows {
       answer: String? = nil, projects: [CodingProject] = [], takesTasks: Bool = true
     ) {
       var settings = WingsuitSettings()
-      (settings.hasCompletedOnboarding, settings.takesPhoneTasks) = (true, takesTasks)
+      (settings.hasCompletedOnboarding, settings.phoneOnlyCodes) = (true, !takesTasks)
       var parts = AgentDependencies.mock(settings: settings)
       (phone, coding) = (MockPhone(answer: answer), MockCoding(projects))
       (parts.phone, parts.coding) = (phone, coding)
@@ -48,6 +52,11 @@ private final class Screen: AppWindows {
       app = AppCoordinator(
         dependencies: parts, agent: agent, hotkeys: MockHotkeys(), learning: MockLearningTrainer(),
         windows: screen)
+      (app.phoneMoment, app.phonePatience) = (.zero, .milliseconds(20))
+      app.photograph = { [photos] in
+        photos.update { $0 += 1 }
+        return URL(filePath: "/tmp/no-such-picture.jpg")
+      }
       app.start()
     }
 
@@ -116,6 +125,7 @@ private final class Screen: AppWindows {
   @Test func smallTalkIsNoOrder() async throws {
     var project = CodingProject(goal: "a page", title: "Bakery", folder: "/tmp/bakery")
     (project.phase, project.summary) = (.done, "A page with prices.")
+    project.finishedAt = Date()
     let rig = Rig(projects: [project], takesTasks: false)
     await rig.write("thanks, looks great!")
     await rig.write("hi")
@@ -134,6 +144,7 @@ private final class Screen: AppWindows {
     }
     var project = CodingProject(goal: "a page", title: "Bakery", folder: "/tmp/bakery")
     (project.phase, project.picture) = (.done, folder.appending(path: "picture.png").path)
+    project.finishedAt = Date()
     let rig = Rig(projects: [project], takesTasks: false)
     await rig.write("show me")
     await rig.wait { rig.phone.news.value.count == 2 }
@@ -142,6 +153,128 @@ private final class Screen: AppWindows {
         == ["picture.png", "phone.png"])
     #expect(rig.coding.opened.value.isEmpty && rig.coding.told.value.isEmpty)
     await rig.app.shutdown()
+  }
+
+  /// "It's just another input source instead of the microphone." A project that was finished this morning takes none of it.
+  @Test(arguments: [
+    "draw a circle on the screen", "Open Safari.", "make it bigger", "Kaido, scroll down",
+    "what's the weather tomorrow", "click send", "Mach das Licht im Bildschirm heller",
+  ])
+  func everythingIsDoneAsIfItWasSaidThere(_ words: String) async throws {
+    var project = CodingProject(goal: "a page", title: "Bakery", folder: "/tmp/bakery")
+    (project.phase, project.finishedAt) = (.done, Date(timeIntervalSinceNow: -3 * 3600))
+    let rig = Rig(projects: [project])
+    await rig.write(words)
+    await rig.wait { !rig.agent.calls.value.isEmpty }
+    guard case .submit(let request) = rig.agent.calls.value.first else { return }
+    #expect(request.text == words && request.origin == .phone && request.placement == .automatic)
+    #expect(rig.coding.told.value.isEmpty && rig.told.isEmpty, "\(rig.told)")
+    await rig.app.shutdown()
+  }
+
+  /// Whoever isn't there sees what came of it. A timer has nothing to see.
+  @Test(arguments: [("open_app", true), ("draw", true), ("calendar", false), ("media", false)])
+  func aPictureComesAlong(_ tool: String, _ isSeen: Bool) async throws {
+    let rig = Rig()
+    await rig.write("do something")
+    var task = try #require(await rig.task())
+    rig.dependencies.events.send(
+      .actionFinished(
+        task.id,
+        ActionRecord(
+          id: "1", toolName: tool, summary: "x", startedAt: .now(), finishedAt: .now(),
+          outcome: .succeeded)))
+    task.state = .finished(summary: "It's done.")
+    rig.dependencies.events.send(.taskChanged(task))
+    await rig.wait { rig.told == ["It's done."] }
+    #expect(
+      (rig.phone.news.value[0].picture != nil) == isSeen && rig.photos.value == (isSeen ? 1 : 0))
+    await rig.app.shutdown()
+  }
+
+  @Test func theScreenIsSentWhenItsAskedFor() async {
+    let rig = Rig()
+    await rig.write("Send me a screenshot of my screen please")
+    await rig.wait { rig.phone.news.value.count == 1 }
+    #expect(rig.phone.news.value[0].picture != nil && rig.agent.calls.value.isEmpty)
+    #expect(AppCoordinator.asksForTheScreen("what's on my screen right now?"))
+    #expect(AppCoordinator.asksForTheScreen("Zeig mir mal den Bildschirm"))
+    for words in [
+      "draw a circle on the screen", "lock the screen", "make the screen brighter",
+      "show me the news",
+    ] {
+      #expect(!AppCoordinator.asksForTheScreen(words), "\(words)")
+    }
+    await rig.app.shutdown()
+  }
+
+  /// They describe what they have in mind, and say afterwards who should do it.
+  @Test func whatTheyHaveInMindIsBuilt() async {
+    let idea =
+      "I have an idea for an app. People can write down what they eat, and there should be a chart for the week and a big button."
+    let rig = Rig()
+    await rig.write(idea)
+    await rig.wait { rig.coding.orders.value.count == 1 }
+    #expect(rig.coding.orders.value[0].goal == idea && rig.coding.orders.value[0].only == nil)
+    await rig.app.shutdown()
+
+    let other = Rig()
+    await other.write(
+      "So it's about birds, and everybody can add the ones they have seen in their garden")
+    await other.wait { !other.agent.calls.value.isEmpty }
+    await other.write("Paste that into Claude and start a new session")
+    await other.wait { other.coding.orders.value.count == 1 }
+    #expect(other.coding.orders.value[0].goal.hasPrefix("So it's about birds"))
+    #expect(other.coding.orders.value[0].only == .claude)
+    await other.app.shutdown()
+  }
+
+  /// Nobody is there, so the display has gone dark. That isn't locked.
+  @Test func aDarkScreenIsSwitchedOn() async {
+    let rig = Rig()
+    rig.app.set(.screensAsleep, active: true)
+    rig.app.wakeDisplay = { [weak app = rig.app] in app?.set(.screensAsleep, active: false) }
+    await rig.write("open Safari")
+    await rig.wait { !rig.agent.calls.value.isEmpty }
+    #expect(rig.told.isEmpty)
+    await rig.app.shutdown()
+  }
+
+  /// It has to answer first, or nobody would know why it's silent from now on.
+  @Test func quittingFromThePhone() async {
+    let rig = Rig()
+    let quits = Locked(0)
+    rig.app.quit = { quits.update { $0 += 1 } }
+    await rig.write("quit Kaido")
+    await rig.wait { quits.value == 1 }
+    #expect(rig.told.count == 1 && rig.agent.calls.value.isEmpty)
+    await rig.app.shutdown()
+  }
+
+  /// The same with the real engine and the real quick commands behind it. Only the Mac itself is pretended.
+  @Test(arguments: [
+    ("open Safari", "Safari"), ("Öffne Safari", "Safari"), ("Set a timer for 5 minutes", "Done."),
+  ])
+  func everyMessageGetsItsAnswer(_ words: String, _ answer: String) async throws {
+    var settings = WingsuitSettings()
+    settings.hasCompletedOnboarding = true
+    var parts = AgentDependencies.mock(settings: settings)
+    let (phone, apps, moves) = (MockPhone(), MockAppCatalog(["Safari", "Mail"]), MockDirectMoves())
+    (parts.phone, parts.apps, parts.moves) = (phone, apps, moves)
+    parts.instant = InstantCommands(
+      catalog: apps, actuator: parts.actuator, moves: moves, clearDrawings: {})
+    parts.speculation = GrammarSpeculator(apps: apps.apps.value)
+    let app = AppCoordinator(
+      dependencies: parts, agent: AgentEngine(dependencies: parts), hotkeys: MockHotkeys(),
+      learning: MockLearningTrainer(), windows: Screen())
+    app.phoneMoment = .zero
+    app.start()
+    let end = ContinuousClock.now + .seconds(20)
+    while !phone.listens.value, .now < end { try await Task.sleep(for: .milliseconds(2)) }
+    phone.write(words)
+    while phone.news.value.isEmpty, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(phone.news.value.first?.text.contains(answer) == true, "\(phone.news.value)")
+    await app.shutdown()
   }
 
   @Test func aTaskFromThePhoneIsDoneAndReportedThere() async throws {
@@ -160,6 +293,27 @@ private final class Screen: AppWindows {
     rig.dependencies.events.send(.taskChanged(task))
     try await Task.sleep(for: .milliseconds(40))
     #expect(rig.told.count == 1 && rig.app.phoneTasks.isEmpty)
+    await rig.app.shutdown()
+  }
+
+  /// They can't see that somebody has touched the mouse, or that the internet is gone.
+  @Test func whoeverIsAwayHearsWhyItWaits() async throws {
+    let rig = Rig()
+    await rig.write("open Safari")
+    var task = try #require(await rig.task())
+    task.state = .paused(.userTookOver)
+    for _ in 1...3 { rig.dependencies.events.send(.taskChanged(task)) }
+    await rig.wait { rig.told.count == 1 }
+    #expect(rig.told[0].contains("using the Mac"))
+    (task.state, task.statusLine) = (.paused(.connection("No internet")), "No internet")
+    rig.dependencies.events.send(.taskChanged(task))
+    await rig.wait { rig.told.count == 2 }
+    #expect(rig.told[1] == "No internet. Write “go on” and I continue.")
+    await rig.write("Okay, go on")
+    await rig.wait { rig.agent.calls.value.last == .resume(task.id) }
+    task.state = .finished(summary: "Safari is open.")
+    rig.dependencies.events.send(.taskChanged(task))
+    await rig.wait { rig.told.last == "Safari is open." }
     await rig.app.shutdown()
   }
 
@@ -203,6 +357,15 @@ private final class Screen: AppWindows {
   @Test func aLockedMacSaysSo() async {
     let rig = Rig()
     rig.app.set(.screenLocked, active: true)
+    if let instant = rig.dependencies.instant as? MockInstantLayer {
+      instant.commands.update {
+        $0["pause the music"] = InstantParse(command: .playPause)
+      }
+      await rig.write("pause the music")
+      await rig.wait { rig.told == ["Done."] }
+      #expect(instant.executed.value == [.playPause], "nobody needs a screen for that")
+      rig.phone.news.update { $0 = [] }
+    }
     await rig.write("open Safari")
     await rig.wait { !rig.told.isEmpty }
     #expect(rig.told[0].contains("locked") && rig.agent.calls.value.isEmpty)

@@ -197,6 +197,50 @@ struct SpeechBenchmark {
     try await measureSpeech(SystemSpeechEngine(locale: Locale(identifier: "en-US")))
   }
 
+  /// The name isn't a word, and the recognizer writes what's closest. However it's heard, "quit Kaido" has to count, and soon.
+  @Test func quittingIsHeard() async throws {
+    let engine = ParakeetEngine()
+    guard await engine.isInstalled else { return }
+    try await engine.prepareInstalled()
+    var missed: [String] = []
+    var delays: [Double] = []
+    // WINGSUIT_PART 0, 1 and 2 can run side by side.
+    let part = ProcessInfo.processInfo.environment["WINGSUIT_PART"].flatMap(Int.init)
+    let voices = [
+      ("Samantha", 170), ("Karen", 200), ("Daniel", 160), ("Moira", 180), ("Rishi", 180),
+      ("Anna", 180),
+    ].enumerated().filter { part == nil || $0.offset % 3 == part }.map(\.element)
+    for (voice, speed) in voices {
+      for phrase in [
+        "Quit Kaido", "Quit kydoe", "Quit kai doh", "Okay, quit kydoe please", "Close kydoe",
+        "Kydoe, quit",
+      ] {
+        guard let clip = try? GeneratedSpeech.samples(phrase, voice: voice, speed: speed) else {
+          continue
+        }
+        let samples =
+          Array(repeating: Float(0), count: 3200) + clip + Array(repeating: 0, count: 20000)
+        let start = MonotonicTime.now()
+        let end = start + .seconds(Double(3200 + clip.count) / 16000)
+        let source = GeneratedSpeech(samples: samples, startTime: start)
+        var last: TranscriptUpdate?
+        for try await event in engine.transcribe(try await source.start()) {
+          if case .transcript(let update) = event, update.isFinal { last = last ?? update }
+        }
+        let heard = last?.text ?? ""
+        let delay = last.map { $0.at.milliseconds(since: end) } ?? .infinity
+        let isMeant = QuitWish.isMeant(by: heard)
+        print(
+          "Quitting \(voice): \"\(phrase)\" is \"\(heard)\" \(Int(min(delay, 9999))) ms \(isMeant ? "ok" : "MISSED")"
+        )
+        if isMeant { delays.append(delay) } else { missed.append(heard) }
+      }
+    }
+    await engine.unload()
+    #expect(missed.isEmpty, "\(missed)")
+    #expect((delays.max() ?? .infinity) < 900)
+  }
+
   /// A pause to think, in the middle of a sentence. It must not end the utterance, and the words
   /// must come out as well as without it. Then a second command on the same stream.
   @Test(

@@ -116,6 +116,7 @@ struct InstantGrammar: Sendable {
       return .direct(.plan(plan))
     }
     if let job = FileGrammar(words: words, sentence: sentence).job() { return .direct(.files(job)) }
+    if let sketches = SketchGrammar.sketches(texts) { return .sketch(sketches) }
     guard let verb = texts.first else { return nil }
     switch verb {
     case "scroll": return scroll(Array(essential.dropFirst()))

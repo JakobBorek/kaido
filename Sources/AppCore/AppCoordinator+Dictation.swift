@@ -62,19 +62,30 @@ extension AppCoordinator {
   }
 
   /// Writes all of it and then does what was asked for in the same breath: "stop dictating and send it".
-  private func writeDictation(hiding: Bool, then next: String = "") async {
+  private func writeDictation(hiding: Bool, then wish: String = "") async {
     let text = dictation.text
-    let isWritten = await write(text)
+    var next = wish
+    let isWritten = await write(text, isSent: SendWish.rest(after: wish) != nil)
     guard !Task.isCancelled else { return }
+    // Right behind the last letter, before anything else is thought about.
+    if isWritten, let rest = SendWish.rest(after: wish), await sendOff() { next = rest }
     // It's in the app, or in the box with a word about why it isn't.
     dictation = Dictation()
     endDictation()
     if isWritten, !text.isEmpty { play(.success) }
-    if hiding, isWritten { return minimize() }
+    if hiding, isWritten, next.isEmpty { return minimize() }
     if isWritten, !next.isEmpty { submit(next) }
   }
 
-  private func write(_ text: String) async -> Bool {
+  /// "… and click send."
+  private func sendOff() async -> Bool {
+    let app = await dependencies.accessibility.frontmostApp()?.bundleID
+    guard let chord = SendWish.chord(in: app) else { return false }
+    let keys = InputAction.key(chord: chord, count: 1)
+    return (try? await dependencies.actuator.perform(keys, speed: .fast)) != nil
+  }
+
+  private func write(_ text: String, isSent: Bool) async -> Bool {
     guard !text.isEmpty else { return true }
     guard await !dependencies.accessibility.isSecureInputActive() else {
       return keep(text, "I don't write while a password field is open.")
@@ -88,7 +99,7 @@ extension AppCoordinator {
       var lines = text.split(separator: "\n", omittingEmptySubsequences: false)[...]
       while let line = lines.popFirst() {
         // The next sentence follows on the same line.
-        let piece = lines.isEmpty ? line + " " : line
+        let piece = lines.isEmpty && !isSent ? line + " " : line
         if !piece.isEmpty {
           _ = try await dependencies.actuator.perform(.type(String(piece)), speed: .fast)
         }
@@ -163,7 +174,8 @@ extension AppCoordinator {
       dictationEnd = Task { [weak self] in
         guard let self else { return }
         await self.writeDictation(
-          hiding: self.wasHiddenBeforeDictation && next.isEmpty, then: next)
+          hiding: self.wasHiddenBeforeDictation && (next.isEmpty || SendWish.isMeant(by: next)),
+          then: next)
       }
     }
   }

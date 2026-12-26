@@ -149,8 +149,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   /// The name of the Telegram bot that belongs to the user, and the one chat it talks to. The key is in the Keychain.
   public var phoneBot: String?
   public var phoneChat: Int?
-  /// Whatever the user writes to it is done on the Mac, not only what's about coding projects.
-  public var takesPhoneTasks = false
+  /// What's written or said there is done on the Mac, like anything typed into the bar. With this it's only about coding projects.
+  public var phoneOnlyCodes = false
   public var keepsSessionLogs = false
   /// Consent to on-device learning (§5b). Nothing is recorded without it.
   public var isLearningEnabled = false
@@ -256,7 +256,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     codingFolder = (try? values.decodeIfPresent(String.self, forKey: .codingFolder)) ?? nil
     phoneBot = (try? values.decodeIfPresent(String.self, forKey: .phoneBot)) ?? nil
     phoneChat = (try? values.decodeIfPresent(Int.self, forKey: .phoneChat)) ?? nil
-    takesPhoneTasks = read(.takesPhoneTasks, defaults.takesPhoneTasks)
+    phoneOnlyCodes = read(.phoneOnlyCodes, defaults.phoneOnlyCodes)
     keepsSessionLogs = read(.keepsSessionLogs, defaults.keepsSessionLogs)
     isLearningEnabled = read(.isLearningEnabled, defaults.isLearningEnabled)
     showsOwnWords = read(.showsOwnWords, defaults.showsOwnWords)

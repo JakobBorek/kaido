@@ -9,7 +9,7 @@ import WingsuitCore
 /// user has logged in. macOS enforces that through the data protection keychain, which needs an
 /// entitlement that only a developer team can sign. Without one, the item goes into the login
 /// keychain. That file doesn't sync either and opens at login, and macOS shows the item only to the
-/// app that made it.
+/// program that made it. In the app that's a helper which stays the same with every update (`Keeper`).
 public struct KeychainStore: SecretStoring {
   private struct Item: Hashable {
     var service: String
@@ -52,7 +52,7 @@ public struct KeychainStore: SecretStoring {
     let stored = try Self.known.withLock { known in
       if let value = known[item] { return value as String? }
       let value = try Self.noticing(after: 0.8, Self.listener.withLock { $0 }) {
-        try Self.load(item)
+        try Self.kept(item) ?? Self.load(item).map { Self.handOver($0, item) }
       }
       known[item] = value
       return value
@@ -73,7 +73,7 @@ public struct KeychainStore: SecretStoring {
     let item = Item(service: service, account: secret.rawValue)
     try Self.known.withLock { known in
       known[item] = nil
-      try Self.store(value, as: item)
+      if Self.keep(value, item) { Self.drop(item) } else { try Self.store(value, as: item) }
       known[item] = value
     }
   }
@@ -82,12 +82,45 @@ public struct KeychainStore: SecretStoring {
     let item = Item(service: service, account: secret.rawValue)
     try Self.known.withLock { known in
       known[item] = nil
+      _ = Keeper.shared?.delete(Self.shelf(of: item), item.account)
       for keychain in Keychain.allCases {
         let status = SecItemDelete(Self.query(item, in: keychain) as CFDictionary)
         guard [errSecSuccess, errSecItemNotFound, errSecMissingEntitlement].contains(status) else {
           throw KeychainError(status: status)
         }
       }
+    }
+  }
+
+  // MARK: The helper
+
+  /// What it holds has a name of its own, so the two never get in each other's way.
+  private static func shelf(of item: Item) -> String { item.service + ".kept" }
+
+  /// Nil when there's nothing. A helper that doesn't answer is something else: the key would seem to be gone.
+  private static func kept(_ item: Item) throws -> String? {
+    guard let keeper = Keeper.shared else { return nil }
+    let answer = keeper.read(shelf(of: item), item.account)
+    guard let answer, [errSecSuccess, errSecItemNotFound].contains(answer.status) else {
+      throw KeychainError(status: answer?.status ?? errSecNotAvailable)
+    }
+    return answer.value
+  }
+
+  private static func keep(_ value: String, _ item: Item) -> Bool {
+    let label = "\(AppIdentity.name): \(item.account)"
+    return Keeper.shared?.save(value, shelf(of: item), item.account, label: label) == errSecSuccess
+  }
+
+  /// Something an earlier version has saved. macOS may have asked for it just now, and that was the last time.
+  private static func handOver(_ value: String, _ item: Item) -> String {
+    if keep(value, item), (try? kept(item)) == value { drop(item) }
+    return value
+  }
+
+  private static func drop(_ item: Item) {
+    for keychain in Keychain.allCases {
+      SecItemDelete(query(item, in: keychain) as CFDictionary)
     }
   }
 

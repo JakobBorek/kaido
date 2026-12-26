@@ -122,6 +122,7 @@ enum StatusWords {
     case .press(let chord): "Pressing \(symbols(for: chord))"
     case .takeScreenshot: "Taking a screenshot"
     case .clearDrawings: "Clearing the drawings"
+    case .sketch: "Drawing"
     }
   }
 
@@ -185,6 +186,7 @@ enum StatusWords {
     case .mute: "Muted"
     case .unmute: "Sound is on"
     case .clearDrawings: "Cleared the drawings"
+    case .sketch: "It's on your screen."
     default: "Done"
     }
   }

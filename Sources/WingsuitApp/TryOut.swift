@@ -1,13 +1,62 @@
 #if DEBUG
   import AppCore
   import AppKit
+  import Synchronization
   import WingsuitCore
 
   /// The whole app, bar and all, in a home of its own: it's told something as if somebody had typed it, and takes pictures of its own windows meanwhile.
   ///
   ///     open -n --env WINGSUIT_HOME=HOME --env KAIDO_PLACE=PROJECTS Kaido.app --args --bar --pictures FOLDER --end 600 --say "Build me …" "@300 open it"
+  /// A phone on paper, for `--phone`: what would be sent there is printed. It never presses a button, so nothing is approved by it.
+  final class PaperPhone: PhoneTalking {
+    private let written = Broadcaster<String>()
+    var isConnected: Bool { true }
+    func words() -> AsyncStream<String> { written.subscribe() }
+    func listen() async {}
+    func write(_ words: String) { written.send(words) }
+    func tell(_ news: OwnerNews) async {
+      // Only how big it is, and how much of it has changed since the last one. What's on the screen is nobody's business here.
+      let image = news.picture.flatMap { NSImage(contentsOfFile: $0) }?
+        .cgImage(forProposedRect: nil, context: nil, hints: nil)
+      let size = image.map {
+        " [with a picture, \($0.width) × \($0.height), \(changed(since: $0)) of it new]"
+      }
+      print("phone hears: \(news.text)\(size ?? "")")
+    }
+    private let last = Mutex<[UInt8]>([])
+    private func changed(since image: CGImage) -> String {
+      let (width, height) = (image.width / 4, image.height / 4)
+      var pixels = [UInt8](repeating: 0, count: width * height * 4)
+      let context = CGContext(
+        data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+      context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      let before = last.withLock { last in
+        defer { last = pixels }
+        return last
+      }
+      guard before.count == pixels.count else { return "all" }
+      var count = 0
+      for at in stride(from: 0, to: pixels.count, by: 4) {
+        var difference = 0
+        for part in 0..<3 { difference += abs(Int(pixels[at + part]) - Int(before[at + part])) }
+        if difference > 60 { count += 1 }
+      }
+      return String(format: "%.3f %%", Double(count) / Double(max(width * height, 1)) * 100)
+    }
+    func ask(_ question: OwnerQuestion) async -> String? {
+      print("phone is asked: \(question.text) \(question.answers)")
+      return nil
+    }
+  }
+
   @MainActor
   enum TryOut {
+    /// `--phone`: the sentences come from there and not from the bar. "voice:FILE" is a voice message.
+    static let phone = CommandLine.arguments.contains("--phone") ? PaperPhone() : nil
+    static var hear: @Sendable (Data) async -> String? = { _ in nil }
+
     /// Where projects go while something is tried out, so the user's own folder stays as it is.
     nonisolated static var place: URL? {
       ProcessInfo.processInfo.environment["KAIDO_PLACE"].map { URL(filePath: $0) }
@@ -31,7 +80,12 @@
         Task {
           try? await Task.sleep(for: .seconds(wait ?? 6))
           print("\(Int(-start.timeIntervalSinceNow))s said: \(words)")
-          coordinator.submit(words)
+          guard let phone else { return coordinator.submit(words) }
+          guard words.hasPrefix("voice:") else { return phone.write(words) }
+          let sound = try? Data(contentsOf: URL(filePath: String(words.dropFirst(6))))
+          let understood = await sound.asyncMap(hear) ?? nil
+          print("understood: \(understood ?? "nothing")")
+          if let understood { phone.write(understood) }
         }
       }
       if let folder = value(of: "--pictures") {
@@ -62,6 +116,13 @@
         }
         try? await Task.sleep(for: .seconds(4))
       }
+    }
+  }
+
+  extension Optional {
+    fileprivate func asyncMap<Other>(_ change: (Wrapped) async -> Other) async -> Other? {
+      guard let self else { return nil }
+      return await change(self)
     }
   }
 #endif

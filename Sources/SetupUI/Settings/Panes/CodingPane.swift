@@ -81,10 +81,10 @@ struct CodingPane: View {
         SettingRow("Connected", detail: phone.bot.map { "@\($0)" }) {
           Button("Send a Test") { Task { await phone.greet() } }.disabled(phone.isGreeting)
         }
-        Toggle(isOn: model.settings.binding(\.takesPhoneTasks)) {
-          Text("Do what I write from my phone")
+        Toggle(isOn: model.settings.binding(\.phoneOnlyCodes)) {
+          Text("Only coding projects from my phone")
           Text(
-            "Not only about coding projects: anything on this Mac, while it’s unlocked. Whoever has your Telegram can do that too"
+            "Otherwise whatever you write or say there is done on this Mac while it’s unlocked, as if you were sitting in front of it. Whoever has your Telegram can do that too"
           )
         }
         HStack {
@@ -97,7 +97,7 @@ struct CodingPane: View {
       Text("Your phone")
     } footer: {
       Explanation(
-        "When a project is finished you get a message with a picture of it. If something can’t be decided without you, you get two buttons, Yes and No. That works while you’re away and the Mac is locked."
+        "Write to your bot or send it a voice message, and \(AppIdentity.name) does it on this Mac. When a project is finished you get a message with a picture of it. If something can’t be decided without you, you get two buttons, Yes and No. That works while you’re away and the Mac is locked."
       )
     }
   }

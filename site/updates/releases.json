@@ -1,6 +1,25 @@
 {
   "releases": [
     {
+      "version": "1.8.1",
+      "build": 515,
+      "date": "2026-12-26",
+      "notes": [
+        "Before you update: the old version may hang at the very end. If it does, force Kaido to quit once (⌥⌘Esc), and the update finishes by itself. From this version on that’s fixed.",
+        "Say “quit Kaido” and it’s gone in the same moment.",
+        "Your phone is one more microphone. Write to your Telegram bot or send it a voice message, and Kaido does it on your Mac as if you were sitting there, with a picture of how it looks. If the bot should only take coding projects, there’s a switch in Settings, Coding & Phone.",
+        "Describe what you’d like to have built, in your own words, typed or spoken, and a coding project starts with exactly that.",
+        "“Click send” presses Return at once, also right out of a dictation: “stop dictating and click send”.",
+        "“Draw a circle”, a heart, a star or an arrow: it’s on your screen at once, without asking an AI.",
+        "macOS no longer asks for your password after every update. After this one it may ask a last time."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.8.1/Kaido-1.8.1.zip",
+      "size": 56547140,
+      "sha256": "0e8e4a6b475936f10c926d85054d00aa1e36712b60481ea2b59bcfd880311a83",
+      "minimumSystem": "26.0",
+      "dmgSize": 51590716
+    },
+    {
       "version": "1.8.0",
       "build": 504,
       "date": "2026-12-26",

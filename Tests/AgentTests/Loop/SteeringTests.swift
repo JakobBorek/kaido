@@ -205,7 +205,7 @@ import WingsuitMocks
     "Quit Kaido", "Okay, quit the app Kairo.", "Hey Kaido, please quit yourself", "close yourself",
     "Yes I want you to stop operating my Mac", "quit Cairo", "Beende dich",
     "Kaido, shut yourself down",
-    "just quit the Kaido app",
+    "just quit the Kaido app", "Quit Keto", "Kaido, quit",
   ])
   func quittingIsNeverDiscussed(_ words: String) async throws {
     let provider = StagedProvider()
@@ -289,6 +289,38 @@ import WingsuitMocks
     await rig.wait("the end of the app") {
       rig.allEvents.contains { if case .quitRequested = $0 { true } else { false } }
     }
+  }
+
+  /// The cursor is in a field that's written in: Return, and nobody looks for a button.
+  @Test(arguments: ["click send", "Press enter.", "send it"])
+  func clickSendIsTheReturnKey(_ words: String) async throws {
+    let provider = StagedProvider()
+    var chat = AXSnapshot.notes
+    let field = try #require(chat.elements.firstIndex { $0.isEditable })
+    (chat.elements[field].value, chat.elements[field].isFocused) = ("See you tomorrow", true)
+    chat.focusedID = chat.elements[field].id
+    chat.app.bundleID = "net.whatsapp.WhatsApp"
+    let rig = EngineRig(provider: provider, snapshot: chat)
+    let task = await rig.run(words)
+    await rig.waitForEnd(of: task)
+    #expect(rig.instant.executed.value == [.press(chord: "Return")])
+    #expect(provider.requests.value.isEmpty)
+    #expect(!rig.allEvents.contains { if case .reviewOpened = $0 { true } else { false } })
+  }
+
+  /// A small model has one word for closing things, and says it about the app as well.
+  @Test func closingItLikeAnotherAppIsQuitting() async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("I'm done for today, get out and close Kaido")
+    let reply = await provider.next()
+    reply.call(.quitApps(QuitRequest(names: ["Kaido"])))
+    reply.finish()
+    await rig.waitForEnd(of: task)
+    await rig.wait("the end of the app") {
+      rig.allEvents.contains { if case .quitRequested = $0 { true } else { false } }
+    }
+    #expect(provider.requests.value.count == 1)
   }
 
   @Test func theModelHandsOverToDictation() async throws {

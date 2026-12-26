@@ -30,6 +30,8 @@ public actor PhoneLine: PhoneTalking, PhoneConnecting {
   private let account: @Sendable () -> Account?
   /// Remembers the chat once the user has pressed Start.
   private let paired: @Sendable (Int) -> Void
+  /// What's said in a recording. It's understood on this Mac.
+  private let transcribe: @Sendable (Data) async -> String?
   private var ear: Task<Void, Never>?
   private var last = 0
   /// What the bot has to be shown before it believes that this is the user.
@@ -41,9 +43,11 @@ public actor PhoneLine: PhoneTalking, PhoneConnecting {
 
   public init(
     session: URLSession = PhoneLine.session, account: @escaping @Sendable () -> Account?,
-    paired: @escaping @Sendable (Int) -> Void
+    paired: @escaping @Sendable (Int) -> Void,
+    transcribe: @escaping @Sendable (Data) async -> String? = { _ in nil }
   ) {
     (self.session, self.account, self.paired) = (session, account, paired)
+    self.transcribe = transcribe
   }
 
   /// Nothing of it is kept on disk: the key is part of every address.
@@ -107,6 +111,12 @@ public actor PhoneLine: PhoneTalking, PhoneConnecting {
 
   public func tell(_ news: OwnerNews) async {
     try? await send(news.text, picture: news.picture)
+  }
+
+  public func showBusy() async {
+    guard let account = account(), let chat = account.chat else { return }
+    _ = try? await call(
+      "sendChatAction", ["chat_id": .int(chat), "action": "typing"], key: account.key)
   }
 
   /// Sends it, or says why it couldn't.
@@ -207,11 +217,15 @@ public actor PhoneLine: PhoneTalking, PhoneConnecting {
       if let first = parts.first, let words { answer(first, words) }
       return
     }
-    guard let message = update["message"], let text = message["text"]?.stringValue,
-      let chat = message["chat"]?["id"]?.intValue,
+    guard let message = update["message"], let chat = message["chat"]?["id"]?.intValue,
       // A chat with one person, not a group somebody has put it into.
       message["from"]?["id"]?.intValue == chat
     else { return }
+    let sound = ["voice", "audio", "video_note"].lazy.compactMap { message[$0] }.first
+    if let sound, chat == account.chat { return await hear(sound, account) }
+    guard let text = message["text"]?.stringValue ?? message["caption"]?.stringValue else {
+      return
+    }
     if text.hasPrefix("/start") {
       guard let code, text.split(separator: " ").last.map(String.init) == code else { return }
       self.code = nil
@@ -222,12 +236,51 @@ public actor PhoneLine: PhoneTalking, PhoneConnecting {
         [
           "chat_id": .int(chat),
           "text": .string(
-            "Hi, it's \(AppIdentity.name). From now on I tell you here what's finished, and ask when I need a yes or a no. You can also write to me what I should do on your Mac."
+            "Hi, it's \(AppIdentity.name). Write to me or send a voice message, and I do it on your Mac, just as if you were sitting in front of it. I also tell you here what's finished, and ask when I need a yes or a no."
           ),
         ], key: account.key)
       return
     }
     guard chat == account.chat else { return }
+    take(text)
+  }
+
+  /// A voice message is the same as a written one. What was understood is sent back, so nobody has to wonder.
+  private func hear(_ sound: JSONValue, _ account: Account) async {
+    await showBusy()
+    guard let id = sound["file_id"]?.stringValue,
+      let file = try? await call("getFile", ["file_id": .string(id)], key: account.key),
+      let data = try? await download(file["file_path"]?.stringValue ?? "", account.key),
+      let words = await transcribe(data)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !words.isEmpty
+    else {
+      try? await send(
+        "I couldn't understand that voice message. Please say it again, or write it.")
+      return
+    }
+    try? await send("🎙 “\(words)”")
+    take(words)
+  }
+
+  private func download(_ path: String, _ key: String) async throws -> Data {
+    // "voice/file_12.oga". It comes from outside and becomes part of an address.
+    guard path.wholeMatch(of: /[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\.[A-Za-z0-9]{1,5}/) != nil,
+      var request = Optional(try request("getFile", key: key)),
+      let address = request.url?.absoluteString.replacing(
+        "/bot", with: "/file/bot", maxReplacements: 1
+      )
+      .replacing(/getFile$/, with: path)
+    else { throw Problem.unreachable }
+    request.url = URL(string: address)
+    request.httpMethod = "GET"
+    do {
+      let (data, response) = try await session.data(for: request)
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Problem.unreachable }
+      return data
+    } catch { throw Problem.unreachable }
+  }
+
+  private func take(_ text: String) {
     // "Yes" written out counts as well, when only one thing has been asked.
     if open.count == 1, let (id, question) = open.first,
       let answer = question.answers.first(where: { $0.lowercased() == text.lowercased() })

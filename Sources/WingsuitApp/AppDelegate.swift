@@ -22,7 +22,9 @@ import WingsuitCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private let settings = UserDefaultsSettingsStore()
-  private let secrets = KeychainStore()
+  /// A copy that's there to try something never sees the user's keys, and macOS doesn't ask them about it.
+  private let secrets = KeychainStore(
+    service: AppIdentity.bundleID + (AppPaths.isElsewhere ? ".elsewhere" : ""))
   private let chatGPT = ChatGPTAccount()
   private let permissions = PermissionService()
   private let hotkeys = HotkeyCenter()
@@ -38,12 +40,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Kaido's own account on the user's phone. The key is only read when there's one.
   private lazy var phone = PhoneLine(
     account: { [settings, secrets] in
-      guard settings.current.phoneBot != nil,
+      guard !AppPaths.isElsewhere, settings.current.phoneBot != nil,
         let key = (try? secrets.read(.phoneBotKey)) ?? nil
       else { return nil }
       return PhoneLine.Account(key: key, chat: settings.current.phoneChat)
     },
-    paired: { [settings] chat in settings.update { $0.phoneChat = chat } })
+    paired: { [settings] chat in settings.update { $0.phoneChat = chat } },
+    transcribe: { [weak self] sound in await self?.voice?.words(in: sound) })
+  private var voice: VoiceController?
   private lazy var countdowns = Countdowns { [weak self] one in await self?.coordinator?.ring(one) }
   private var foreman: Foreman?
   private lazy var projects = ProjectsController(foreman ?? NoCoding() as any CodingLeading)
@@ -75,6 +79,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.windows = windows
     let parts = dependencies(reviews: windows.reviewPresenter)
     (events, usage, log, safety) = (parts.events, parts.usage, parts.log, parts.safety)
+    // Told to go, it goes, also when the main thread is stuck and never hears of it.
+    let news = parts.events.subscribe()
+    Task.detached(priority: .high) {
+      for await event in news {
+        if case .quitRequested = event { WayOut.atTheLatest(after: 1.2) }
+      }
+    }
     styleReader = StyleReader(parts)
     followAppearance()
     LaunchTrace.reached("modules")
@@ -87,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       dependencies: parts, agent: engine, hotkeys: hotkeys, learning: NoTraining(),
       windows: windows)
     coordinator.isUnlocked = { PracticeProof.isGiven }
+    coordinator.photograph = { await ScreenPhoto.take() }
     self.coordinator = coordinator
     LaunchTrace.reached("engine, chat and coordinator")
     practice.onStart = { [weak windows] in windows?.hideBar() }
@@ -99,6 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     hotkeys.onHardKill = { [takeover] in takeover.hardKill() }
     let opensBar = CommandLine.arguments.contains("--bar") || LaunchTrace.isPrinting
     coordinator.start(openingBar: opensBar)
+    // Begun behind a locked screen, after an update for example. macOS only says when that changes.
+    if MacLock.isLocked { coordinator.set(.screenLocked, active: true) }
     Task { [countdowns] in await countdowns.wake() }
     windows.installMenus(for: coordinator)
     LaunchTrace.reached("menus")
@@ -259,6 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let voice = VoiceController(
       settings: settings, parakeet: parakeet, own: ownVoice,
       isCommon: { AppCoordinator.isInDictionary($0) })
+    self.voice = voice
     let controls = GuardedControls(accessibility)
     let reach = Reach(
       apps: catalog, actuator: actuator, controls: controls, reader: accessibility,
@@ -348,6 +363,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       })
     self.foreman = foreman
     (parts.coding, parts.phone, parts.countdowns) = (foreman, phone, countdowns)
+    #if DEBUG
+      if let paper = TryOut.phone { parts.phone = paper }
+      TryOut.hear = { [weak voice] in await voice?.words(in: $0) }
+    #endif
     // Before the engine exists: it tells the model only about tools that are there.
     parts.tools = AgentTools.all(parts)
     return parts
@@ -362,19 +381,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { windows?.dock.menu }
 
-  /// Input stops at once. The rest gets a moment to finish, but never holds up quitting.
+  /// Never "later": that waits in a run loop which, begun by a task, doesn't let any other task run.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let coordinator else { return .terminateNow }
-    Task {
-      await withTaskGroup(of: Void.self) { group in
-        group.addTask { await coordinator.shutdown() }
-        group.addTask { try? await Task.sleep(for: .seconds(3)) }
-        await group.next()
-        group.cancelAll()
-      }
-      sender.reply(toApplicationShouldTerminate: true)
-    }
-    return .terminateLater
+    WayOut.atTheLatest(after: 1)
+    SoundDucker.shared.end()
+    if let coordinator { WayOut.leave(coordinator) }
+    return .terminateNow
   }
 }
 

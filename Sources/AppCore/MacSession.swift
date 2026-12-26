@@ -34,6 +34,14 @@ final class MacSession {
   }
 }
 
+public enum MacLock {
+  /// Whether the screen is locked right now.
+  public static var isLocked: Bool {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+  }
+}
+
 /// One lock per user data directory. The descriptor stays open until the process exits.
 public final class SingleInstance {
   private let descriptor: Int32
