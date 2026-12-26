@@ -100,6 +100,10 @@ actor TaskRunner {
   /// What the user said when their earlier tasks were last looked through, and those that came up.
   var recalledFor = ""
   var recalled: Set<UUID> = []
+  /// What was pressed since the last request, and on which screen. One thing alone shows what's behind it.
+  var pressed: [(element: AXElement, scene: AXSnapshot)] = []
+  /// The line about places that the model has already. It isn't told twice.
+  var placesTold: String?
 
   var isInputOpen: Bool
   var thinksAhead: Bool
@@ -129,6 +133,12 @@ actor TaskRunner {
   var repetition = RepetitionWatch()
   var approval: Approval?
   var declined: [String: Int] = [:]
+  /// It gave up, asked back or stopped too early and was sent on. Once is enough: after that it's taken at its word.
+  var hasBeenSentBack = false
+  /// The tabs it has opened, and everything it has done. As long as that's the same number it has only looked around.
+  var (openedDoors, actionsDone) = (Set<String>(), 0)
+  /// The user said no to the last step, and nothing has been done since.
+  var hasJustSaidNo = false
   /// Approvals that couldn't be used, because the control looked different afterwards.
   var lapsed: [String: Int] = [:]
   var lastAction: SurpriseRules.LastAction?
@@ -194,7 +204,8 @@ actor TaskRunner {
     self.environment = environment
     self.host = host
     finder = TargetFinder(environment)
-    elementList = ElementList(environment, task: brief.request)
+    elementList = ElementList(
+      environment, task: brief.request, isToBeRead: environment.taskSettings.engine == .local)
     episode = EpisodeWriter(
       recorder: environment.dependencies.recorder, encoder: environment.dependencies.encoder)
     let settings = environment.taskSettings

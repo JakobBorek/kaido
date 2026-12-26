@@ -71,21 +71,16 @@ struct ClaudeKeySection: View {
 struct LocalModelsSection: View {
   var downloads: ModelDownloads
   var settings: SettingsMirror
-  /// What's ticked. Nil until the user ticks something: then it's the recommended one.
+  /// What's ticked. Nil until the user ticks something: until then it's the recommended one, if that isn't here yet.
   @State private var ticked: Set<String>?
 
   private var missing: [LocalModelSpec] {
     downloads.models.filter { downloads.state(of: $0) == .notInstalled }
   }
-  private var hasAny: Bool {
-    downloads.models.contains {
-      ![.notInstalled, .unknown].contains(downloads.state(of: $0))
-    }
-  }
   private var picked: [LocalModelSpec] { missing.filter { isTicked($0) } }
 
   private func isTicked(_ model: LocalModelSpec) -> Bool {
-    ticked.map { $0.contains(model.id) } ?? (model.isDefault && !hasAny)
+    ticked.map { $0.contains(model.id) } ?? model.isDefault
   }
 
   var body: some View {
@@ -116,7 +111,7 @@ struct LocalModelsSection: View {
         }
       }
     } header: {
-      Text(hasAny ? "Models" : "Choose what to install")
+      Text(missing.isEmpty ? "Models" : "Choose what to install")
     } footer: {
       Explanation(
         "Still an experiment: it’s quick and private, but makes more mistakes than the large models. For anything long or important choose \(ChatGPTPlan.name) or Claude. After ten quiet minutes the memory is free again."
@@ -185,7 +180,13 @@ private struct ModelRow: View {
 
   private var facts: String {
     let memory = Int64(model.residentMegabytes) * 1_000_000
-    let size = ByteText.size(model.downloadBytes)
+    let missing = downloads.missingBytes(for: [model])
+    let isMostlyHere =
+      downloads.state(of: model) == .notInstalled && missing < model.downloadBytes / 2
+    let size =
+      isMostlyHere
+      ? "Only \(ByteText.size(missing)), the rest is already here"
+      : ByteText.size(model.downloadBytes)
     let needs = memory > 0 ? "\(size) · uses \(ByteText.size(memory)) of memory" : size
     return [model.about, needs].compactMap(\.self).joined(separator: "\n")
   }

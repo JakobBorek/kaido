@@ -52,7 +52,7 @@ public enum SettingsPane: String, Sendable, Hashable, CaseIterable, Identifiable
     case .voice:
       [
         "microphone", "speech", "spoken replies", "listen", "talk", "recognition", "hey kaido",
-        "words", "vocabulary", "music",
+        "words", "vocabulary", "music", "headphones", "airpods", "bluetooth",
       ]
     case .general:
       [

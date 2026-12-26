@@ -31,6 +31,8 @@ struct LoopTuning: Sendable {
   /// Takes about 50 ms. Generous, because the safety rules know nothing about such a button without it.
   var textRecognition = Duration.milliseconds(1000)
   var examples = Duration.milliseconds(60)
+  /// For the user's earlier tasks. They're looked up while the screen is being prepared, which takes about as long anyway.
+  var memory = Duration.milliseconds(250)
   /// How much longer than its nominal time a glide may take when the main thread is busy.
   var glideSlack = Duration.milliseconds(250)
   /// How long `stop` waits for something that ignores being cancelled.

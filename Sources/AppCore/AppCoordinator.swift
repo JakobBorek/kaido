@@ -187,6 +187,7 @@ public final class AppCoordinator {
         }
       }
     }
+    if let shortcut = registeredShortcut { state.shortcutName = hotkeys.displayName(for: shortcut) }
     if !settings.isLearningEnabled {
       if demonstrating { endDemonstration() }
       Task { [learning] in await learning.pause() }
@@ -201,6 +202,12 @@ public final class AppCoordinator {
   public func shortcut(at time: MonotonicTime = .now()) {
     // Closing the bar ends the dictation like ⌥D does. Nothing that was said gets lost.
     if state.isDictating { return finishDictation(hiding: true) }
+    // Over loud music nobody is heard. Whoever presses it then has something to say.
+    if state.isVisible, state.isOverMusic, state.isListening, !state.isMuted {
+      state.isOverMusic = false
+      Task { [voice = dependencies.voice] in await voice.listenClosely() }
+      return
+    }
     let settings = dependencies.settings.current
     let decision = ShortcutDecision.decide(
       blocked: !started || !interruptions.isEmpty, ready: ready, visible: state.isVisible,

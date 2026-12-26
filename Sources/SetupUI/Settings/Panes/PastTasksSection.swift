@@ -12,7 +12,7 @@ struct PastTasksSection: View {
     Section {
       Toggle(isOn: settings.binding(\.remembersTasks)) {
         Text("Remember earlier tasks")
-        Text("Come back to one weeks later, in other words or another language")
+        Text("Come back to one weeks later, and find things in your apps faster")
       }
       if let tasks, !tasks.isEmpty {
         SettingRow(Self.title(tasks.count), detail: Self.since(tasks)) {
@@ -21,7 +21,7 @@ struct PastTasksSection: View {
       }
     } footer: {
       Explanation(
-        "Stored on this Mac. A task is sent along with a request only when it has to do with what you’re saying. Passwords and codes are left out."
+        "Stored on this Mac: your tasks, and which buttons stood behind the tabs of an app. A task is sent along with a request only when it has to do with what you’re saying. Passwords and codes are left out."
       )
     }
     .task { tasks = await past.all() }

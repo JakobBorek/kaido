@@ -249,6 +249,7 @@ extension LoopTuning {
     tuning.snapshot = .seconds(6000)
     tuning.textRecognition = .seconds(6000)
     tuning.examples = .seconds(6000)
+    tuning.memory = .seconds(6000)
     // A minute here is over in 0.6 seconds, which a busy Mac can take to use an approval.
     tuning.approval = .seconds(6000)
     tuning.glideSlack = .seconds(6000)

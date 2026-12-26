@@ -10,7 +10,6 @@ extension TaskRunner {
     do {
       async let mind: Void = bringToMind()
       try await prepareModel()
-      await mind
       try await takeInputIfFree()
       guard machine.isCurrent(attempt) else { return }
       let screenReadyAt = await waitForScreen(attempt)
@@ -20,13 +19,16 @@ extension TaskRunner {
       let list = await elementList.current(for: picture.geometry)
       guard machine.isCurrent(attempt) else { return }
       noteSuspiciousText(in: list)
+      let places = await whereThingsAre(list?.snapshot)
 
       let keyframes = await motionPictures(for: picture.geometry)
       // Also from earlier tasks: "a bit more to the right" is a new one.
       let marks = await environment.overlay.marks()
+      await mind
       guard machine.isCurrent(attempt) else { return }
 
-      let userTurn = userTurn(picture: picture, list: list, keyframes: keyframes, marks: marks)
+      let userTurn = userTurn(
+        picture: picture, list: list, places: places, keyframes: keyframes, marks: marks)
       var next = conversation
       if !resumesReply { next.append(userTurn) }
       let advice = needsCompaction
@@ -47,6 +49,35 @@ extension TaskRunner {
       machine.giveUpAssembly(attempt: attempt)
       handle(error)
     }
+  }
+
+  /// Keeps what the last press has brought to light, and says what's behind the other tabs, as far as earlier tasks have seen it.
+  private func whereThingsAre(_ screen: AXSnapshot?) async -> String? {
+    defer { pressed = [] }
+    guard let screen else { return nil }
+    let app = AppPlaces.key(screen)
+    let past = dependencies.past
+    if pressed.count == 1, let (door, before) = pressed.first,
+      let names = AppPlaces.behind(door, before: before, after: screen),
+      openedDoors.insert(door.label).inserted,
+      dependencies.safety.scanForInjection(names + [door.label], task: request).isEmpty
+    {
+      await past.keep(names, behind: door.label, in: app)
+    }
+    let said = messages.filter { $0.role == .user }.map(\.text)
+    let words = (said.first == request ? said : [request] + said).suffix(2).joined(separator: " ")
+    // Where it has been in this task it has seen everything.
+    // Useful, but nothing the user should wait for.
+    let found = await clock.within(tuning.memory) { await past.places(in: app, about: words) } ?? []
+    let known = found.filter { !openedDoors.contains($0.name) }
+    let most = engine == .local ? 5 : 8
+    guard let line = AppPlaces.line(known, on: screen, most: most) else { return nil }
+    // A small model gets one page at a time. The others still have what they've been told.
+    guard engine != .local, line == placesTold else {
+      placesTold = line
+      return line
+    }
+    return nil
   }
 
   /// Gets everything a first request needs, all at the same time.
@@ -90,7 +121,7 @@ extension TaskRunner {
     let before = said.dropLast().last ?? earlier.last
     // A small model is easily led astray by something that only looks related.
     let limit = engine == .local ? 1 : 3
-    let past = await clock.within(tuning.examples) { [dependencies] in
+    let past = await clock.within(tuning.memory) { [dependencies] in
       await dependencies.past.recall(words, before: before, limit: limit)
     }
     for task in past ?? [] where recalled.insert(task.id).inserted {
@@ -226,7 +257,7 @@ extension TaskRunner {
   }
 
   private func userTurn(
-    picture: EncodedImage, list: ElementList.Prepared?,
+    picture: EncodedImage, list: ElementList.Prepared?, places: String?,
     keyframes: [(image: EncodedImage, note: String)], marks: [Annotation]
   ) -> UserTurn {
     var turn = UserTurn(results: draft.results)
@@ -252,7 +283,7 @@ extension TaskRunner {
     let writer = ContextWriter(
       isTeaching: isTeaching, display: displays.first { $0.id == picture.geometry.displayID },
       displays: displays, picture: picture.size, url: list?.snapshot.url, notes: notes,
-      marks: marks, geometry: picture.geometry, elements: list?.text)
+      marks: marks, geometry: picture.geometry, places: places, elements: list?.text)
     turn.content.append(.context(writer.text()))
     turn.content += keyframes.map { .image($0.image, note: $0.note) }
 

@@ -14,6 +14,8 @@ struct ContextWriter: Sendable {
   var marks: [Annotation] = []
   /// To say where the marks are, in the picture's pixels.
   var geometry: FrameGeometry?
+  /// What earlier tasks have found behind the tabs of this app.
+  var places: String?
   /// The compact element list. Nil when the app offers none.
   var elements: String?
 
@@ -40,6 +42,7 @@ struct ContextWriter: Sendable {
     }
     if !notes.isEmpty { lines.append("since your last reply:") }
     lines += notes.map { "- \($0)" }
+    if let places { lines.append(places) }
     if let elements, !elements.isEmpty {
       lines.append("elements (x,y is the centre):")
       lines.append(elements)

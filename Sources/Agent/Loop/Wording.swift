@@ -11,7 +11,11 @@ enum Wording {
     let words = normalized(text)
     if asksToAct(text) { return false }
     let start = droppingCourtesy(words)
-    if teachingOpenings.contains(where: { start.hasPrefix($0 + " ") }) { return true }
+    if teachingOpenings.contains(where: { start.hasPrefix($0 + " ") }) {
+      // "Where is the airport?" and "how do I get there by car?" are about the world, not about the app. The model decides then.
+      let isAboutTheWorld = worldly.contains { (start + " ").hasPrefix($0 + " ") }
+      if !isAboutTheWorld || controls.contains(where: { contains(words, $0) }) { return true }
+    }
     return teachingPhrases.contains { contains(words, $0) }
   }
 
@@ -195,6 +199,18 @@ enum Wording {
     return ownNames.contains(String(name))
   }
 
+  /// Whether there's a word in it that could send the app away. The model decides if it does.
+  static func mayBeAboutLeaving(_ text: String) -> Bool {
+    let words = normalized(text)
+    return !ownNames.isDisjoint(with: words.split(separator: " ").map(String.init))
+      || (quitVerbs + [
+        "leave", "go away", "get lost", "disappear", "bye", "goodbye", "good night", "see you",
+        "you're done", "that's all for today", "stop", "off", "beenden", "schließen", "geh weg",
+        "weg", "verschwinde", "hau ab", "tschüss", "ciao", "gute nacht", "bis morgen", "aus",
+        "schluss", "feierabend",
+      ]).contains { contains(words, $0) }
+  }
+
   private static let quitVerbs = [
     "quit", "close", "exit", "shut down", "turn off", "switch off", "kill", "terminate", "end",
     "beende",
@@ -287,6 +303,63 @@ enum Wording {
     ].contains { words == $0 || words.hasPrefix($0 + " ") }
   }
 
+  /// "The page count isn't visible on this screen."
+  static func saysItIsNotThere(_ said: String) -> Bool {
+    let words = normalized(said)
+    return [
+      "isn't visible", "is not visible", "aren't visible", "not visible", "can't see", "cannot see",
+      "don't see", "can't tell", "can't find", "couldn't find", "doesn't show", "isn't shown",
+      "not shown", "isn't on this screen", "isn't on the screen", "nothing on this screen",
+      "nothing on the screen", "nicht sichtbar", "nicht zu sehen", "nicht zu erkennen",
+      "nicht zu finden", "nicht sehen", "nicht finden", "nicht erkennen", "nicht angezeigt",
+      "nicht bestimmen", "sehe ich nicht", "finde ich nicht", "steht hier nicht",
+    ].contains { contains(words, $0) }
+      || words.contains("kein") && contains(words, "zu sehen")
+  }
+
+  /// "Do you mean 16 point?" Whoever can ask that knows it already. With an "or" it's a real choice.
+  static func asksWhetherUnderstood(_ question: String) -> Bool {
+    let words = normalized(question)
+    guard !contains(words, "or"), !contains(words, "oder") else { return false }
+    return [
+      "do you mean", "did you mean", "do you want me to", "would you like me to", "you mean",
+      "should i", "shall i", "meinst du", "soll ich", "möchtest du dass ich",
+      "willst du dass ich",
+    ].contains { words.hasPrefix($0 + " ") }
+  }
+
+  /// "Show me my shelf" is about the tab "My shelf" and nothing else. "How many pages does it have?" isn't only about the tab "Pages".
+  static func asksToOpen(_ label: String, in said: [String]) -> Bool {
+    let opening = [
+      "open", "show", "go to", "switch to", "take me", "bring up", "back to", "öffne", "öffnen",
+      "zeig", "zeige", "geh", "gehe", "wechsle", "wechsel", "auf",
+    ]
+    let parts = normalized(label).split(separator: " ").map(String.init).filter { $0.count > 2 }
+    return said.contains { sentence in
+      let text = normalized(sentence)
+      let words = text.split(separator: " ").map(String.init)
+      guard words.count <= 3 || opening.contains(where: { contains(text, $0) }) else {
+        return false
+      }
+      return parts.contains { part in
+        words.contains {
+          $0 == part || $0.count > 3 && (part.hasPrefix($0) || $0.hasPrefix(part))
+        }
+      }
+    }
+  }
+
+  /// "It isn't sent", "nichts gekauft": says that something was left undone.
+  static func saysNotDone(_ said: String) -> Bool {
+    let words = normalized(said)
+    return words.contains("n't")
+      || [
+        "not", "nothing", "no", "left", "cancelled", "canceled", "without", "nicht", "nichts",
+        "kein",
+        "keine", "gelassen", "abgebrochen", "ohne",
+      ].contains { contains(words, $0) }
+  }
+
   /// Whether what the app said last left something open for the user to decide.
   static func asksForDecision(_ said: String) -> Bool {
     if said.contains("?") { return true }
@@ -298,15 +371,47 @@ enum Wording {
     ].contains { contains(words, $0) }
   }
 
+  /// "Only write it", "don't send it yet", "ich will es erst lesen": clear words about sending, which hardly ever are the message itself.
+  static func saysNotToSend(_ request: String) -> Bool {
+    let words = normalized(request)
+    return [
+      "don't send it", "do not send it", "dont send it", "don't send yet", "don't send anything",
+      "without sending", "don't post it", "do not post it", "only write it", "just write it",
+      "only type it", "just type it", "send it myself", "read it first", "before it goes out",
+      "as a draft", "no sending", "nicht senden", "nicht schicken", "nicht abschicken",
+      "nicht absenden", "schick es nicht ab", "schick es noch nicht ab", "schick das nicht ab",
+      "schick sie nicht ab", "nur schreiben", "nur aufschreiben", "nur tippen",
+      "ich will es erst lesen", "ich möchte es erst lesen", "schicke ich selbst",
+      "schick ich selbst", "selbst abschicken", "bevor es rausgeht",
+    ].contains { contains(words, $0) } || words.hasSuffix("don't send")
+  }
+
+  /// A button that opens something to write in, as long as nothing is written yet.
+  static func opensAReply(_ label: String) -> Bool {
+    let words = normalized(label)
+    return [
+      "reply", "reply all", "reply to all", "forward", "comment", "add a comment",
+      "write a comment",
+      "antworten", "allen antworten", "weiterleiten", "kommentieren", "kommentar schreiben",
+      "répondre", "répondre à tous", "transférer", "commenter", "responder", "responder a todos",
+      "reenviar", "comentar", "rispondi", "rispondi a tutti", "inoltra", "commenta",
+    ].contains(words) || words.hasPrefix("reply to ")
+  }
+
+  /// Words that may be about sending, or a part of the message: "that I'm not yet done". Then the user looks at it first.
+  private static let mayHoldBack = [
+    "don't send", "do not send", "dont send", "not send", "don't post", "do not post", "draft",
+    "entwurf", "not yet", "noch nicht", "before you", "bevor du", "only write", "want to read it",
+    "nicht ab",
+  ]
+
   /// How many messages the user's words tell the app to send. "Don't send it yet", "write a draft", "tell me
   /// the time" and "read the last message" are none.
   static func messagesOrdered(in request: String) -> Int {
     let words = droppingCourtesy(normalized(request))
-    let refusals = [
-      "don't send", "do not send", "dont send", "without sending", "not send", "don't post",
-      "do not post", "draft", "nicht senden", "nicht schicken", "nicht abschicken", "entwurf",
-    ]
-    guard !refusals.contains(where: { contains(words, $0) }) else { return 0 }
+    guard !saysNotToSend(request), !mayHoldBack.contains(where: { contains(words, $0) }) else {
+      return 0
+    }
     let all = words.split(separator: " ").map(String.init)
     let isOrder = all.indices.contains { index in
       let next = all.indices.contains(index + 1) ? all[index + 1] : ""
@@ -315,7 +420,21 @@ enum Wording {
         "poste", "leite":
         return !["me", "us", "mir", "uns"].contains(next)
       case "tell": return !["me", "us", ""].contains(next)
+      // "Sag Leyla, dass …". What isn't a person is said to nobody: "sag mal", "sag was du siehst".
+      case "sag", "sage": return !next.isEmpty && !saidToNobody.contains(next)
+      // "Let Anna know", "gib ihr Bescheid", "richte Tom aus", "lass sie wissen": the second half comes after the name.
+      case "let": return isTold(next, before: "know", in: all[index...])
+      case "gib": return isTold(next, before: "bescheid", in: all[index...])
+      case "richte": return isTold(next, before: "aus", in: all[index...])
+      case "lass": return isTold(next, before: "wissen", in: all[index...])
       case "write": return next == "to" || next == "back"
+      // "Ask Ivan if they're free" is a message to Ivan.
+      case "ask", "frag", "frage":
+        let isVerb =
+          index == 0 || ["and", "then", "to", "please", "und", "dann"].contains(all[index - 1])
+        return isVerb
+          && !["", "me", "us", "for", "about", "yourself", "mich", "uns", "nach", "dich"].contains(
+            next)
       case "text", "message", "reply", "answer", "respond", "post", "email", "mail", "dm",
         "whatsapp":
         // Also nouns. They're orders where a verb goes: "and text Anna", not "read the text".
@@ -326,7 +445,58 @@ enum Wording {
       default: return false
       }
     }
-    guard isOrder else { return 0 }
+    return isOrder || asksToWrite(normalized(request)) ? count(in: words) : 0
+  }
+
+  private static let saidToNobody: Set = [
+    "mir", "uns", "mal", "bitte", "das", "dass", "es", "was", "wann", "wie", "wo", "wer", "warum",
+    "ob", "nichts", "etwas", "bescheid", "noch", "nochmal", "einfach", "ja", "nein", "hallo",
+    "stopp",
+    "wenn", "nur", "auch", "die",
+  ]
+
+  private static func isTold(_ who: String, before end: String, in words: ArraySlice<String>)
+    -> Bool
+  {
+    !["", "me", "us", "it", "that", "the", "go", "mir", "uns", "mich", "es", "das", end].contains(
+      who)
+      && words.dropFirst(2).prefix(3).contains(end)
+  }
+
+  /// "Kannst du Leyla schreiben, dass …": in a German question the verb comes after the name.
+  private static func asksToWrite(_ words: String) -> Bool {
+    words.contains(
+      #/^(?:(?:hey|okay|ok|äh|so|bitte|kaido) )*(?:kannst|könntest|magst|würdest|willst) du (?:(?:bitte|mal|kurz|schnell) )*(?!mir |uns |mich |das |es |was |etwas )(?:\S+ ){1,3}?(?:schreiben|sagen|fragen|antworten|ausrichten|bescheid geben)(?: |$)/#
+    )
+  }
+
+  /// The same for "invite Tom", "share this with Anna" and "lade Tom ein". "Share it with me" and "teil mir mit" are none.
+  static func sharesOrdered(in request: String) -> Int {
+    let words = droppingCourtesy(normalized(request))
+    let refusals = [
+      "don't share", "do not share", "dont share", "don't invite", "do not invite", "dont invite",
+      "without sharing", "without inviting", "nicht teilen", "nicht einladen", "nicht freigeben",
+    ]
+    guard !refusals.contains(where: { contains(words, $0) }) else { return 0 }
+    let all = words.split(separator: " ").map(String.init)
+    let isOrder = all.indices.contains { index in
+      let next = all.indices.contains(index + 1) ? all[index + 1] : ""
+      let isVerb =
+        index == 0 || ["and", "then", "to", "please", "und", "dann"].contains(all[index - 1])
+      guard isVerb, !["", "me", "us", "mir", "uns"].contains(next) else { return false }
+      switch all[index] {
+      case "invite": return true
+      case "share": return all.contains("with") && !contains(words, "with me")
+      case "teile", "teil": return all.contains("mit") && !contains(words, "mit mir")
+      case "lade", "lad": return all.last == "ein" || contains(words, "ein und")
+      default: return false
+      }
+    }
+    return isOrder ? count(in: words) : 0
+  }
+
+  /// One, or a few when several people were named.
+  private static func count(in words: String) -> Int {
     let several = ["and", "all", "everyone", "each", "both", "und", "alle", "beiden", "jedem"]
     return several.contains(where: { contains(words, $0) }) ? 5 : 1
   }
@@ -402,6 +572,23 @@ enum Wording {
     "onde está o", "onde está a", "onde encontro", "cómo hago", "cómo puedo", "cómo se",
     "dónde está el", "dónde está la", "comment faire", "comment je peux", "comment puis je",
     "où est le", "où est la", "où se trouve",
+  ]
+
+  private static let worldly = [
+    "where is the", "where's the", "where are the", "how do i get to", "how can i get to",
+    "how could i get to", "how do we get to", "how do you get to", "how do i get from",
+    "how do i get home", "how do i get there", "how can i get there", "how to get to", "wo ist der",
+    "wo ist die", "wo ist das", "onde fica", "onde está o", "onde está a", "dónde está el",
+    "dónde está la", "où est le", "où est la", "où se trouve",
+  ]
+
+  /// What an app is made of.
+  private static let controls = [
+    "button", "buttons", "setting", "settings", "preferences", "menu", "menus", "option",
+    "options", "icon", "tab", "switch", "toolbar", "sidebar", "field", "slider", "checkbox",
+    "control", "knopf", "taste", "schaltfläche", "einstellung", "einstellungen", "menü", "schalter",
+    "symbol", "feld", "reiter", "regler", "leiste", "botão", "opção", "definições", "configurações",
+    "botón", "menú", "opción", "ajustes", "bouton", "réglages",
   ]
 
   private static let teachingPhrases = [

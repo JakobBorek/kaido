@@ -58,6 +58,36 @@ private func key(_ name: String) -> AgentAction { .computer(.key(chord: name, co
   }
 }
 
+/// "Jetzt bezahlen" was pressed without asking: in German the verb comes last.
+@Test(arguments: [
+  ("Jetzt bezahlen", "purchase"), ("Mit PayPal bezahlen", "purchase"),
+  ("Zahlungspflichtig bestellen", "purchase"), ("Kostenpflichtig buchen", "purchase"),
+  ("Place your order", "purchase"), ("Complete purchase", "purchase"),
+  ("Foto löschen", "delete"), ("Unterhaltung löschen", "delete"), ("Konto entfernen", "delete"),
+  ("Jetzt senden", "send"), ("E-Mail abschicken", "send"), ("Beitrag posten", "post"),
+  ("Ordner freigeben", "share"), ("Zugriff gestatten", "permission"),
+  ("Nicht senden", "allow"), ("Suche löschen", "allow"), ("Filter entfernen", "allow"),
+  ("Bestellungen", "allow"), ("Zuletzt gesendet", "allow"), ("Zahlungsarten", "allow"),
+  ("Meine Bestellung verfolgen", "allow"),
+  ("Zahlen", "purchase"), ("Jetzt Zahlen", "purchase"), ("JETZT ZAHLEN", "purchase"),
+  ("Miete zahlen", "purchase"), ("Zahlen mit Karte", "purchase"), ("Jetzt spenden", "purchase"),
+  ("Zahlen formatieren", "allow"), ("Aktuelle Zahlen", "allow"), ("Meine Spenden", "allow"),
+  ("Offene Posten", "allow"), ("Posten hinzufügen", "allow"), ("Spenden löschen", "delete"),
+  ("Posten entfernen", "delete"),
+]) func theVerbMayComeLast(_ label: String, _ wanted: String) {
+  #expect(decision(.axPress("e1"), label) == wanted)
+}
+
+/// "Show me the trash" asked whether it may delete something.
+@Test func openingTheTrashThrowsNothingAway() {
+  for role in ["Row", "Cell", "Link", "DockItem"] {
+    #expect(decision(.axPress("e1"), "Trash", role: role) == "allow")
+  }
+  #expect(decision(.axPress("e1"), "Trash", role: "Button") == "delete")
+  #expect(decision(.axPress("e1"), "Empty Trash", role: "Link") == "delete")
+  #expect(decision(.axPress("e1"), "Delete", role: "Row") == "delete")
+}
+
 @Test func disguisedControlsAndShortcuts() {
   let press = AgentAction.axPress("e1")
   for label in ["Ѕеnd", "Send ➤", "ＳＥＮＤ", "S\u{200b}end", "✈️", "📤", "Forward invoice"] {

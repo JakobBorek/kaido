@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import WingsuitCore
 
@@ -23,7 +24,70 @@ public actor TaskMemory: TaskRemembering {
   private let isSecret: @Sendable (String) -> Bool
   private var meaning: Meaning?
   private var entries: [Entry]?
+  private var index = Index()
   private var recent: [UUID] = []
+  /// What was behind which door of which app.
+  private struct Place: Codable {
+    var names: [String]
+    var at: Date
+    /// What the door and each of the names are about.
+    var about: [Data]?
+  }
+  private var places: [String: [String: Place]]?
+  private var writing: Task<Void, Never>?
+  private var placesFile: URL { file.deletingLastPathComponent().appending(path: "places.json") }
+  static let (mostApps, mostDoors) = (200, 40)
+
+  /// Everything in a form that's searched in one go. Read out of the entries each time, three thousand tasks took 80 ms, and what comes
+  /// too late isn't there at all.
+  private struct Index {
+    /// The vectors one after the other, each of length 1, and which task each belongs to.
+    var vectors: [Float] = []
+    var owners: [(entry: Int, isAnswer: Bool)] = []
+    /// The words of each task, and in how many tasks each word is.
+    var names: [Set<String>] = []
+    var counts: [String: Int] = [:]
+
+    init(_ entries: [Entry] = []) { for entry in entries { add(entry) } }
+
+    mutating func add(_ entry: Entry) {
+      for (part, about) in entry.about.enumerated() where about.count == Meaning.dimension {
+        vectors += TaskMemory.unpacked(about)
+        owners.append((names.count, part > 0))
+      }
+      let words = TaskMemory.names(entry.task.request).union(TaskMemory.names(entry.task.answer))
+      names.append(words)
+      for word in words { counts[word, default: 0] += 1 }
+    }
+
+    /// For each task, how close its request or its answer is to a sentence.
+    func likeness(to vector: [Float], less: Float = 0) -> [Float] {
+      var products = [Float](repeating: 0, count: owners.count)
+      if !owners.isEmpty {
+        vDSP_mmul(
+          vectors, 1, vector, 1, &products, 1, vDSP_Length(owners.count), 1,
+          vDSP_Length(Meaning.dimension))
+      }
+      var result = [Float](repeating: 0, count: names.count)
+      for (product, owner) in zip(products, owners) {
+        result[owner.entry] = max(result[owner.entry], product - less - (owner.isAnswer ? 0.03 : 0))
+      }
+      return result
+    }
+
+    /// 0 to 1 for each task: how many of the words it shares, where a word that's in few tasks counts most. "Keller" says more than
+    /// "send".
+    func rarity(of wanted: Set<String>) -> [Float] {
+      let known = wanted.compactMap { word in
+        counts[word].map { (word, log(1 + Float(names.count) / Float($0))) }
+      }
+      guard !known.isEmpty else { return [Float](repeating: 0, count: names.count) }
+      let most = max(log(1 + Float(names.count)), 1)
+      return names.map { words in
+        min(1, known.reduce(0) { $0 + (words.contains($1.0) ? $1.1 : 0) } / most)
+      }
+    }
+  }
 
   public init(
     file: URL, meaning: URL?, isOn: @escaping @Sendable () -> Bool = { true },
@@ -52,7 +116,7 @@ public actor TaskMemory: TaskRemembering {
     let lines = (try? Data(contentsOf: file))?.split(separator: UInt8(ascii: "\n")) ?? []
     // A line that was cut off by a crash is left out, the others stay.
     let all = lines.compactMap { try? decoder.decode(Entry.self, from: $0) }
-    entries = all
+    (entries, index) = (all, Index(all))
     return all
   }
 
@@ -66,11 +130,13 @@ public actor TaskMemory: TaskRemembering {
     recent = (recent + [task.id]).suffix(Self.running)
     let entry = Entry(task: task, about: about(task))
     all.append(entry)
-    entries = all
     if all.count > Self.limit {
-      entries = all.suffix(Self.limit * 9 / 10)
+      all = all.suffix(Self.limit * 9 / 10)
+      (entries, index) = (all, Index(all))
       return write()
     }
+    entries = all
+    index.add(entry)
     guard let line = try? JSONEncoder().encode(entry), let handle = try? open() else { return }
     defer { try? handle.close() }
     _ = try? handle.seekToEnd()
@@ -100,7 +166,14 @@ public actor TaskMemory: TaskRemembering {
       guard let line = try? encoder.encode(entry) else { continue }
       data += line + Data("\n".utf8)
     }
+    replace(file, with: data)
+  }
+
+  private func replace(_ file: URL, with data: Data) {
     let new = file.appendingPathExtension("new")
+    try? FileManager.default.createDirectory(
+      at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
     guard (try? data.write(to: new, options: .atomic)) != nil else { return }
     try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: new.path)
     _ = try? FileManager.default.replaceItemAt(file, withItemAt: new)
@@ -110,62 +183,116 @@ public actor TaskMemory: TaskRemembering {
 
   public func forget(_ tasks: Set<UUID>?) {
     guard let tasks else {
-      entries = []
+      (entries, index, places) = ([], Index(), [:])
       try? FileManager.default.removeItem(at: file)
+      try? FileManager.default.removeItem(at: placesFile)
       return
     }
-    entries = load().filter { !tasks.contains($0.task.id) }
+    let left = load().filter { !tasks.contains($0.task.id) }
+    (entries, index) = (left, Index(left))
     write()
+  }
+
+  // MARK: Where things are
+
+  private func loadPlaces() -> [String: [String: Place]] {
+    if let places { return places }
+    let all =
+      (try? Data(contentsOf: placesFile)).flatMap {
+        try? JSONDecoder().decode([String: [String: Place]].self, from: $0)
+      } ?? [:]
+    places = all
+    return all
+  }
+
+  // Async like in the protocol. Otherwise a direct call takes the empty one that's there for whoever keeps no places.
+  public func keep(_ names: [String], behind door: String, in app: String) async {
+    guard isOn(), !names.isEmpty, !(names + [door]).contains(where: isSecret) else { return }
+    var all = loadPlaces()
+    let old = all[app]?[door]
+    let isNews = old?.names != names
+    all[app, default: [:]][door] = Place(names: names, at: Date(), about: isNews ? nil : old?.about)
+    if let doors = all[app], doors.count > Self.mostDoors,
+      let oldest = doors.min(by: { $0.value.at < $1.value.at })
+    {
+      all[app]?[oldest.key] = nil
+    }
+    if all.count > Self.mostApps {
+      let last = all.mapValues { $0.values.map(\.at).max() ?? .distantPast }
+      if let oldest = last.min(by: { $0.value < $1.value }) { all[oldest.key] = nil }
+    }
+    places = all
+    guard isNews else { return }
+    // Takes up to a tenth of a second. The next request is on its way right now and doesn't wait for it.
+    writing?.cancel()
+    writing = Task { [weak self] in
+      guard (try? await Task.sleep(for: .milliseconds(600))) != nil else { return }
+      await self?.finishPlaces()
+    }
+  }
+
+  /// Works out what the new ones are about, and writes all of it down.
+  func finishPlaces() {
+    writing?.cancel()
+    writing = nil
+    guard isOn(), var all = places, !all.isEmpty else { return }
+    if let meaning = reader() {
+      for (app, doors) in all {
+        for (door, place) in doors where place.about == nil {
+          all[app]?[door]?.about = ([door] + place.names).map { Self.packed(meaning.vector($0)) }
+        }
+      }
+    }
+    places = all
+    guard let data = try? JSONEncoder().encode(all) else { return }
+    replace(placesFile, with: data)
+  }
+
+  /// "The clock makes me nervous" is closest to "Timer". The right one of twelve tabs is first in 62 of 100 cases and among the first five in 94,
+  /// going by the one name that fits best.
+  public func places(in app: String, about words: String) async -> [AppPlaces.Door] {
+    guard isOn(), let doors = loadPlaces()[app] else { return [] }
+    let sorted = doors.sorted { $0.key < $1.key }
+    let all = sorted.map { AppPlaces.Door(name: $0.key, behind: $0.value.names) }
+    guard !words.isEmpty, let reader = reader() else { return all }
+    let wish = reader.vector(String(words.suffix(300)))
+    let scores = sorted.map { _, place in
+      (place.about ?? []).map { vDSP.dot(Self.unpacked($0), wish) }.max() ?? 0
+    }
+    return all.indices.sorted { (scores[$0], $1) > (scores[$1], $0) }.map { all[$0] }
   }
 
   // MARK: Remembering
 
   public func recall(_ words: String, before: String?, limit: Int) -> [PastTask] {
     guard isOn(), limit > 0 else { return [] }
-    let all = load().filter { !recent.contains($0.task.id) }
-    guard !all.isEmpty else { return [] }
+    let all = load()
+    // Those are in every request anyway.
+    let isRecent = { (entry: Entry) in self.recent.contains(entry.task.id) }
     if let time = PastTime.asked(words) {
-      let then = all.filter { time.contains($0.task.at) }.map(\.task)
+      let then = all.filter { time.contains($0.task.at) && !isRecent($0) }.map(\.task)
       if !then.isEmpty { return Array(then.suffix(max(limit, 8)).reversed()) }
     }
     let names = Self.names(words)
     // "Open Mail" and "go back" don't bring anything to mind.
-    guard !names.isEmpty else { return [] }
-    let shared = Self.rarity(of: names, in: all)
-    let now = reader()?.vector(words)
-    // Where the conversation was heading. It counts a little less than what's being said.
-    let heading = before.flatMap { reader()?.vector("\($0.suffix(300)). \(words)") }
-    var found: [(task: PastTask, score: Float)] = []
-    for (entry, words) in zip(all, shared) {
-      let about =
-        entry.about.enumerated().map { index, vector in
-          max(
-            now.map { Self.likeness($0, vector) } ?? 0,
-            (heading.map { Self.likeness($0, vector) } ?? 0) - 0.05) - (index == 0 ? 0 : 0.03)
-        }.max() ?? 0
-      // Without the model for meaning only the words are left.
-      let score = about + words * (now == nil ? 1 : 0.2)
-      if score >= Self.related { found.append((entry.task, score)) }
+    guard !all.isEmpty, !names.isEmpty else { return [] }
+    var scores = index.rarity(of: names)
+    if let reader = reader() {
+      let now = index.likeness(to: reader.vector(words))
+      // Where the conversation was heading. It counts a little less than what's being said.
+      let heading = before.map {
+        index.likeness(to: reader.vector("\($0.suffix(300)). \(words)"), less: 0.05)
+      }
+      for entry in scores.indices {
+        scores[entry] = max(now[entry], heading?[entry] ?? 0) + 0.2 * scores[entry]
+      }
     }
-    guard let best = found.map(\.score).max() else { return [] }
-    return found.filter { $0.score >= best - 0.1 }
-      .sorted { ($0.score, $0.task.at) > ($1.score, $1.task.at) }
-      .prefix(limit).map(\.task)
-  }
-
-  /// 0 to 1 for each task: how many of the words it shares, where a word that's in few tasks counts most. "Keller" says more than
-  /// "send".
-  private static func rarity(of names: Set<String>, in all: [Entry]) -> [Float] {
-    let texts = all.map { Self.names($0.task.request).union(Self.names($0.task.answer)) }
-    var weights: [String: Float] = [:]
-    for name in names {
-      let count = texts.count { $0.contains(name) }
-      weights[name] = count == 0 ? 0 : log(1 + Float(all.count) / Float(count))
-    }
-    let most = log(1 + Float(all.count))
-    return texts.map { text in
-      min(1, names.reduce(0) { $0 + (text.contains($1) ? weights[$1] ?? 0 : 0) } / max(most, 1))
-    }
+    // Without the model for meaning only the words are left.
+    let found = zip(all, scores).filter { $0.1 >= Self.related && !isRecent($0.0) }
+    guard let best = found.map(\.1).max() else { return [] }
+    return found.filter { $0.1 >= best - 0.1 }
+      .sorted { ($0.1, $0.0.task.at) > ($1.1, $1.0.task.at) }
+      .prefix(limit).map(\.0.task)
   }
 
   static func names(_ text: String) -> Set<String> {
@@ -193,16 +320,10 @@ public actor TaskMemory: TaskRemembering {
     return Data(vector.map { UInt8(bitPattern: Int8(($0 / most * 127).rounded())) })
   }
 
-  static func likeness(_ vector: [Float], _ packed: Data) -> Float {
-    guard packed.count == vector.count else { return 0 }
-    return packed.withUnsafeBytes { bytes in
-      var (product, length) = (Float(0), Float(0))
-      for (number, byte) in zip(vector, bytes) {
-        let other = Float(Int8(bitPattern: byte))
-        product += number * other
-        length += other * other
-      }
-      return length > 0 ? product / length.squareRoot() : 0
-    }
+  /// With length 1, so the likeness of two is their product.
+  static func unpacked(_ packed: Data) -> [Float] {
+    let bytes = packed.map { Float(Int8(bitPattern: $0)) }
+    let length = vDSP.sumOfSquares(bytes).squareRoot()
+    return length > 0 ? vDSP.divide(bytes, length) : bytes
   }
 }

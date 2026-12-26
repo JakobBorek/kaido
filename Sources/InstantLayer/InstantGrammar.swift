@@ -74,6 +74,7 @@ struct InstantGrammar: Sendable {
     let essential = texts.filter { !Self.articles.contains($0) }
     if let fixed = Self.phrases[essential.joined(separator: " ")] { return fixed }
     if let volume = VolumeGrammar.command(essential) { return volume }
+    if let volume = VolumeGrammar.command(about: essential, isPlaying: canSeek) { return volume }
     if let (range, app) = MediaGrammar.search(texts) {
       return .media(.search(sentence.text(of: words[range]), app: app))
     }

@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       onboarding: { [weak self] in self?.showSetup() },
       settings: { [weak self] in self?.setup.settings.show() },
       history: { [weak self] in self?.chat?.openHistory($0) })
+    windows.hasModelHere = { [weak self] in self?.localModels?.installer.hasAny ?? false }
     self.windows = windows
     let parts = dependencies(reviews: windows.reviewPresenter)
     (events, usage, log, safety) = (parts.events, parts.usage, parts.log, parts.safety)
@@ -163,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     services.plan = chatGPT
     services.speechEngines = [parakeet, SystemSpeechEngine()]
-    services.voiceLearning = VoiceTeacher(own: ownVoice)
+    services.voiceLearning = VoiceTeacher(own: ownVoice, settings: settings)
     if UpdateFeed.isOn { services.updater = Updater() }
     services.styleLearner = styleReader
     services.events = events

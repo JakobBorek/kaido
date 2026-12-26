@@ -4,16 +4,19 @@
 
     needs mlx-lm. ROUNDS (2): how often each example is seen. RATE (2e-4). SPACE (1600): words in one step, less when memory is short.
     MINUTES: stops after that long, and saves. RANK (16). LAYERS (all): only the last so many learn, and nothing has to be worked out back
-    to the ones before. MIND=1 saves memory for time. FROM: goes on with an earlier OUT_FOLDER.
+    to the ones before. MIND=1 saves memory for time. FROM: starts with what an earlier OUT_FOLDER has learned.
+
+    It saves itself every five minutes and when it's asked to stop (kill -TERM), and the same command goes on at that step.
+    Never pause it with kill -STOP: afterwards the graphics chip has let go of its memory, and it crashes.
 
 What comes out is an add-on of a few dozen MB, not a new model. Two things make it fit into 16 GB: the memory layers read a page at once
 (at_once.py), and only the words of the answer are worked out to the end, some 20 of the 400, each of which has 248,320 candidates.
 """
-import json, math, os, random, sys, time
+import hashlib, json, math, os, random, signal, sys, time
 import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim
-from mlx.utils import tree_flatten, tree_map
+from mlx.utils import tree_flatten, tree_map, tree_unflatten
 import mlx_lm.models.qwen3_5 as family
 from mlx_lm import load
 from mlx_lm.tuner.trainer import grad_checkpoint
@@ -88,7 +91,11 @@ def main():
     mx.random.seed(5); mx.set_cache_limit(1 << 30)
     model, tokenizer = load(folder); model.freeze()
     config = {"fine_tune_type": "lora", "num_layers": setting("LAYERS", len(model.layers)), "lora_parameters": {"keys": KEYS, "rank": rank, "scale": 2.0, "dropout": 0.0}}
-    if before := os.environ.get("FROM"): load_adapters(model, before)
+    # What this run is about. Only the same run can be gone on with.
+    about = [folder, rounds, rate, space, rank, config["num_layers"], os.environ.get("FROM"), hashlib.sha256(open(f"{data}/train.jsonl", "rb").read()).hexdigest()]
+    try: done = json.load(open(f"{out}/progress.json")); done = done["step"] if done["about"] == about else 0
+    except (OSError, ValueError, KeyError): done = 0
+    if before := out if done else os.environ.get("FROM"): load_adapters(model, before)
     else: linear_to_lora_layers(model, config["num_layers"], config["lora_parameters"])
     model.train()
     if os.environ.get("MIND"): grad_checkpoint(model.layers[0])
@@ -99,23 +106,34 @@ def main():
     speed = optim.join_schedules([optim.linear_schedule(rate / 20, rate, warm), optim.cosine_decay(rate, max(1, len(plan) - warm), rate / 20)], [warm])
     # Without the correction, which is off in MLX, the first steps are three times as large as they should be, and nothing is learned.
     learner = optim.AdamW(learning_rate=speed, weight_decay=0.01, bias_correction=True); step = nn.value_and_grad(model, loss)
+    if done: learner.state = tree_unflatten(list(mx.load(f"{out}/learner.safetensors").items()))
     size = sum(v.size for _, v in tree_flatten(model.trainable_parameters()))
-    print(f"{len(train)} examples, {len(plan)} steps, {size / 1e6:.1f} million numbers to learn, ready after {time.time() - begin:.0f}s", flush=True)
-    def save():
-        os.makedirs(out, exist_ok=True); json.dump(config, open(f"{out}/adapter_config.json", "w"), indent=1)
-        mx.save_safetensors(f"{out}/adapters.safetensors", dict(tree_flatten(model.trainable_parameters())))
-    begin = shown = time.time(); some, words, seen = [], 0, 0; every = setting("SHOW", max(1, len(plan) // 25))
+    print(f"{len(train)} examples, {len(plan)} steps, {size / 1e6:.1f} million numbers to learn, ready after {time.time() - begin:.0f}s" + (f", goes on after step {done}" if done else ""), flush=True)
+    def save(step):
+        """Each file is complete or the old one, also when the power goes in the middle, and the step is written last."""
+        os.makedirs(out, exist_ok=True)
+        with open(f"{out}/adapter_config.json", "w") as f: json.dump(config, f, indent=1)
+        for name, tree in (("adapters", model.trainable_parameters()), ("learner", learner.state)):
+            mx.save_safetensors(f"{out}/new.safetensors", dict(tree_flatten(tree))); os.replace(f"{out}/new.safetensors", f"{out}/{name}.safetensors")
+        with open(f"{out}/new.json", "w") as f: json.dump({"step": step, "about": about}, f)
+        os.replace(f"{out}/new.json", f"{out}/progress.json")
+    asked = []; signal.signal(signal.SIGTERM, lambda *_: asked.append(True))
+    begin = shown = saved = time.time(); some, words, seen = [], 0, 0; every = setting("SHOW", max(1, len(plan) // 25))
     for n, group in enumerate(plan, 1):
+        if n <= done: continue
         batch = pack(train, group); value, grads = step(model, *batch); grads, _ = optim.clip_grad_norm(grads, 1.0)
         learner.update(model, grads); mx.eval(model.trainable_parameters(), learner.state, value)
         some.append(value.item()); words += batch[0].size; seen += len(group)
         if n % every == 0 or n == len(plan):
-            now = time.time(); left = (now - begin) / n * (len(plan) - n)
+            now = time.time(); left = (now - begin) / (n - done) * (len(plan) - n)
             print(f"step {n}/{len(plan)}  off by {sum(some) / len(some):.3f}  {words / (now - shown):.0f} words/s  {(now - begin) / seen:.2f}s an example  {mx.get_peak_memory() / 1e9:.1f} GB  {left / 60:.0f} min left", flush=True)
             shown, some, words = now, [], 0
-        if n % max(1, len(plan) // 4) == 0 and n < len(plan) and not os.environ.get("QUICK"): save(); print(f"   whole answers right: {exam(model, check, space):.0%}", flush=True); shown = time.time()
+        if n % max(1, len(plan) // 4) == 0 and n < len(plan) and not os.environ.get("QUICK"): save(n); print(f"   whole answers right: {exam(model, check, space):.0%}", flush=True); shown = time.time()
+        if asked: save(n); print(f"asked to stop, saved at step {n}", flush=True); sys.exit(75)
+        if time.time() - saved > 300: save(n); saved = time.time()
         if time.time() - begin > minutes * 60: print("time is up", flush=True); break
-    save()
+    else: n = len(plan)
+    save(n)
     if not os.environ.get("QUICK"): print(f"whole answers right at the end: {exam(model, check, space):.0%}, after {(time.time() - begin) / 60:.0f} min", flush=True)
 
 if __name__ == "__main__": main()

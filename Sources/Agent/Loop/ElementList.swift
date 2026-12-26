@@ -17,16 +17,21 @@ actor ElementList {
   private let clock: LoopClock
   private let tuning: LoopTuning
   private let task: String
+  private let options: AXCompactOptions
   private var prepared: Prepared?
   private var refreshing: Task<Prepared?, Never>?
 
-  init(_ environment: LoopEnvironment, task: String) {
+  /// `isToBeRead`: the model gets no picture with it, so the texts have to be whole.
+  init(_ environment: LoopEnvironment, task: String, isToBeRead: Bool) {
     accessibility = environment.dependencies.accessibility
     compactor = environment.dependencies.compactor
     safety = environment.dependencies.safety
     clock = environment.clock
     tuning = environment.tuning
     self.task = task
+    options =
+      isToBeRead
+      ? .toRead(maxTokens: tuning.elementTokens) : AXCompactOptions(maxTokens: tuning.elementTokens)
   }
 
   /// The list as of now. Answers from memory when nothing has changed since it was prepared.
@@ -60,7 +65,7 @@ actor ElementList {
       return prepared
     }
     let text = compactor.compact(
-      snapshot, geometry: geometry, options: AXCompactOptions(maxTokens: tuning.elementTokens))
+      snapshot, geometry: geometry, options: options)
     var texts = snapshot.elements.flatMap { [$0.label, $0.value ?? "", $0.placeholder ?? ""] }
     texts.append(snapshot.windowTitle ?? "")
     let findings = safety.scanForInjection(texts.filter { !$0.isEmpty }, task: task)

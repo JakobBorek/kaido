@@ -131,6 +131,10 @@ struct SourceState {
       if let progress = model.downloads.activeProgress, !isReady {
         detail =
           "Downloading, \(progress.fraction.formatted(.percent.precision(.fractionLength(0))))"
+      } else if isReady, let chosen, let better = model.downloads.better(than: chosen) {
+        let size = ByteText.size(model.downloads.missingBytes(for: [better]))
+        detail =
+          "\(chosen.displayName). \(better.displayName) knows its way better, only \(size) more"
       } else if isReady, let chosen {
         detail = "\(chosen.displayName). Free, private, works offline"
       } else {

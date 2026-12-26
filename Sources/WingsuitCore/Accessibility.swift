@@ -242,10 +242,18 @@ public struct AXCompactOptions: Sendable, Hashable {
   /// Rough size limit. Four characters are counted as one token.
   public var maxTokens: Int
   public var maxLabelLength: Int
+  /// For what can only be read. More than for labels when the reader has no picture to read it from.
+  public var maxTextLength: Int
 
-  public init(maxTokens: Int = 1500, maxLabelLength: Int = 80) {
+  public init(maxTokens: Int = 1500, maxLabelLength: Int = 80, maxTextLength: Int? = nil) {
     self.maxTokens = maxTokens
     self.maxLabelLength = maxLabelLength
+    self.maxTextLength = maxTextLength ?? maxLabelLength
+  }
+
+  /// For a small model that gets names in place of a picture: a message in a chat or a paragraph isn't cut off after its first line.
+  public static func toRead(maxTokens: Int) -> AXCompactOptions {
+    AXCompactOptions(maxTokens: maxTokens, maxTextLength: 320)
   }
 }
 

@@ -33,8 +33,9 @@ struct PromptTests {
   }
 
   @Test func promptsAreShortAndClean() {
-    // About 1,400 tokens. It's cached, but the model still has to keep all of it in mind.
-    #expect(Prompts.agent.count < 7_300)
+    // About 1,500 tokens. It's cached, but the model still has to keep all of it in mind. What's new in it has to earn its place: looking
+    // behind the next tab before asking took random tasks from 21 to 27 of 30 (research/tune/whole.py, EXAM=random).
+    #expect(Prompts.agent.count < 7_800)
     #expect(Prompts.assistant.count < 1_000)
     for prompt in [Prompts.agent, Prompts.assistant, Prompts.compaction, Prompts.afterRefusal] {
       #expect(!prompt.contains("\\"))

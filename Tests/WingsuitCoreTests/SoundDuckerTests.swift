@@ -8,6 +8,9 @@ import Testing
 private final class Slider: Sendable {
   let level: Mutex<Float>
   let remembered = Mutex<Float?>(nil)
+  /// What's plugged in now, and the level of what was before.
+  let place = Mutex<UInt32>(1)
+  let left = Mutex<[UInt32: Float]>([:])
   let ducker: SoundDucker
 
   init(_ start: Float) {
@@ -17,7 +20,9 @@ private final class Slider: Sendable {
       volume: { box.slider?.level.withLock { $0 } },
       write: { new in box.slider?.level.withLock { $0 = new } },
       remember: { new in box.slider?.remembered.withLock { $0 = new } },
-      gain: { pow(10, -63.5 * (1 - $0) / 20) })
+      gain: { pow(10, -63.5 * (1 - $0) / 20) },
+      place: { box.slider?.place.withLock { $0 } ?? 0 },
+      restore: { level, place in box.slider?.left.withLock { $0[place] = level } })
     box.set(self)
   }
   var now: Float { level.withLock { $0 } }
@@ -69,6 +74,57 @@ private final class Slider: Sendable {
       #expect(slider.ducker.isLow)
     }
     await wait("back") { abs(slider.now - 0.8) < 0.005 }
+  }
+
+  /// It takes half a second to come back, and that's when somebody reaches for the key.
+  @Test func theUsersHandWinsOnTheWayBackToo() async {
+    let slider = Slider(1)
+    slider.ducker.lower(for: .milliseconds(10))
+    await wait("on its way") { slider.now > 0.4 && slider.now < 0.9 }
+    slider.level.withLock { $0 = 0.2 }
+    let turned = slider.ducker.timesTurned
+    try? await Task.sleep(for: .milliseconds(700))
+    #expect(slider.now == 0.2 && slider.ducker.timesTurned >= turned)
+    #expect(slider.remembered.withLock { $0 } == nil, "nothing is left to repair")
+  }
+
+  @Test func aFinishedSentenceIsEnough() async {
+    let slider = Slider(0.9)
+    slider.ducker.lower(for: .seconds(30))
+    #expect(slider.ducker.isLow && !slider.ducker.drownsAVoice)
+    slider.ducker.finish()
+    await wait("back, long before the time is up") { abs(slider.now - 0.9) < 0.005 }
+    #expect(slider.ducker.drownsAVoice)
+  }
+
+  @Test func lettingGoWaitsForSomebodyWhoSpeaks() async {
+    let slider = Slider(0.9)
+    slider.ducker.beginListening()
+    slider.ducker.lower(for: .milliseconds(300))
+    let low = slider.now
+    slider.ducker.letGo()
+    try? await Task.sleep(for: .milliseconds(120))
+    #expect(slider.now == low, "not in the middle of a sentence")
+    await wait("all the way up") { abs(slider.now - 0.9) < 0.005 }
+  }
+
+  /// "Switch to my headphones", said over loud music: the loudspeakers aren't left quiet, and the headphones keep their own level.
+  @Test func headphonesInTheMiddleOfIt() async {
+    let slider = Slider(0.9)
+    slider.ducker.beginListening()
+    slider.ducker.lower(for: .milliseconds(80))
+    #expect(slider.now < 0.4)
+    slider.place.withLock { $0 = 2 }
+    slider.level.withLock { $0 = 0.55 }
+    let turned = slider.ducker.timesTurned
+    #expect(slider.left.withLock { $0 } == [1: 0.9])
+    #expect(turned == 0, "nobody has touched the volume")
+    try? await Task.sleep(for: .milliseconds(900))
+    #expect(slider.now == 0.55 && !slider.ducker.isLow)
+    #expect(slider.remembered.withLock { $0 } == nil, "nothing is left to repair")
+    slider.ducker.endListening()
+    slider.ducker.end()
+    #expect(slider.now == 0.55 && slider.left.withLock { $0 } == [1: 0.9])
   }
 
   @Test func theUsersOwnHandWins() async {

@@ -39,19 +39,26 @@ final class ModelDownloads {
 
   func state(of model: LocalModelSpec) -> State { states[model.id] ?? .unknown }
 
-  /// The model a setting refers to. Nil means the recommended one.
+  /// The model a setting refers to. Nil means the recommended one. One that's here goes before one that would have to be loaded first,
+  /// because that's the one that answers.
   func model(id: String?) -> LocalModelSpec? {
-    models.first { $0.id == id } ?? models.first
+    current(chosen: id) ?? models.first { $0.id == id } ?? models.first
   }
 
-  func isInstalled(_ id: String?) -> Bool {
-    model(id: id).map { state(of: $0) == .installed } ?? false
-  }
+  func isInstalled(_ id: String?) -> Bool { current(chosen: id) != nil }
 
   /// The one that works when there's more than one: what the user chose, as long as it's here.
   func current(chosen id: String?) -> LocalModelSpec? {
     let here = models.filter { state(of: $0) == .installed }
     return here.first { $0.id == id } ?? here.first
+  }
+
+  /// The recommended one, when it isn't here yet and most of it is: then it's a matter of seconds.
+  func better(than model: LocalModelSpec) -> LocalModelSpec? {
+    guard let best = models.first(where: \.isDefault), best.id != model.id,
+      state(of: best) == .notInstalled, missingBytes(for: [best]) < best.downloadBytes / 10
+    else { return nil }
+    return best
   }
 
   /// What has to be loaded for all of these together. A file that two of them share counts once, one that's here already not at all.

@@ -16,12 +16,18 @@ public enum OutputVolume {
     return volume
   }
 
-  public static func set(_ level: Float) throws {
+  public static func set(_ level: Float) throws { try set(level, on: device()) }
+
+  /// Also for one the Mac doesn't play through any more.
+  public static func set(_ level: Float, on device: AudioDeviceID) throws {
     var address = property(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
     var volume = Float32(min(1, max(0, level)))
     let size = UInt32(MemoryLayout<Float32>.size)
-    try check(AudioObjectSetPropertyData(try device(), &address, 0, nil, size, &volume))
+    try check(AudioObjectSetPropertyData(device, &address, 0, nil, size, &volume))
   }
+
+  /// What the Mac plays through at the moment. 0 for nothing.
+  public static var place: AudioDeviceID { (try? device()) ?? 0 }
 
   public static func setMuted(_ isMuted: Bool) throws {
     var address = property(kAudioDevicePropertyMute)
@@ -60,14 +66,21 @@ public enum OutputVolume {
       // 'hdpn'
       return source != 0x6864_706E
     }
-    address.mSelector = kAudioDevicePropertyTransportType
-    address.mScope = kAudioObjectPropertyScopeGlobal
+    return !isWireless
+  }
+
+  /// Headphones and loudspeakers over Bluetooth.
+  public static var isWireless: Bool {
+    guard let device = try? device() else { return false }
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyTransportType, mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
     var transport: UInt32 = 0
-    size = UInt32(MemoryLayout<UInt32>.size)
+    var size = UInt32(MemoryLayout<UInt32>.size)
     guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else {
-      return true
+      return false
     }
-    return ![kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
+    return [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
       .contains(transport)
   }
 
@@ -95,8 +108,8 @@ public enum OutputVolume {
   }
 }
 
-/// Turns other sound down for the user: never much louder than a voice while the app listens, and far below it while they
-/// speak. A shout over a loud song shouldn't be needed.
+/// Turns other sound down for the user: never much louder than a voice while they're talking with the app, and far below it while
+/// they speak. A shout over a loud song shouldn't be needed. The rest of the time the volume is theirs.
 public final class SoundDucker: Sendable {
   public static let shared = SoundDucker()
   public static let key = "volumeBeforeDucking"
@@ -104,15 +117,20 @@ public final class SoundDucker: Sendable {
   private struct State {
     /// The user's own level, and the one it was changed to.
     var changed: (from: Float, to: Float)?
+    /// Where it was changed.
+    var place: AudioDeviceID = 0
     var isListening = false
     var isLow = false
     var ending: Task<Void, Never>?
+    var timesTurned = 0
   }
   private let state = Mutex(State())
   private let volume: @Sendable () -> Float?
   private let write: @Sendable (Float) -> Void
   private let remember: @Sendable (Float?) -> Void
   private let gain: @Sendable (Float) -> Float
+  private let place: @Sendable () -> AudioDeviceID
+  private let restore: @Sendable (Float, AudioDeviceID) -> Void
 
   /// On a Mac's loudspeakers a song at this level reaches the microphone about as loud as the person in front of it.
   static let likeAVoice: Float = 0.02
@@ -125,15 +143,37 @@ public final class SoundDucker: Sendable {
     remember: @escaping @Sendable (Float?) -> Void = {
       UserDefaults.standard.set($0, forKey: SoundDucker.key)
     },
-    gain: @escaping @Sendable (Float) -> Float = { OutputVolume.gain(at: $0) }
+    gain: @escaping @Sendable (Float) -> Float = { OutputVolume.gain(at: $0) },
+    place: @escaping @Sendable () -> AudioDeviceID = { OutputVolume.place },
+    restore: @escaping @Sendable (Float, AudioDeviceID) -> Void = {
+      try? OutputVolume.set($0, on: $1)
+    }
   ) {
     (self.volume, self.write, self.remember, self.gain) = (volume, write, remember, gain)
+    (self.place, self.restore) = (place, restore)
   }
 
   /// The user is speaking, as far as anybody can tell, and it's down.
   public var isLow: Bool { state.withLock { $0.isLow } }
 
-  /// The app listens while something plays.
+  /// Counts up each time the user sets the volume, by word or by hand. From then on it's as they want it.
+  public var timesTurned: Int {
+    state.withLock { state in
+      leaveBehind(&state)
+      if let changed = state.changed, let now = volume(), abs(now - changed.to) >= 0.035 {
+        state.ending?.cancel()
+        state.changed = nil
+        state.timesTurned += 1
+        remember(nil)
+      }
+      return state.timesTurned
+    }
+  }
+
+  /// Whether the sound is so loud right now that nobody is heard over it.
+  public var drownsAVoice: Bool { volume().map { gain($0) > 1.6 * Self.likeAVoice } ?? false }
+
+  /// The user and the app are talking while something plays.
   public func beginListening() {
     state.withLock { state in
       state.isListening = true
@@ -153,6 +193,26 @@ public final class SoundDucker: Sendable {
     if isNeeded { rise(after: .milliseconds(300)) }
   }
 
+  /// The conversation is over, as far as anybody can tell. Somebody who's speaking right now keeps the quiet until they've finished.
+  public func letGo() {
+    let isNeeded = state.withLock { state -> Bool in
+      state.isListening = false
+      guard state.changed != nil, !state.isLow else { return false }
+      state.ending?.cancel()
+      return true
+    }
+    if isNeeded { rise(after: .zero, step: .milliseconds(90)) }
+  }
+
+  /// The sentence is complete. Nobody has to wait for the end of `lower`.
+  public func finish() {
+    let isNeeded = state.withLock { state -> Bool in
+      if state.isLow { state.ending?.cancel() }
+      return state.isLow
+    }
+    if isNeeded { rise(after: .milliseconds(250)) }
+  }
+
   /// Down at once, and back when nobody has asked for `time`. Each call starts that anew.
   public func lower(for time: Duration) {
     state.withLock { state in
@@ -170,6 +230,8 @@ public final class SoundDucker: Sendable {
     state.withLock { state in
       state.ending?.cancel()
       state.isLow = false
+      state.timesTurned += 1
+      leaveBehind(&state)
       guard let changed = state.changed else { return }
       state.changed = nil
       remember(nil)
@@ -193,28 +255,45 @@ public final class SoundDucker: Sendable {
     return min(own, low)
   }
 
+  /// The Mac plays through something else now, headphones for example. What it was before gets its own level back, or it would be quiet the
+  /// next time.
+  private func leaveBehind(_ state: inout State) {
+    guard let changed = state.changed, place() != state.place else { return }
+    restore(changed.from, state.place)
+    state.changed = nil
+    remember(nil)
+  }
+
   private func apply(_ state: inout State) {
+    leaveBehind(&state)
     guard let now = volume() else { return }
     // Somebody has turned it since: that's their level from now on.
-    if let changed = state.changed, abs(now - changed.to) >= 0.035 { state.changed = nil }
+    if let changed = state.changed, abs(now - changed.to) >= 0.035 {
+      state.changed = nil
+      state.timesTurned += 1
+    }
     let own = state.changed?.from ?? now
     let to = wanted(state, from: own)
     guard abs(to - now) > 0.004 else { return }
     if state.changed == nil { remember(own) }
-    state.changed = (own, to)
+    (state.changed, state.place) = ((own, to), place())
     write(to)
   }
 
   /// Not all at once: a song that jumps back to full volume is a fright.
-  private func rise(after time: Duration) {
+  private func rise(after time: Duration, step pause: Duration = .milliseconds(45)) {
     let work = Task { [weak self] in
       do { try await Task.sleep(for: time) } catch { return }
       guard let self else { return }
       let way = state.withLock { state -> (from: Float, to: Float)? in
         guard !Task.isCancelled else { return nil }
         state.isLow = false
+        leaveBehind(&state)
         guard let changed = state.changed, isStill(changed.to) else {
-          if state.changed != nil { remember(nil) }
+          if state.changed != nil {
+            remember(nil)
+            state.timesTurned += 1
+          }
           state.changed = nil
           return nil
         }
@@ -224,7 +303,16 @@ public final class SoundDucker: Sendable {
       for step in 1...12 {
         let level = way.from + (way.to - way.from) * Float(step) / 12
         let goesOn = state.withLock { state -> Bool in
-          guard !Task.isCancelled, let own = state.changed?.from else { return false }
+          leaveBehind(&state)
+          guard !Task.isCancelled, let changed = state.changed else { return false }
+          let own = changed.from
+          // Turned by hand on the way: that's where they want it.
+          guard isStill(changed.to) else {
+            state.changed = nil
+            state.timesTurned += 1
+            remember(nil)
+            return false
+          }
           write(level)
           state.changed = (own, level)
           if step == 12, abs(level - own) < 0.004 {
@@ -234,7 +322,7 @@ public final class SoundDucker: Sendable {
           return true
         }
         guard goesOn else { return }
-        do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
+        do { try await Task.sleep(for: pause) } catch { return }
       }
     }
     state.withLock { $0.ending = work }

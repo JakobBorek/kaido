@@ -16,8 +16,7 @@ import WingsuitMocks
     "please tell me how do I rotate this", "What do I click to undo?", "don't click, just show me",
     "Wie mache ich einen Screenshot?", "Zeig mir, wie ich das exportiere",
     "Como faço para exportar?", "Onde fica o botão de guardar?", "¿Cómo puedo exportar esto?",
-    "Comment faire une capture ?",
-
+    "Comment faire une capture ?", "How do I get to the settings?", "Wo ist der Schalter dafür?",
   ])
   func asksToBeShown(_ text: String) { #expect(Wording.asksToBeShown(text)) }
 
@@ -27,6 +26,9 @@ import WingsuitMocks
     "How do I export this? Just do it for me", "what's the weather", "Write how the test went",
     "send Anna the file and tell her how it went", "search for how to cook rice",
     "book a table", "Abre o Safari", "how is Anna doing",
+    // About the world, and maybe a map on the screen.
+    "How do I get to the airport by car?", "where is the nearest pharmacy", "where are the jams",
+    "Wo ist der Bahnhof?", "how do I get there",
   ])
   func asksToHaveItDone(_ text: String) { #expect(!Wording.asksToBeShown(text)) }
 

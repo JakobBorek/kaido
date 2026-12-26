@@ -2,6 +2,43 @@
   "version": 1,
   "models": [
     {
+      "id": "holo-kaido-4b",
+      "displayName": "Holo for Kaido",
+      "role": "action",
+      "runtime": "llamaCpp",
+      "actionFormat": "lines",
+      "repository": "mradermacher/Holo-3.1-4B-GGUF",
+      "revision": "72283b3ae666b79a6408dfa69d8b38643dac7fa8",
+      "license": "APACHE-2.0",
+      "files": [
+        {
+          "path": "Holo-3.1-4B.Q4_K_M.gguf",
+          "url": "https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF/resolve/72283b3ae666b79a6408dfa69d8b38643dac7fa8/Holo-3.1-4B.Q4_K_M.gguf",
+          "sha256": "cfdd26e8e9ee34de0c052ea68fb5c61dd8f34986fa3e1b631e2bab6ab1b44ac9",
+          "bytes": 3066386464,
+          "slim": {
+            "sha256": "d4d3145d0c4d0b5ac500ada93a3fac70415acac08acf9f08e4f351d775d34315",
+            "bytes": 2527518080
+          }
+        },
+        {
+          "path": "Holo-3.1-4B.mmproj-Q8_0.gguf",
+          "url": "https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF/resolve/72283b3ae666b79a6408dfa69d8b38643dac7fa8/Holo-3.1-4B.mmproj-Q8_0.gguf",
+          "sha256": "5118fd0455a94250a52ef741d5c3c836a6187e0ca18f851caf4abd746769aeac",
+          "bytes": 366895424
+        },
+        {
+          "path": "holo-kaido-4b-1.lora.gguf",
+          "url": "https://github.com/JakobBorek/kaido/releases/download/models-1/holo-kaido-4b-1.lora.gguf",
+          "sha256": "ceab6ae2736df0fbf3c0df211f822ad8532b3e35f32cf1ba7da7776e85dd2af9",
+          "bytes": 23800128
+        }
+      ],
+      "residentMegabytes": 3700,
+      "isDefault": true,
+      "about": "Trained for Kaido: quicker, and better at finding its way around apps"
+    },
+    {
       "id": "holo-3.1-4b",
       "displayName": "Holo 3.1 4B",
       "role": "action",
@@ -29,7 +66,7 @@
         }
       ],
       "residentMegabytes": 3700,
-      "isDefault": true,
+      "isDefault": false,
       "about": "The original, made for using any computer"
     }
   ]

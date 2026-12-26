@@ -139,14 +139,14 @@ final class EchoGuard: Sendable {
   private let playback: any PlaybackListening
   private let active = Mutex(false)
   private let call = Mutex(false)
+  private let manners: Mutex<MusicManners>
   /// Nil leaves the volume alone.
   private let ducker: SoundDucker?
   /// How much of what's played comes out of the loudspeaker at this moment.
   private let gain: @Sendable () -> Float
   private let isInTheRoom: @Sendable () -> Bool
-  /// After listening begins, whoever opened it is about to speak.
-  static let opening = Duration.seconds(5)
-  static let speaking = Duration.milliseconds(2500)
+  private let (opening, already): (Duration, Duration)
+  private let speaking: Duration
   /// How long a bit of the microphone's sound waits for the played sound that belongs to it.
   private static let patience = Duration.milliseconds(120)
 
@@ -155,15 +155,42 @@ final class EchoGuard: Sendable {
     gain: @escaping @Sendable () -> Float = {
       (try? OutputVolume.level()).map(OutputVolume.gain) ?? 1
     },
-    isInTheRoom: @escaping @Sendable () -> Bool = { OutputVolume.isInTheRoom }
+    isInTheRoom: @escaping @Sendable () -> Bool = { OutputVolume.isInTheRoom },
+    manners: MusicManners = MusicManners()
   ) {
     (self.playback, self.ducker, self.gain) = (playback, ducker, gain)
     self.isInTheRoom = isInTheRoom
+    self.manners = Mutex(manners)
+    (opening, already, speaking) = (manners.opening, manners.already, manners.speaking)
   }
 
-  /// Somebody speaks, as far as anybody can tell: the music steps back until they've finished.
-  func makeRoom(for time: Duration = EchoGuard.speaking) {
-    if isActive, !isOnCall { ducker?.lower(for: time) }
+  /// Somebody speaks, as far as anybody can tell: the music steps back until they've finished. Over loud music nobody can tell, and
+  /// it would go up and down with every line of the song.
+  func makeRoom() {
+    if isActive, !isOnCall, !isDeaf { ducker?.lower(for: speaking) }
+  }
+
+  /// The user has asked to be heard.
+  func listenClosely() {
+    manners.withLock { $0.talked(at: .now()) }
+    if isActive, !isOnCall { ducker?.lower(for: opening) }
+  }
+
+  /// A sentence for the app is complete, so the music needn't wait any longer.
+  func heard() {
+    manners.withLock { $0.talked(at: .now()) }
+    ducker?.finish()
+  }
+
+  /// The app has said something, and may get an answer.
+  func answered() { manners.withLock { $0.answered(at: .now()) } }
+
+  func isUsersTurn(_ isIt: Bool) { manners.withLock { $0.isUsersTurn = isIt } }
+
+  /// What plays is as loud as the user wants it, and too loud to hear them. What seems to be said then is the song.
+  var isDeaf: Bool {
+    guard isActive, !isOnCall, let ducker, !ducker.isLow else { return false }
+    return ducker.drownsAVoice
   }
 
   /// The user is talking to somebody through another app. Nobody turns that person down.
@@ -181,6 +208,21 @@ final class EchoGuard: Sendable {
       var starting: Task<Void, Never>?
       var (isPlaying, lookedAt, heardAt) = (false, MonotonicTime?.none, MonotonicTime.now())
       let began = MonotonicTime.now()
+      var isHeld = false
+      manners.withLock { $0.opened(at: began, timesTurned: ducker?.timesTurned ?? 0) }
+      /// Down to the level of a voice while the two are talking, and back afterwards.
+      func hold(at now: MonotonicTime) {
+        guard let ducker else { return }
+        let wants =
+          canceller != nil && !isOnCall
+          && manners.withLock { manners in
+            manners.noticed(timesTurned: ducker.timesTurned)
+            return manners.holds(at: now)
+          }
+        guard wants != isHeld else { return }
+        isHeld = wants
+        if wants { ducker.beginListening() } else { ducker.letGo() }
+      }
       for await chunk in audio {
         guard !Task.isCancelled else { break }
         let now = MonotonicTime.now()
@@ -192,22 +234,27 @@ final class EchoGuard: Sendable {
           if isPlaying { heardAt = now }
           if apps.isOnCall != isOnCall {
             call.withLock { $0 = apps.isOnCall }
-            if canceller != nil {
-              if apps.isOnCall { ducker?.endListening() } else { ducker?.beginListening() }
+            if apps.isOnCall, isHeld {
+              isHeld = false
+              ducker?.endListening()
             }
           }
+          hold(at: now)
         }
         if isPlaying, canceller == nil {
           canceller = EchoCanceller()
           active.withLock { $0 = true }
-          if !isOnCall {
-            ducker?.beginListening()
-            if now - began < .seconds(2) { ducker?.lower(for: Self.opening) }
+          if now - began >= already {
+            manners.withLock { $0.began() }
+          } else if !isOnCall {
+            ducker?.lower(for: opening)
           }
+          hold(at: now)
           starting = Task { try? await playback.start(into: sound) }
           Log.voice.notice("The Mac is playing something. It's taken out of what's heard.")
         } else if !isPlaying, canceller != nil, now - heardAt > .seconds(4) {
           active.withLock { $0 = false }
+          isHeld = false
           ducker?.endListening()
           canceller = nil
           await starting?.value

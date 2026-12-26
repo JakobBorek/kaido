@@ -47,6 +47,8 @@ public enum MemoryRequest: Sendable, Hashable {
         self = .unclear
         return
       }
+      // "Remember this spot", said to a map, or "where I am" in a book: that's on the screen, and the words alone say nothing.
+      guard note.wholeMatch(of: Self.onTheScreen) == nil else { return nil }
       // "Remember to call Anna" is something to do. "Remember to always use metric units" isn't.
       let isTask =
         note.prefixMatch(of: /(?:to|zu)\s/.ignoresCase()) != nil
@@ -87,6 +89,9 @@ public enum MemoryRequest: Sendable, Hashable {
   /// "it" and "that" for something said or done before, with more after it.
   nonisolated(unsafe) private static let pointing =
     /(?:forget|vergiss|remember|merk(?:e)? dir)\s+(?:about\s+)?(?:(?:it|es)\b(?=\s*\S)|(?:that|this|das|dies)(?=\s*[,.;!]\s*\S|\s+(?:and|then|but|instead|please|now|und|dann|aber|lieber|bitte|jetzt)\b))/
+    .ignoresCase()
+  nonisolated(unsafe) private static let onTheScreen =
+    /(?:this|that|these|those|dies(?:e[nrsm]?)?)\s+[\p{L}-]+(?:\s+[\p{L}-]+)?|(?:where|wo)\s[\p{L}\s]+/
     .ignoresCase()
   nonisolated(unsafe) private static let fromNowOn =
     /(?:from now on|ab jetzt|ab sofort|in zukunft)\b.{4,}/.ignoresCase().dotMatchesNewlines()

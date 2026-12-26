@@ -167,17 +167,37 @@ public actor MicrophoneSource: AudioSource {
   /// Takes the sound of the speakers out of the recording. macOS needs almost three seconds for it: it builds
   /// a device of its own and stops the engine in the middle. So only when it's needed.
   private let cancelsEcho: @Sendable () -> Bool
+  /// The microphone to take in place of the one that's set. Nil: that one.
+  private let instead: @Sendable () -> AVCaptureDevice?
+  private var one: OneMicrophone?
 
-  public init(cancelsEcho: @escaping @Sendable () -> Bool = { false }) {
+  /// `sparesHeadphones` as in the settings: wireless ones go on playing, and the Mac's own microphone listens.
+  public init(
+    cancelsEcho: @escaping @Sendable () -> Bool = { false },
+    sparesHeadphones: @escaping @Sendable () -> Bool = { true }
+  ) {
+    self.init(
+      cancelsEcho: cancelsEcho, instead: { sparesHeadphones() ? MicrophoneChoice.instead() : nil })
+  }
+
+  init(
+    cancelsEcho: @escaping @Sendable () -> Bool = { false },
+    instead: @escaping @Sendable () -> AVCaptureDevice?
+  ) {
     connection = nil
     retry = [0, 40, 120, 300, 600]
-    self.cancelsEcho = cancelsEcho
+    (self.cancelsEcho, self.instead) = (cancelsEcho, instead)
+  }
+
+  /// The Mac's own microphone, whatever is set.
+  public static func ofTheMac() -> MicrophoneSource {
+    MicrophoneSource(instead: { MicrophoneChoice.builtIn() })
   }
 
   init(retry: [Int], connection: @escaping Connection) {
     self.retry = retry
     self.connection = connection
-    cancelsEcho = { false }
+    (cancelsEcho, instead) = ({ false }, { nil })
   }
 
   public func start() throws -> AsyncStream<AudioChunk> {
@@ -208,10 +228,17 @@ public actor MicrophoneSource: AudioSource {
       AVCaptureDevice.default(for: .audio) != nil
     else { throw VoiceError.noInputDevice }
     listenAsLoudAsNeeded()
+    // What headphones play doesn't get into the room, so there's no echo to take out.
+    if let device = instead() { return try open(device, sink, changed) }
     let engine = AVAudioEngine()
     let node = engine.inputNode
     guard node.inputFormat(forBus: 0).channelCount > 0 else { throw VoiceError.noInputDevice }
-    if cancelsEcho() { try node.setVoiceProcessingEnabled(true) }
+    if cancelsEcho() {
+      try node.setVoiceProcessingEnabled(true)
+      // Otherwise macOS turns every other app down for as long as the microphone is open.
+      node.voiceProcessingOtherAudioDuckingConfiguration = .init(
+        enableAdvancedDucking: true, duckingLevel: .min)
+    }
     let input = node.outputFormat(forBus: 0)
     let converter = try PCMConverter(from: input, to: PCMConverter.mono())
     node.installTap(
@@ -224,6 +251,22 @@ public actor MicrophoneSource: AudioSource {
     observer = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
     ) { _ in changed() }
+  }
+
+  private func open(
+    _ device: AVCaptureDevice, _ sink: AsyncStream<AudioChunk>.Continuation,
+    _ changed: @escaping @Sendable () -> Void
+  ) throws {
+    let first = FirstSound(since: opened)
+    let one = try OneMicrophone(device, failed: changed) { [boost] samples, time in
+      guard !samples.isEmpty else { return }
+      first.arrived()
+      let chunk = AudioChunk(samples: boost.apply(to: samples), startedAt: time)
+      if case .dropped = sink.yield(chunk) { sink.finish() }
+    }
+    try one.start()
+    self.one = one
+    Log.voice.notice("The Mac's own microphone listens, so the headphones go on playing music.")
   }
 
   private nonisolated static func tap(
@@ -263,6 +306,8 @@ public actor MicrophoneSource: AudioSource {
     engine?.stop()
     engine?.inputNode.removeTap(onBus: 0)
     engine = nil
+    one?.stop()
+    one = nil
     format = nil
   }
 
@@ -271,8 +316,8 @@ public actor MicrophoneSource: AudioSource {
     // Mostly the engine only stopped, and everything else is as it was. Starting it again is a matter of
     // milliseconds. Building a new one cost over a second each time.
     if connection == nil { listenAsLoudAsNeeded() }
-    if let engine, let format, engine.inputNode.outputFormat(forBus: 0) == format,
-      (try? engine.start()) != nil
+    if let engine, let format, instead() == nil,
+      engine.inputNode.outputFormat(forBus: 0) == format, (try? engine.start()) != nil
     {
       return
     }

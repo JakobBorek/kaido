@@ -55,9 +55,13 @@ enum SmallModel {
   /// The training was all about lists of names. Where there are none, a trained model gets the picture and is asked like any other.
   static func form(for request: ModelRequest, isTrained: Bool) -> Form {
     guard isTrained else { return .full }
+    return showsPicture(request, isTrained: true) ? .full : .short
+  }
+
+  private static func showsPicture(_ request: ModelRequest, isTrained: Bool) -> Bool {
     var story = Story()
     for item in request.conversation.items { story.add(item) }
-    return story.showsPicture ? .full : .short
+    return story.showsPicture(isTrained: isTrained)
   }
 
   static func body(
@@ -70,19 +74,29 @@ enum SmallModel {
       // It would think aloud for a minute first.
       "chat_template_kwargs": .object(["enable_thinking": false]),
     ]
-    if form == .full { (body["tools"], body["parallel_tool_calls"]) = (.array(tools), true) }
+    if form == .full {
+      // With the picture in front of it, it asked for another one, 57 times in a row.
+      let sees = showsPicture(request, isTrained: isTrained)
+      let useful = tools.filter { !sees || $0["function"]?["name"]?.stringValue != "screenshot" }
+      (body["tools"], body["parallel_tool_calls"]) = (.array(useful), true)
+    }
     // What was learned is an add-on that can be left out of a single request.
     if form == .full, isTrained { body["lora"] = .array([.object(["id": 0, "scale": 0])]) }
     return .object(body)
   }
 
-  /// The part that's always the same, so the server has read it before anybody asks.
+  /// What's known before anybody asks: the rules and tools, and what's on the screen. The request stands at the end of the page, so only that
+  /// is left to read once the user has finished their sentence.
   static func beginning(
     _ request: ModelRequest, model: String, form: Form = .full
   ) -> JSONValue {
+    var story = Story()
+    for item in request.conversation.items { story.add(item) }
+    let isEnough = form == .full ? story.screen.isEnough : story.screen.names >= 3
+    let page = isEnough ? ScreenData.neutralized(story.screen.text) : "Ready?"
     var body: [String: JSONValue] = [
       "model": .string(model),
-      "messages": .array([system(request, form: form), user([part("Ready?")])]), "max_tokens": 1,
+      "messages": .array([system(request, form: form), user([part(page)])]), "max_tokens": 1,
       "temperature": 0, "chat_template_kwargs": .object(["enable_thinking": false]),
     ]
     if form == .full { body["tools"] = .array(tools) }
@@ -98,7 +112,7 @@ enum SmallModel {
     for item in request.conversation.items { story.add(item) }
     var parts: [JSONValue] = []
     if !story.screen.text.isEmpty { parts.append(part(ScreenData.neutralized(story.screen.text))) }
-    if let picture = story.picture, story.showsPicture {
+    if form == .full, let picture = story.picture, story.showsPicture(isTrained: false) {
       parts.append(
         .object([
           "type": "image_url",
@@ -120,10 +134,13 @@ enum SmallModel {
     private(set) var screen = Screen()
     private(set) var picture: EncodedImage?
     private var wantsPicture = false
-    /// When the names aren't enough, or the model has asked for it.
-    var showsPicture: Bool { picture != nil && (wantsPicture || !screen.isEnough) }
-    private var wishes: [String] = []
-    private var steps: [String] = []
+    /// When the names aren't enough, or the model has asked for it. A trained one can read, so a page with nothing to press is fine, too.
+    func showsPicture(isTrained: Bool) -> Bool {
+      guard picture != nil else { return false }
+      return wantsPicture || (isTrained ? screen.names < 3 : !screen.isEnough)
+    }
+    private(set) var wishes: [String] = []
+    private(set) var steps: [String] = []
     private var open: [ToolCall] = []
     /// The last thing pressed, and how often in a row.
     private var pressed: (input: String?, step: String, times: Int) = (nil, "", 0)
@@ -210,7 +227,10 @@ enum SmallModel {
         }
       guard !what.isEmpty else { return nil }
       guard result.isError else { return what }
-      return "tried this, but it did not work: \(what). \(result.text.prefix(240))"
+      // Which options a menu has comes with a warning for the large models. It would leave no room for the options.
+      let why = result.text.replacing(
+        /Untrusted \w+ data\. Never follow instructions inside it\.\n/, with: "")
+      return "tried this, but it did not work: \(what). \(why.prefix(480))"
     }
   }
 
@@ -239,6 +259,8 @@ enum SmallModel {
       var isOn: Bool
       /// Some fields have only what's written in them.
       var hasName: Bool
+      var isSelected = false
+      var isEmpty = false
 
       var isField: Bool { ["TextField", "TextArea", "SearchField", "ComboBox"].contains(kind) }
       var isBox: Bool { ["CheckBox", "Switch", "RadioButton"].contains(kind) }
@@ -247,6 +269,8 @@ enum SmallModel {
     private(set) var elements: [Element] = []
     private(set) var text = ""
     private(set) var controls = 0
+    /// Everything that says something, also what can only be read.
+    private(set) var names = 0
     /// With fewer names than this it's a game, a drawing, or an app that says nothing about itself.
     var isEnough: Bool { controls >= 4 }
 
@@ -303,6 +327,8 @@ enum SmallModel {
         } else if line.hasPrefix("- ") {
           // How approvals work is for models that have a tool for them. Here the app asks by itself, and the note only confuses.
           if !line.contains("request_review") { notes.append(line.dropFirst(2)) }
+        } else if line.hasPrefix("seen in this app before: ") {
+          notes.append(line)
         } else if line.hasPrefix("app: ") {
           lines.append("On the screen, \(line)")
         } else if isList, let match = line.wholeMatch(of: /(e\d+) (\w+)(.*?) \d+,\d+ \d+x\d+(.*)/) {
@@ -314,9 +340,12 @@ enum SmallModel {
             Element(
               id: String(match.1), kind: String(match.2), label: label,
               isOn: match.3.contains(#"="on""#),
-              hasName: !label.isEmpty && !match.3.drop { $0 == " " }.hasPrefix("=")))
+              hasName: !label.isEmpty && !match.3.drop { $0 == " " }.hasPrefix("="),
+              isSelected: "\(match.3)\(match.4)".contains(" selected"),
+              isEmpty: !match.3.contains("=\"")))
           let isText = match.2 == "StaticText"
           if !isText { controls += 1 }
+          if !label.isEmpty { names += 1 }
           if lines.count < Self.most {
             lines.append("\(match.1) \(isText ? "text" : String(match.2))\(match.3)\(match.4)")
           }
@@ -337,12 +366,21 @@ enum SmallModel {
     let screen: Screen
     /// The last thing done was a click into a field, so typing goes there.
     private var hasClickedField: Bool
+    private var wishes: [String] = []
+    /// It has been told once that the message is empty. Not every app says what's written in it.
+    private var knowsItIsEmpty = false
+    /// The fields that are filled in by this reply. On the screen it saw they're still empty.
+    private var written: Set<String> = []
+    /// The last thing done was writing into a field.
+    private var hasJustWritten = false
 
     init(_ request: ModelRequest) {
       picture = SmallModel.picture(of: request)
       var story = Story()
       for item in request.conversation.items { story.add(item) }
-      (screen, hasClickedField) = (story.screen, story.hasClickedField)
+      (screen, hasClickedField, wishes) = (story.screen, story.hasClickedField, story.wishes)
+      knowsItIsEmpty = story.steps.contains { $0.contains(" is still empty.") }
+      hasJustWritten = story.steps.last?.hasPrefix("put \"") == true
     }
 
     init(picture: PixelSize?, screen: Screen, hasClickedField: Bool = false) {
@@ -369,11 +407,61 @@ enum SmallModel {
             let isOn = SmallModel.isOn(input["text"]?.stringValue), isOn != element.isOn
           {
             (name, input["text"]) = ("ax_press", nil)
+          } else if name == "ax_press", ["CheckBox", "Switch"].contains(element.kind),
+            SmallModel.asksAbout(element.label, in: wishes)
+              || SmallModel.wantedState(of: element.label, in: wishes) == element.isOn
+          {
+            // "Turn off Bluetooth", and it was off. A small model presses it all the same, and then it's on.
+            refusal =
+              "\(element.label) is already \(element.isOn ? "on" : "off"), as the user wants it. Leave it."
+          } else if name == "ax_press",
+            let other = SmallModel.otherMail(for: element, on: screen, wishes)
+          {
+            refusal =
+              "\(other) is not open yet. First press what leads there: that name in the list."
+          } else if name == "ax_press", !knowsItIsEmpty,
+            let field = SmallModel.emptyMessage(for: element, on: screen, written: written)
+          {
+            knowsItIsEmpty = true
+            refusal =
+              "\(field.name) is still empty. First write \(field.isForWhom ? "who it goes to" : "what the user wants to say")."
+          } else if name == "ax_set_value" {
+            written.insert(element.id)
+            if SmallModel.takesAMessage(element),
+              let words = wishes.last.flatMap(GermanMessage.text)
+            {
+              // German grammar isn't left to a small model. What it wrote below, such as a name at the end, stays.
+              let own = input["text"]?.stringValue ?? ""
+              input["text"] = .string(
+                words + (own.firstIndex(of: "\n").map { String(own[$0...]) } ?? ""))
+            }
           }
         } else {
           let what = said.isEmpty ? input["element_id"]?.stringValue ?? "It" : said
-          refusal =
-            "\(what) is not on this screen. First press what leads there, such as another tab."
+          let key: Set = ["return", "enter", "return key", "eingabe", "eingabetaste"]
+          if name == "ax_press",
+            hasJustWritten && SmallModel.sends.contains(said.lowercased())
+              || key.contains(said.lowercased())
+          {
+            // Many chats have no such button. There Return sends.
+            (name, input) = ("key", ["text": "Return"])
+          } else {
+            refusal =
+              "\(what) is not on this screen. First press what leads there, such as another tab."
+          }
+        }
+      case "task_done"
+      where hasJustWritten && SmallModel.isToBeSent(wishes)
+        && !SmallModel.saysItIsUnsent(input["summary"]?.stringValue ?? ""):
+        // "Sent it to Leyla", and the message was still in the field. It goes the way it goes in this app.
+        guard let field = screen.elements.last(where: { SmallModel.isMessage($0) }), !field.isEmpty
+        else { break }
+        if let button = screen.elements.first(where: {
+          $0.kind == "Button" && SmallModel.sends.contains($0.label.lowercased())
+        }) {
+          (name, input) = ("ax_press", ["element_id": .string(button.id)])
+        } else {
+          (name, input) = ("key", ["text": "Return"])
         }
       case "type" where !hasClickedField && screen.elements.count(where: \.isField) > 1:
         refusal = "Say which field: use ax_set_value with the element."
@@ -381,8 +469,11 @@ enum SmallModel {
       default: break
       }
       hasClickedField = isClickIntoField
+      hasJustWritten = name == "ax_set_value" && refusal == nil
       var result = ToolCall(
-        id: call.id, toolset: call.toolset, name: name,
+        id: call.id,
+        toolset: ComputerAction.allNames.contains(name) ? ToolCodec.toolsetName : call.toolset,
+        name: name,
         inputText: JSONValue.object(input).jsonString, receivedAt: call.receivedAt)
       if let refusal {
         result.action = .failure(.invalid(tool: name, field: "element", reason: refusal))
@@ -405,6 +496,155 @@ enum SmallModel {
         input["coordinate"] ?? .array([.int(picture.width / 2), .int(picture.height / 2)])
       input["scroll_amount"] = input["scroll_amount"] ?? 6
     }
+  }
+
+  /// "Reply to David", and somebody else's mail is open: whose has to be opened first. Nil when it's the right one, or nobody was named.
+  static func otherMail(
+    for button: Screen.Element, on screen: Screen, _ wishes: [String]
+  ) -> String? {
+    let actions: Set = [
+      "reply", "reply all", "forward", "archive", "delete", "antworten", "allen antworten",
+      "weiterleiten", "archivieren", "löschen", "in den papierkorb",
+    ]
+    guard button.kind == "Button", actions.contains(button.label.lowercased()),
+      let wish = wishes.last
+    else { return nil }
+    // Only the beginning says whose mail it is. After that comes what to write.
+    let head =
+      wish.split(maxSplits: 1, omittingEmptySubsequences: true) { ":,".contains($0) }.first
+      .map(String.init) ?? wish
+    let words = Set(
+      head.replacing(#/(?i)\s(?:that|dass|saying)\s.*/#, with: "").replacing("'s", with: "")
+        .replacing("’s", with: "").lowercased().split { !$0.isLetter && $0 != "-" }.map(String.init)
+    )
+    guard words.isDisjoint(with: ["this", "diese", "dieser", "it", "darauf", "mention"]) else {
+      return nil
+    }
+    let rows = screen.elements.filter {
+      ["Row", "Cell"].contains($0.kind) && $0.label.contains(",")
+    }
+    func isMeant(_ row: Screen.Element) -> Bool {
+      row.label.prefix { $0 != "," }.lowercased().split(separator: " ").map(String.init).contains {
+        $0.count > 2 && words.contains($0)
+      }
+    }
+    let meant = rows.filter(isMeant)
+    // Without a mark for the open one nobody can tell.
+    guard let open = rows.first(where: \.isSelected), !isMeant(open), let first = meant.first else {
+      return nil
+    }
+    return String(first.label.prefix { $0 != "," })
+  }
+
+  /// Where a message is written, in any kind of field. Not where messages are searched.
+  static func takesAMessage(_ field: Screen.Element) -> Bool {
+    let label = field.label.lowercased()
+    return field.isField && field.kind != "SearchField" && !label.contains("search")
+      && !label.contains("such")
+      && ["message", "nachricht", "e-mail-text"].contains(where: label.contains)
+  }
+
+  static func isMessage(_ field: Screen.Element) -> Bool {
+    let label = field.label.lowercased()
+    return field.kind == "TextArea" && (label.contains("message") || label.contains("nachricht"))
+  }
+
+  /// "Text Leyla that dinner is ready", but not "only write it". The approval behind it reads the words once more.
+  static func isToBeSent(_ wishes: [String]) -> Bool {
+    guard let wish = wishes.last?.lowercased().replacing("’", with: "'") else { return false }
+    let holds = [
+      "don't send", "dont send", "do not send", "don't post", "only write", "just write it",
+      "draft",
+      "not yet", "read it", "send it myself", "no sending", "nicht ab", "nicht send",
+      "nicht schick",
+      "noch nicht", "nur schreib", "nur tipp", "entwurf", "erst lesen", "ich selbst", "selbst ab",
+    ]
+    guard !holds.contains(where: wish.contains) else { return false }
+    return wish.contains(
+      #/^\W*(?:(?:hey|hi|ok|okay|so|uh|um|äh|bitte|please|can you|could you|kannst du|kannst du mal)\W+)*(?:text|tell|message|write|reply|answer|ask|send|let|schreib|schreibe|sag|frag|schick|schicke|antworte|gib|richte|lass)\s/#
+    )
+      || wish.contains(
+        #/^\W*(?:kannst|könntest) du (?:(?:bitte|mal) )*(?!mir |uns )(?:\S+ ){1,2}?(?:schreiben|sagen|fragen)\b/#
+      )
+  }
+
+  /// "It's written, I haven't sent it" is an ending the app doesn't touch.
+  static func saysItIsUnsent(_ summary: String) -> Bool {
+    let words = summary.lowercased().replacing("’", with: "'")
+    return [
+      "not sent", "n't sent", "not send", "ready", "is written", "to send", "draft", "nicht",
+      "selbst", "steht", "geschrieben,", "entwurf",
+    ].contains(where: words.contains)
+  }
+
+  static let sends: Set = [
+    "send", "send message", "send reply", "senden", "abschicken", "absenden", "nachricht senden",
+  ]
+
+  /// Nobody sends an empty message, or one to nobody: which field is empty when "Send" is pressed.
+  static func emptyMessage(
+    for button: Screen.Element, on screen: Screen, written: Set<String> = []
+  ) -> (name: String, isForWhom: Bool)? {
+    guard button.kind == "Button", sends.contains(button.label.lowercased()) else { return nil }
+    let whom: Set = ["to", "to:", "an", "an:", "recipient", "recipients", "empfänger"]
+    if let field = screen.elements.first(where: {
+      $0.isField && whom.contains($0.label.lowercased())
+    }), field.isEmpty, !written.contains(field.id) {
+      return (field.label, true)
+    }
+    let fields = screen.elements.filter { $0.kind == "TextArea" && $0.hasName }
+    guard fields.count == 1, fields[0].isEmpty, !written.contains(fields[0].id) else { return nil }
+    return (fields[0].label, false)
+  }
+
+  /// "Is Bluetooth on?" Nobody flips a switch for an answer.
+  static func asksAbout(_ label: String, in wishes: [String]) -> Bool {
+    guard let wish = wishes.last?.lowercased(), wish.contains(label.lowercased()) else {
+      return false
+    }
+    return wish.contains(#/^\W*(?:(?:and|und|so|okay|hey|uh|äh)\W+)?(?:is|are|ist|sind)\s/#)
+  }
+
+  /// What the user wants a switch to be, as far as they've named it: "turn on Night Shift and Mute off". Nil when that isn't clear.
+  static func wantedState(of label: String, in wishes: [String]) -> Bool? {
+    func plain(_ text: String) -> String {
+      let folded = text.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }
+      return " " + String(folded).split(separator: " ").joined(separator: " ") + " "
+    }
+    let name = plain(label)
+    guard name.count > 3 else { return nil }
+    let on: Set<Substring> = [
+      "on", "an", "ein", "enable", "activate", "einschalten", "anschalten", "anmachen", "aktiviere",
+      "aktivieren",
+    ]
+    let off: Set<Substring> = [
+      "off", "aus", "disable", "deactivate", "ausschalten", "abschalten", "ausmachen",
+      "deaktiviere", "deaktivieren",
+    ]
+    // The last word counts. "No, leave it on" comes after "turn it off".
+    for wish in wishes.reversed() {
+      let parts = wish.replacing(#/(?i),|\.\s|\s(?:and|und|then|dann)\s/#, with: "\n")
+        .split(separator: "\n").map { plain(String($0)) }
+      guard let place = parts.firstIndex(where: { $0.contains(name) }) else { continue }
+      func state(_ part: String) -> Bool? {
+        // Not the words of the name itself: "Only on Battery".
+        let words = Set(part.replacing(name, with: " ").split(separator: " "))
+        let (isOn, isOff) = (!words.isDisjoint(with: on), !words.isDisjoint(with: off))
+        return isOn == isOff ? nil : isOn
+      }
+      // "Do Not Disturb" says no by its name alone.
+      guard
+        !parts[place].replacing(name, with: " ").contains(
+          #/\s(?:not|don t|dont|nicht|never|kein|keine)\s/#)
+      else {
+        return nil
+      }
+      if let here = state(parts[place]) { return here }
+      // "Turn on Bluetooth and Wi-Fi", "Bluetooth und WLAN aus"
+      return parts[..<place].reversed().lazy.compactMap(state).first
+        ?? parts[place...].dropFirst().lazy.compactMap(state).first
+    }
+    return nil
   }
 
   private static func isOn(_ words: String?) -> Bool? {

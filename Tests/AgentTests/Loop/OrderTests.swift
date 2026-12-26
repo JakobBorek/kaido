@@ -15,9 +15,42 @@ import WingsuitMocks
     ("tell me the time", 0), ("read the last message to me", 0), ("copy the text", 0),
     ("open WhatsApp", 0), ("answer my question", 0), ("open WhatsApp and text Anna hi", 5),
     ("hey Kaido, message Tom", 1), ("send me the file", 0),
+    ("ask Ivan if they're free on Sunday", 1), ("Frag Julia, wann der Flug landet", 1),
+    ("ask me before you do that", 0), ("ask for a refund", 0),
+    ("Write to Anna: thanks for yesterday. Only write it, I'll send it myself", 0),
+    ("ask Ivan if they're free on Sunday. Only write it", 0),
+    ("Frag Julia mal, wann der Flug landet. Nur schreiben", 0),
+    ("Schreib Tom, dass ich komme, ich will es erst lesen", 0),
+    ("text Leo that I'm late. I want to read it before it goes out", 0),
+    ("schick Tom die Adresse, aber noch nicht abschicken", 0),
+    ("Sag Leyla, dass ich später komme", 1), ("sag ihr ich bin gleich da", 1),
+    ("Gib Tom Bescheid, dass das Essen fertig ist", 1),
+    ("Richte Anna aus, dass der Termin um acht ist", 1), ("Lass sie wissen, dass wir da sind", 1),
+    ("Kannst du Leyla schreiben, dass ich mich freue?", 1),
+    ("Hey, kannst du mal Tom fragen, ob er Zeit hat", 1), ("let Anna know I'm late", 1),
+    ("let my mom know we're here", 1), ("Sag mir, wie spät es ist", 0),
+    ("sag mal, was steht da", 0), ("sag was du siehst", 0), ("let me know when it's done", 0),
+    ("Gib mir Bescheid", 0), ("Lass mich wissen, wann der Zug fährt", 0),
+    ("Kannst du mir sagen, wie spät es ist", 0), ("Kannst du das schreiben", 0),
+    ("Sag Leyla, dass ich da bin, aber schick es nicht ab", 0), ("let it go", 0),
+    ("lass das Fenster offen", 0), ("sag den Kindern, dass es Pizza gibt", 1),
+    ("schreib meiner Mutter, dass wir gut angekommen sind", 1), ("sag Tom und Anna Bescheid", 5),
+    ("sag die Uhrzeit", 0),
   ])
   func readsTheOrder(_ words: String, _ count: Int) {
     #expect(Wording.messagesOrdered(in: words) == count)
+  }
+
+  @Test(arguments: [
+    ("Invite tom@example.org", 1), ("open the project and invite Tom and Anna", 5),
+    ("share the album with Anna", 1), ("Lade Tom zum Projekt ein", 1),
+    ("Teile das Dokument mit Anna", 1), ("Teil mir mit, wann der Zug fährt", 0),
+    ("share your screen", 0), ("share it with me", 0), ("show me the invite", 0),
+    ("open the shared folder", 0), ("don't invite Tom yet", 0), ("lade die Datei herunter", 0),
+    ("open Safari", 0),
+  ])
+  func readsAnInvitation(_ words: String, _ count: Int) {
+    #expect(Wording.sharesOrdered(in: words) == count)
   }
 
   private func reviews(_ rig: EngineRig) -> Int {
@@ -81,6 +114,105 @@ import WingsuitMocks
     last.finish()
     await rig.waitForEnd(of: task)
     #expect(reviews(rig) == cards)
+  }
+
+  @Test func wordsInsideTheMessageHoldNothingBack() {
+    for said in [
+      "Write to Anna: hi. Only write it", "text Leo that I'm late, but don't send it yet",
+      "Schreib Tom, ich komme. Aber schick es noch nicht ab",
+      "Sag Ida Bescheid, ich will es erst lesen",
+    ] { #expect(Wording.saysNotToSend(said), "\(said)") }
+    for said in [
+      "write to Tom that I'm not yet done", "Schreib Tom, dass ich noch nicht fertig bin",
+      "Schreib Tom, der Zug fährt nicht ab", "send Anna the draft", "tell Tom I want to read it",
+      "just write to Anna that I'm late", "tell her they don't send parcels on Sunday",
+    ] { #expect(!Wording.saysNotToSend(said), "\(said)") }
+    #expect(
+      Wording.messagesOrdered(in: "write to Tom that I'm not yet done") == 0, "it's shown first")
+    #expect(Wording.messagesOrdered(in: "just write to Anna that I'm late") == 1)
+  }
+
+  /// "Reply to David that Friday is fine": pressing Reply sent nothing, and "Send" asked although the user had said so.
+  @Test(arguments: [(false, 0), (true, 1)])
+  func openingAReplyIsNotSending(_ hasWrittenBefore: Bool, _ cards: Int) async {
+    func thing(_ id: AXElementID, _ role: String, _ label: String, _ y: Double) -> AXElement {
+      AXElement(
+        id: id, role: role, label: label, frame: ScreenRect(x: 100, y: y, width: 200, height: 24),
+        isPressable: role == "Button", isEditable: role == "TextArea")
+    }
+    let mail = AXSnapshot(
+      app: AppInfo(bundleID: "com.apple.mail", name: "Mail", pid: 100), windowTitle: "Inbox",
+      elements: [
+        thing("e1", "Button", "Reply", 100), thing("e2", "TextArea", "Message", 140),
+        thing("e3", "Button", "Send", 180),
+      ])
+    let provider = StagedProvider()
+    let rig = EngineRig(
+      provider: provider, snapshot: mail,
+      rule: { proposal, approval in
+        let label = proposal.target?.label ?? ""
+        guard case .axPress = proposal.action, ["Reply", "Send"].contains(label), approval == nil
+        else {
+          return .allow
+        }
+        return .review(.send, summary: "Send", rule: "test")
+      })
+    let task = await rig.run("Reply to David that Friday is fine")
+    let first = await provider.next()
+    // In a comment box the text is there before "Reply" is pressed, and then that's what sends it.
+    if hasWrittenBefore { first.call(.axSetValue("e2", text: "Friday is fine.")) }
+    first.call(.axPress("e1"))
+    first.finish()
+    let second = await provider.next()
+    second.call(.axSetValue("e2", text: "Friday is fine."))
+    second.call(.axPress("e3"))
+    second.finish()
+    let last = await provider.next()
+    last.call(.done)
+    last.finish()
+    await rig.waitForEnd(of: task)
+    #expect(reviews(rig) == cards)
+  }
+
+  /// "Only write it", and the model wanted to press Send all the same.
+  @Test func whatIsOnlyToBeWrittenIsNotSent() async {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run("Write to Anna: thanks for yesterday. Only write it")
+    let first = await provider.next()
+    first.call(.click("e3"))
+    first.finish()
+    let second = await provider.next()
+    let answer = second.request.lastUserTurn?.results.first?.result
+    #expect(answer?.isError == true && answer?.text.contains("said not to send it") == true)
+    second.call(.taskDone(summary: "It's ready, and not sent."))
+    second.finish()
+    await rig.waitForEnd(of: task)
+    #expect(reviews(rig) == 0, "nobody is asked what they've just said")
+    #expect(rig.actuator.performed.value.isEmpty)
+  }
+
+  /// The user said no to the card, and Holo said "I've invited Tom".
+  @Test(arguments: [
+    ("I've sent it to Anna.", "Okay, I left it."), ("Okay, it isn't sent.", "Okay, it isn't sent."),
+    ("Es ist nicht abgeschickt.", "Es ist nicht abgeschickt."),
+  ])
+  func nobodyClaimsWhatWasDeclined(_ says: String, _ shown: String) async {
+    let provider = StagedProvider(engine: .local)
+    let rig = EngineRig(provider: provider, reviews: .cancel)
+    rig.settings.update { $0.engine = .local }
+    let task = await rig.run("tidy up the window")
+    let first = await provider.next()
+    first.call(.click("e3"))
+    first.finish()
+    let last = await provider.next()
+    last.call(.taskDone(summary: says))
+    last.finish()
+    await rig.waitForEnd(of: task)
+    let replies = rig.allEvents.compactMap { event in
+      if case .reply(_, let reply) = event { reply.text } else { nil }
+    }
+    #expect(replies.last == shown)
   }
 
   @Test func afterAPageGaveOrdersTheUserLooksFirst() async {

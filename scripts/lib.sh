@@ -3,6 +3,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Where the maintainer's repository lies, iCloud takes old files off the Mac, and Git waits for them for ever. A copy of its objects helps.
+objects="$HOME/Library/Application Support/Kaido Build/objects.git/objects"
+[[ -n "${GIT_ALTERNATE_OBJECT_DIRECTORIES:-}" || ! -d "$objects" ]] || export GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
 # Build output lives outside the project. In a folder that iCloud syncs, such as the Desktop, it would be
 # uploaded, and the markers iCloud adds make signing fail. Each checkout has its own folder.
 CACHE_DIR="$HOME/Library/Caches/dev.wingsuit.build"

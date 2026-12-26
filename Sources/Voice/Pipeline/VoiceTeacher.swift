@@ -7,9 +7,16 @@ public actor VoiceTeacher: VoiceLearning {
   private let source: any AudioSource
   private let own: OwnVoice
 
-  public init(own: OwnVoice, source: any AudioSource = MicrophoneSource()) {
+  init(own: OwnVoice, source: any AudioSource) {
     self.own = own
     self.source = source
+  }
+
+  /// Learns through the same microphone that listens later.
+  public init(own: OwnVoice, settings: any SettingsStoring) {
+    self.init(
+      own: own,
+      source: MicrophoneSource(sparesHeadphones: { settings.current.sparesHeadphones }))
   }
 
   public nonisolated var downloadMegabytes: Int { OwnVoice.downloadMegabytes }

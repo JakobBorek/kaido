@@ -31,4 +31,19 @@ import WingsuitCore
     StatusItemController.fill(item, from: settings)
     #expect(item.isHidden)
   }
+
+  @Test func theSwitchToThisMacIsThereOnceAModelIs() {
+    let item = NSMenuItem(title: "Think on This Mac", action: nil, keyEquivalent: "")
+    var settings = WingsuitSettings()
+    StatusItemController.mark(item, from: settings, isReady: false)
+    #expect(item.isHidden)
+    StatusItemController.mark(item, from: settings, isReady: true)
+    #expect(!item.isHidden && item.state == .off)
+    settings.thinkOnThisMac(true)
+    StatusItemController.mark(item, from: settings, isReady: true)
+    #expect(item.state == .on)
+    // The model was deleted meanwhile: the way back stays.
+    StatusItemController.mark(item, from: settings, isReady: false)
+    #expect(!item.isHidden)
+  }
 }

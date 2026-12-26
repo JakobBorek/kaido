@@ -40,7 +40,9 @@ public final class MockTakeoverMonitor: TakeoverMonitoring {
   public let isRunning = Locked(false)
   public let startError: Locked<ActuationError?>
   public let hasDraft = Locked(false)
-  public let idle = Locked<Duration>(.seconds(60))
+  /// How long nobody has touched the Mac. It doesn't grow with the clock, and in tests a minute is over in 0.6 s: on a busy Mac the last
+  /// touch would suddenly be newer than the picture.
+  public let idle = Locked<Duration>(.seconds(86_400))
   private let handler = Mutex<(@Sendable (UserInput) -> Void)?>(nil)
   private let inputBroadcaster = Broadcaster<UserInput>()
   private let stopBroadcaster = Broadcaster<StopSignal>()

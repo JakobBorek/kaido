@@ -66,4 +66,39 @@ import Testing
       BoundKey.key(in: stored, for: router) == nil && BoundKey.key(in: stored, for: other) == "two")
     #expect(BoundKey.setting(nil, for: other, in: stored) == nil)
   }
+
+  /// One click in the menu bar on the train, and one at home.
+  @Test func theSwitchGoesToThisMacAndBack() throws {
+    var settings = WingsuitSettings()
+    settings.thinkOnThisMac(false)
+    #expect(settings.source == .claude, "nothing to go back from")
+    settings.thinkOnThisMac(true)
+    #expect(settings.source == .local)
+    settings = try JSONDecoder().decode(
+      WingsuitSettings.self, from: JSONEncoder().encode(settings))
+    settings.thinkOnThisMac(false)
+    #expect(settings.source == .claude && settings.engineBefore == nil)
+
+    settings.customEndpoint = ChatGPTPlan.endpoint(model: ChatGPTPlan.usualModel)
+    settings.engine = .custom
+    settings.thinkOnThisMac(true)
+    settings.thinkOnThisMac(true)
+    settings.thinkOnThisMac(false)
+    #expect(settings.source == .plan)
+
+    // Claude was in use, though there's a plan as well.
+    settings.engine = .claude
+    settings.thinkOnThisMac(true)
+    settings.thinkOnThisMac(false)
+    #expect(settings.source == .claude)
+
+    // Chosen in Settings, so nothing is remembered. And what was used before may be gone.
+    settings.engine = .local
+    settings.thinkOnThisMac(false)
+    #expect(settings.source == .plan)
+    settings.thinkOnThisMac(true)
+    settings.forget(.plan)
+    settings.thinkOnThisMac(false)
+    #expect(settings.source == .claude)
+  }
 }

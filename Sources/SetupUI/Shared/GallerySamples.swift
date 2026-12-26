@@ -150,37 +150,38 @@ struct SampleLog: ActionLogging {
 }
 
 struct SampleModels: ModelInstalling {
-  enum Situation: Sendable { case missing, paused, downloading, installed, full }
+  /// `plain`: the original is here, and the trained one is new.
+  enum Situation: Sendable { case missing, paused, downloading, installed, full, plain }
 
   private var situation: Situation
   init(_ situation: Situation) { self.situation = situation }
 
   private static func model(
-    _ id: String, _ name: String, _ about: String, gigabytes: Double, memory: Int,
+    _ id: String, _ name: String, _ about: String, files: [(String, Double)], memory: Int,
     isDefault: Bool = false
   ) -> LocalModelSpec {
     LocalModelSpec(
       id: id, displayName: name, role: .action, runtime: .llamaCpp, actionFormat: .guiOwl,
       repository: "", revision: "", license: "MIT",
-      files: [
+      files: files.map { name, gigabytes in
         ModelFile(
-          path: "model", url: URL(filePath: "/dev/null"), sha256: id,
+          path: name, url: URL(filePath: "/dev/null"), sha256: name,
           bytes: Int64(gigabytes * 1_000_000_000))
-      ], residentMegabytes: memory, isDefault: isDefault, about: about)
+      }, residentMegabytes: memory, isDefault: isDefault, about: about)
   }
 
   func catalog() -> ModelsLock {
     ModelsLock(models: [
       Self.model(
         "trained", "Holo for \(AppIdentity.name)",
-        "Trained for \(AppIdentity.name), which makes it faster",
-        gigabytes: 3.48, memory: 3600, isDefault: true),
+        "Trained for \(AppIdentity.name): quicker, and better at finding its way around apps",
+        files: [("holo", 3.43), ("learned", 0.024)], memory: 3700, isDefault: true),
       Self.model(
         "small", "Holo for \(AppIdentity.name), small", "The quickest. For short, clear tasks",
-        gigabytes: 0.97, memory: 1300),
+        files: [("tiny", 0.97)], memory: 1300),
       Self.model(
-        "plain", "Holo 3.1 4B", "The original, made for using any computer", gigabytes: 3.43,
-        memory: 4200),
+        "plain", "Holo 3.1 4B", "The original, made for using any computer",
+        files: [("holo", 3.43)], memory: 3700),
     ])
   }
 
@@ -188,6 +189,7 @@ struct SampleModels: ModelInstalling {
     switch situation {
     case .installed: model.isDefault ? .installed(URL(filePath: "/dev/null")) : .notInstalled
     case .paused: model.isDefault ? .partial(bytes: 1_200_000_000) : .notInstalled
+    case .plain: model.id == "plain" ? .installed(URL(filePath: "/dev/null")) : .notInstalled
     case .missing, .downloading, .full: .notInstalled
     }
   }

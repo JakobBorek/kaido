@@ -36,6 +36,15 @@ public protocol TaskRemembering: Sendable {
   func forget(_ tasks: Set<UUID>?) async
   /// Gets ready, so the first question doesn't wait.
   func warmUp() async
+  /// What stood behind a tab of an app (`AppPlaces`). Forgotten together with all tasks.
+  func keep(_ names: [String], behind door: String, in app: String) async
+  /// The doors of an app with the names behind them. First those that have most to do with what the user has said.
+  func places(in app: String, about words: String) async -> [AppPlaces.Door]
+}
+
+extension TaskRemembering {
+  public func keep(_ names: [String], behind door: String, in app: String) async {}
+  public func places(in app: String, about words: String) async -> [AppPlaces.Door] { [] }
 }
 
 public struct NoPastTasks: TaskRemembering {

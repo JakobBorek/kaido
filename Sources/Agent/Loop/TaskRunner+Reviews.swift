@@ -51,6 +51,18 @@ extension TaskRunner {
     case .refuse(let message, let task?):
       throw ActionStop.userMustAct(task: task, message: message)
     case .refuse(let message, nil): throw ActionStop.refused(message)
+    // "Reply" in a mail opens something to write in, and nothing has left yet. It mustn't use up the user's order to send, or "Send" would
+    // ask them after all.
+    case .review(let kind, _, _)
+    where (kind == .send || kind == .post) && Wording.opensAReply(target.label ?? "")
+      && !typed.isWaiting(on: sent?.scene):
+      return .unrestricted
+    case .review(let kind, _, _)
+    where (kind == .send || kind == .post) && Wording.saysNotToSend(latestWish):
+      // They've said it already, so nobody asks them again.
+      throw ActionStop.failed(
+        "The user said not to send it. What's written stays as it is. Finish now, and say that it's ready and not sent."
+      )
     case .review(let kind, _, _) where takeOrder(for: kind): return .unrestricted
     case .review(let kind, let summary, let rule):
       if let approval, clock.now() - approval.receipt.approvedAt <= tuning.approval,
@@ -257,6 +269,7 @@ extension TaskRunner {
         "The control changed while the user was deciding, so nothing was done. Look again.")
     case .cancelled:
       declined[key, default: 0] += 1
+      hasJustSaidNo = true
       throw ActionStop.declined(
         "The user said no to this. Don't try it another way. Ask what they'd like instead, or finish."
       )
@@ -294,15 +307,20 @@ extension TaskRunner {
 }
 
 extension TaskRunner {
-  /// Whether the user's own words told this task to send or post something. Only what they said or typed
+  /// What the user said last.
+  private var latestWish: String { messages.last { $0.role == .user }?.text ?? request }
+
+  /// Whether the user's own words told this task to send or post something, or to invite somebody. Only what they said or typed
   /// counts, never anything on the screen, and each order covers one message, or a few when they named
   /// several people. Buying, deleting and everything else always needs the card.
   func isOrdered(_ kind: ReviewActionKind) -> Bool {
     // Not once a page has tried to give orders: then the user looks at what goes out.
-    guard kind == .send || kind == .post, !sawOrders else { return false }
+    guard [.send, .post, .share].contains(kind), !sawOrders else { return false }
     var words = messages.filter { $0.role == .user }.map(\.text)
     if words.first != request { words.insert(request, at: 0) }
-    var allowed = words.reduce(0) { $0 + Wording.messagesOrdered(in: $1) }
+    var allowed = words.reduce(0) {
+      $0 + (kind == .share ? Wording.sharesOrdered(in: $1) : Wording.messagesOrdered(in: $1))
+    }
     // "One of them asks whether it may delete the old login." – "Yes, but keep a backup." That's the approval for the one
     // answer. A yes that nothing led up to is none.
     if allowed == 0, Wording.isYes(request), let last = earlier.last, Wording.asksForDecision(last)

@@ -23,6 +23,8 @@ public final class ChatModelProvider: ModelProvider {
   private let retries: ReplyRetries
   private let habits = Mutex(Habits())
   private let warmedAt = Mutex<MonotonicTime?>(nil)
+  /// The page a model on this Mac is reading, or has read, before anybody has asked.
+  private let ahead = Mutex<(page: Data?, work: Task<Void, any Error>?)>((nil, nil))
 
   private struct Habits {
     var limit = "max_completion_tokens"
@@ -136,9 +138,17 @@ public final class ChatModelProvider: ModelProvider {
   /// Opens the line and has the instructions and tools read, while the user is still talking. Costs nothing.
   public func readAhead(_ request: ModelRequest) async throws -> UsageEvent? {
     if place != nil {
-      let asked = SmallModel.beginning(
-        request, model: endpoint.model, form: isTrained ? .short : .full)
-      try await receive(asked.serialized()) { _ in }
+      let page = SmallModel.beginning(
+        request, model: endpoint.model, form: isTrained ? .short : .full
+      ).serialized()
+      let work: Task<Void, any Error>? = ahead.withLock { ahead in
+        guard ahead.page != page else { return nil }
+        ahead.work?.cancel()
+        let work = Task { [weak self] in _ = try await self?.receive(page) { _ in } }
+        ahead = (page, work)
+        return work
+      }
+      try await work?.value
       return nil
     }
     guard let account, let line else { return nil }
@@ -182,6 +192,13 @@ public final class ChatModelProvider: ModelProvider {
 
   private func run(_ request: ModelRequest, deliver: (ModelStreamEvent) -> Void) async throws {
     let isSmall = place != nil && request.includesComputerTools
+    // It stops where it is, and what has been read by then counts.
+    if place != nil {
+      ahead.withLock { ahead in
+        ahead.work?.cancel()
+        ahead = (nil, nil)
+      }
+    }
     let form = isSmall ? SmallModel.form(for: request, isTrained: isTrained) : .full
     let messages =
       isSmall ? SmallModel.messages(for: request, form: form) : ChatMessages.all(for: request)

@@ -118,6 +118,19 @@ struct GrammarTests {
     #expect(player.parse(sentence)?.command == .media(command))
   }
 
+  /// "When I say make Last Christmas 100 percent loud…"
+  @Test(arguments: [
+    ("make Last Christmas louder", "volumeUp"),
+    ("Make Last Christmas a bit quieter.", "changeVolume -5"),
+    ("make Last Christmas 100% loud", "setVolume 100"),
+    ("mach Last Christmas leiser", "volumeDown"),
+    ("make Seven Nation Army 20 percent louder", "changeVolume 20"),
+    ("make your voice louder", "nothing"), ("make the drums louder", "nothing"),
+    ("make the text bigger", "nothing"), ("turn the heating up to 25 percent", "nothing"),
+  ]) func aSongIsMadeLouderByItsName(_ sentence: String, _ command: String) {
+    #expect(describe(player.parse(sentence)) == command)
+  }
+
   @Test func withoutAPlayerOnlyTheKeysWork() {
     #expect(grammar.parse("next song")?.command == .media(.next))
     #expect(grammar.parse("next") == nil && grammar.parse("skip to 1:20") == nil)

@@ -1,6 +1,27 @@
 {
   "releases": [
     {
+      "version": "1.7.0",
+      "build": 456,
+      "date": "2026-12-26",
+      "notes": [
+        "Music stays as loud as you set it. Kaido turns it down only while the two of you are talking, and a volume you set by voice, key or slider stays.",
+        "“Reply to Anna that Friday is fine” and “sag Leyla, dass ich später komme” go out without another question, and “only write it” is never sent. Paying and deleting still ask for your OK, on German buttons too.",
+        "Say it the way you'd say it to a person. “The clock makes me nervous” switches the timer off, and Kaido looks behind the next tab before it asks you anything.",
+        "Kaido remembers where things are in your apps and goes straight there the next time. It's stored on your Mac, and you can switch it off.",
+        "Holo for Kaido: an AI on your Mac that has learned how Kaido works. In our tests it solves more than twice as many tasks as the normal Holo, and it's faster. Settings, AI Models, On this Mac. If you have Holo already, it's only 24 MB more.",
+        "The AI on your Mac reads the screen while you're still talking, and after that only what has changed. The first step is several times faster.",
+        "Think on This Mac: one click in the menu bar to work without internet, and one to go back.",
+        "“Make Last Christmas 100 percent loud” works at once, with the name of any song.",
+        "AirPods and other wireless headphones keep their full sound while Kaido listens."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.7.0/Kaido-1.7.0.zip",
+      "size": 55281287,
+      "sha256": "458bed5be45b3320b218bc5d12113f177d6e9a71880cc46228cbaa55dfda3f4a",
+      "minimumSystem": "26.0",
+      "dmgSize": 50810640
+    },
+    {
       "version": "1.6.0",
       "build": 378,
       "date": "2026-12-25",

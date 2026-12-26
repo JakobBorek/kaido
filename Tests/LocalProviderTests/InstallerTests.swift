@@ -61,15 +61,36 @@ import WingsuitMocks
     let model = model(server)
     let installer = installer(model)
     #expect(await installer.state(of: model) == .notInstalled)
+    #expect(!installer.hasAny)
     let progress = try await finish(installer, model)
     #expect(progress.last?.phase == .finished && progress.last?.fraction == 1)
     #expect(try isComplete(model))
     #expect(await installer.state(of: model) == .installed(installer.folder(of: model)))
+    #expect(installer.hasAny)
     let count = server.requests.value.count
     _ = try await finish(installer, model)
     #expect(server.requests.value.count == count, "nothing is fetched twice")
     try await installer.remove(model)
     #expect(await installer.state(of: model) == .notInstalled)
+  }
+
+  /// What's published really can be downloaded, the way the app does it. After `scripts/release_models.sh`, with LIVE_ADDONS=1.
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["LIVE_ADDONS"] != nil))
+  func whatTheModelsLearnedIsThere() async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
+    let lock = try JSONDecoder().decode(
+      ModelsLock.self, from: Data(contentsOf: root.appending(path: "config/models.lock")))
+    let trained = lock.models.filter { $0.addOn != nil }
+    try #require(!trained.isEmpty)
+    for var model in trained {
+      model.files = [try #require(model.addOn)]
+      let installer = installer(model)
+      let progress = try await finish(installer, model)
+      #expect(progress.last?.phase == .finished)
+      #expect(await installer.state(of: model) == .installed(installer.folder(of: model)))
+    }
   }
 
   @Test func aBrokenConnectionGoesOnWhereItStopped() async throws {

@@ -43,6 +43,14 @@ public struct ModelInstaller: ModelInstalling {
     folder.appending(path: model.id, directoryHint: .isDirectory)
   }
 
+  /// Whether there's a model that can think right now. Only looks at the sizes of files.
+  public var hasAny: Bool {
+    lock.models.contains { model in
+      model.role == .action && !model.files.isEmpty && isSafe(model)
+        && model.files.allSatisfy { $0.isWhole(Self.size(place(of: $0, in: model))) }
+    }
+  }
+
   public func state(of model: LocalModelSpec) async -> ModelInstallState {
     guard isSafe(model) else { return .notInstalled }
     let sizes = model.files.map { file in

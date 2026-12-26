@@ -48,6 +48,10 @@ public actor VoiceController: VoiceControlling {
   /// The utterance that has the app's name in it.
   private var addressed: Int?
   private var calls: Task<Void, Never>?
+  /// What plays is too loud to hear anybody.
+  private var isDrowned = false
+  /// It began while nobody could be heard, so it's the song, also when it ends after the music was turned down.
+  private var (beganDrowned, sung) = (false, Int?.none)
 
   public init(
     settings: any SettingsStoring, source: (any AudioSource)? = nil,
@@ -61,17 +65,38 @@ public actor VoiceController: VoiceControlling {
       Log.voice.notice("Using installed system speech.")
     }
   ) {
+    let lowers: SoundDucker? = settings.current.lowersMusic ? .shared : nil
+    self.init(
+      settings: settings, source: source, echo: source == nil ? EchoGuard(ducker: lowers) : nil,
+      parakeet: parakeet, system: system, synthesizer: synthesizer, own: own, isCommon: isCommon,
+      isOnCall: isOnCall, notice: notice)
+  }
+
+  init(
+    settings: any SettingsStoring, source: (any AudioSource)?, echo: EchoGuard?,
+    parakeet: (any SpeechEngine)? = ParakeetEngine(),
+    system: any SpeechEngine = SystemSpeechEngine(),
+    synthesizer: any SpeechSynthesizing = Synthesizer(),
+    own: OwnVoice? = nil,
+    isCommon: @escaping @MainActor @Sendable (String) -> Bool = { _ in false },
+    isOnCall: (@Sendable () -> Bool)? = nil,
+    notice: @escaping @Sendable (String) -> Void = { _ in
+      Log.voice.notice("Using installed system speech.")
+    }
+  ) {
     self.settings = settings
     // Only somebody who has answers read out needs them taken out of the recording again.
     self.source =
-      source ?? MicrophoneSource(cancelsEcho: { [settings] in settings.current.spokenReplies })
+      source
+      ?? MicrophoneSource(
+        cancelsEcho: { [settings] in settings.current.spokenReplies },
+        sparesHeadphones: { [settings] in settings.current.sparesHeadphones })
     self.preferred = parakeet
     self.system = system
     speaker = synthesizer
     self.isCommon = isCommon
     self.own = own
-    let lowers: SoundDucker? = settings.current.lowersMusic ? .shared : nil
-    echo = source == nil ? EchoGuard(ducker: lowers) : nil
+    self.echo = echo
     // A source of its own is a test or a file, and nobody phones there.
     let isAlone = source != nil
     self.isOnCall = isOnCall ?? { !isAlone && OtherApps.now().isOnCall }
@@ -85,7 +110,18 @@ public actor VoiceController: VoiceControlling {
   public func expect(_ context: SpokenContext) async {
     self.context = context
     (engine as? ParakeetEngine)?.setDictating(context.isDictating || context.isExplaining)
+    echo?.isUsersTurn(
+      context.isDictating || context.isExplaining || context.isDeciding || context.isAnswering)
   }
+
+  public func listenClosely() async {
+    // What was heard until now is the song. The user's sentence begins here.
+    (engine as? ParakeetEngine)?.finishSentence()
+    echo?.listenClosely()
+    lookAround()
+  }
+
+  public func answered() async { echo?.answered() }
 
   public func finishSentence() async { (engine as? ParakeetEngine)?.finishSentence() }
 
@@ -231,6 +267,9 @@ public actor VoiceController: VoiceControlling {
     guard generation == ticket, !isMuted else { return }
     switch event {
     case .speechStarted(let time):
+      // Over loud music it's the singer. Nothing stops for them.
+      beganDrowned = echo?.isDeaf ?? false
+      guard !beganDrowned else { return }
       echo?.makeRoom()
       filter.speechStarted(at: time)
       await interrupt(ticket)
@@ -243,6 +282,7 @@ public actor VoiceController: VoiceControlling {
         streamID = update.utterance
         utterance += 1
         finalSeen = false
+        sung = beganDrowned ? utterance : nil
       }
       guard !finalSeen else { return }
       finalSeen = update.isFinal
@@ -268,6 +308,7 @@ public actor VoiceController: VoiceControlling {
       let isForUs = isAddressed(update)
       update = await understood(update)
       guard generation == ticket, isForUs else { return }
+      if update.isFinal, !update.text.isEmpty { echo?.heard() }
       if update.isFinal, let end = update.speechEndedAt, update.at >= end {
         // The wait is on purpose. What counts is how late the text is after it.
         let patience =
@@ -281,20 +322,33 @@ public actor VoiceController: VoiceControlling {
   }
 
   /// On the phone, most of what the user says is for somebody else. What isn't is said with the app's name.
+  /// Over loud music nearly all of it is the song.
   private func isAddressed(_ update: TranscriptUpdate) -> Bool {
-    lookForCall()
+    lookAround()
     // Dictation was asked for, and is about nothing else.
-    guard wasOnCall, !context.isDictating, addressed != update.utterance else { return true }
-    guard WakePhrase.addresses(update.text) else { return false }
+    guard wasOnCall || isDrowned || sung == update.utterance, !context.isDictating,
+      addressed != update.utterance
+    else { return true }
+    guard WakePhrase.addresses(update.text) else {
+      if isDrowned { sung = update.utterance }
+      return false
+    }
     addressed = update.utterance
+    if isDrowned { echo?.listenClosely() }
     return true
   }
 
-  private func lookForCall() {
-    let now = isOnCall()
-    guard now != wasOnCall else { return }
-    wasOnCall = now
-    feed.send(.onCall(now))
+  private func lookAround() {
+    let isCall = isOnCall()
+    if isCall != wasOnCall {
+      wasOnCall = isCall
+      feed.send(.onCall(isCall))
+    }
+    let isDeaf = echo?.isDeaf ?? false
+    if isDeaf != isDrowned {
+      isDrowned = isDeaf
+      feed.send(.overMusic(isDeaf))
+    }
   }
 
   /// Reads the words with the screen in mind. "It prove" with a card open is "Approve", in the box as well.
@@ -353,13 +407,14 @@ public actor VoiceController: VoiceControlling {
     status.withLock { $0.listening = value }
     feed.send(.listening(value))
     calls?.cancel()
-    (wasOnCall, addressed) = (false, nil)
+    (wasOnCall, isDrowned, addressed) = (false, false, nil)
+    (beganDrowned, sung) = (false, nil)
     guard value else { return }
     // Said on the bar before anybody wonders why it doesn't answer.
     calls = Task { [weak self] in
       while !Task.isCancelled {
-        await self?.lookForCall()
-        try? await Task.sleep(for: .seconds(1))
+        await self?.lookAround()
+        try? await Task.sleep(for: .milliseconds(500))
       }
     }
   }

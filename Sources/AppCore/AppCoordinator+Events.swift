@@ -125,6 +125,7 @@ extension AppCoordinator {
           detail: "\(action.outcome.rawValue) \(action.summary)"))
     case .reply(_, let reply):
       if let rect = reply.near, canWork { dependencies.overlay.showCaption(reply.text, near: rect) }
+      Task { [voice = dependencies.voice] in await voice.answered() }
       speak(reply.text)
     case .voice(.listening(true)): play(.listen)
     case .voice(.speechStarted): lookForWords()

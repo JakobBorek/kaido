@@ -7,8 +7,9 @@ it stops.
 [**Download for Mac**](https://github.com/JakobBorek/kaido/releases/latest/download/Kaido.dmg) ·
 [Website and film](https://kaido-assistant.vercel.app)
 
-Needs Apple silicon, macOS 26 or later, and a ChatGPT plan or your own key from Claude, OpenAI, Google, OpenRouter, xAI, Mistral or Groq, or
-a model server on your Mac. You set a budget for the week and a limit for the day, and Kaido stops there.
+Needs Apple silicon, macOS 26 or later, and something to think with: a ChatGPT plan, your own key from Claude, OpenAI, Google, OpenRouter, xAI,
+Mistral or Groq, a model server on your Mac, or a small AI, trained for Kaido, that runs on your Mac, free and without internet. You set a budget
+for the week and a limit for the day, and Kaido stops there.
 
 Kaido isn't registered with Apple. The first time, macOS stops it: open System Settings, Privacy & Security, scroll down
 and press **Open Anyway**.
@@ -30,6 +31,7 @@ Good places to start:
 | What the model is told | `Sources/Providers/ClaudeProvider/Conversation/Prompts.swift` |
 | The tools it has | `Sources/WingsuitCore/ToolCatalog.swift`, `Sources/AgentTools` |
 | Providers and prices | `Sources/WingsuitCore/ModelServices.swift`, `Sources/Providers/ClaudeProvider/Chat` |
+| The AI on your Mac | `config/models.lock`, `Sources/Providers/LocalProvider`, how it was trained: `research/tune` |
 | The bar, the icon, the cards | `Sources/ShellUI` |
 | Settings | `Sources/SetupUI/Settings/Panes` |
 | Colours, sizes, times | `Sources/WingsuitCore/DesignTokens.swift` |
@@ -59,9 +61,10 @@ scripts/talk.sh "Set the level to 60"   # the real model on a practice window, c
 
 ## What leaves your Mac
 
-While a task runs, screenshots, text on the screen and your request go to the provider you chose. Speech becomes text on
-your Mac. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you can read. Once a day Kaido asks its website whether there's a new version, which you can
-switch off. There's no account and no tracking.
+While a task runs, screenshots, text on the screen and your request go to the provider you chose. With the AI on your Mac they stay on it. Speech
+becomes text on your Mac. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you can read. So are your earlier tasks and the names
+of the buttons that stood behind the tabs of an app: only what fits goes along with a request, and Settings, Teach has a switch for it. Once a day Kaido
+asks its website whether there's a new version, which you can switch off. There's no account and no tracking.
 
 ## Help out
 

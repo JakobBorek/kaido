@@ -1,0 +1,47 @@
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 5fddbbf..ff52000 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -4509,13 +4509,22 @@ private:
+                             }
+                         }
+ 
++                        // Kaido: pages of a few hundred tokens that change somewhere in the middle from one request to the next. With a small min
++                        // step there is a checkpoint every so many tokens, and the next page is only read from where it begins to differ.
++                        if (do_checkpoint && params_base.checkpoint_min_step > 0 && params_base.checkpoint_min_step < n_ubatch &&
++                            slot.prompt.n_tokens() % params_base.checkpoint_min_step == 0) {
++                            break;
++                        }
++
+                         // process the last few tokens of the prompt separately in order to allow for a checkpoint to be created.
+                         // create checkpoints that many tokens before the end of the prompt:
+                         //  - 4 + n_ubatch
+                         //  - 4
+                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
+                         if (do_checkpoint) {
+-                            static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
++                            // Kaido: and 24, which is before the end of the user's message. A page read ahead goes on from there.
++                            const int n_message_end = params_base.checkpoint_min_step > 0 && params_base.checkpoint_min_step < n_ubatch ? 24 : 4;
++                            const int checkpoint_offsets[] = {4 + n_ubatch, n_message_end, 4};
+ 
+                             bool should_break = false;
+                             for (int offset : checkpoint_offsets) {
+@@ -4562,7 +4571,8 @@ private:
+                     } else {
+                         // skip ordinary mid-prompt checkpoints, unless the batch starts a user
+                         // message or we are near the end of the prompt
+-                        if (!is_user_start && !near_prompt_end) {
++                        const bool is_every_step = params_base.checkpoint_min_step > 0 && params_base.checkpoint_min_step < n_ubatch;
++                        if (!is_user_start && !near_prompt_end && !is_every_step) {
+                             do_checkpoint = false;
+                         }
+                     }
+@@ -4583,7 +4593,7 @@ private:
+                     do_checkpoint = do_checkpoint && (
+                             slot.prompt.checkpoints.empty() ||
+                             is_last_user_message || near_prompt_end ||
+-                            n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
++                            n_tokens_start >= slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
+                     SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
+ 
+                     // note: we create the checkpoint before calling llama_decode(), so the current batch is not

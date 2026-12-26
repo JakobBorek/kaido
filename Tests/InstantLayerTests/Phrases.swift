@@ -176,6 +176,14 @@ enum Phrases {
     turn it up by ten percent = changeVolume 10
     turn the volume down a bit = changeVolume -5
     a lot louder = changeVolume 25
+    make it 100% loud = setVolume 100
+    make Last Christmas 100% loud = setVolume 100
+    can you make last Christmas one hundred percent loud please = setVolume 100
+    make the music 60 percent loud = setVolume 60
+    make 99 Luftballons 80 percent loud = setVolume 80
+    turn Last Christmas up to 100 percent loud = setVolume 100
+    mach Last Christmas 100 Prozent laut = setVolume 100
+    mach es 50 prozent laut = setVolume 50
     lautstärke auf 30 prozent = setVolume 30
     mach die Musik leiser = volumeDown
     mute = mute
@@ -329,6 +337,13 @@ enum Phrases {
     volume
     what's the volume
     set the volume to 150 percent
+    make it loud
+    make the logo 100 percent
+    make Last Christmas louder
+    make the ending of my essay less loud
+    play Last Christmas 100 percent loud
+    how loud is it
+    it's 100 percent loud
     turn up the volume on YouTube
     turn it up to 11
     raise it by 10 percent

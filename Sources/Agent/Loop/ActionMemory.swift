@@ -12,6 +12,16 @@ struct TypedText: Sendable {
 
   private static let limit = 4000
 
+  /// Whether something has been written in this task that's still waiting on `screen`. What was searched for isn't meant.
+  func isWaiting(on screen: AXSnapshot?) -> Bool {
+    guard let screen else { return !unknownField.isEmpty || texts.values.contains { !$0.isEmpty } }
+    return !unknownField.isEmpty
+      || screen.elements.contains { element in
+        texts[element.id]?.isEmpty == false && element.role != "SearchField"
+          && element.subrole != "AXSearchField"
+      }
+  }
+
   /// The field's text with this action's added. Nil when the action types nothing.
   func pending(after action: AgentAction, in field: AXElementID?) -> String? {
     switch action {
@@ -105,13 +115,27 @@ struct RepetitionWatch: Sendable {
   private var warnings = 0
   /// How often each action was taken from the same screen, whether or not it did something.
   private var visits: [Visit] = []
+  /// Looks in a row, with nothing done in between.
+  private var looks = 0
 
+  private static let lookLimit = 8
   private static let limit = 3
   private static let sameScreenLimit = 6
   private static let memory = 100
 
+  /// Looking may be repeated, but not for ever: where nobody does anything, nothing new shows up.
+  mutating func look() -> Advice {
+    looks += 1
+    guard looks % Self.lookLimit == 0 else { return .none }
+    return looks > Self.lookLimit ? .askUser : .tryAnotherWay
+  }
+
+  /// It's waiting for something on purpose, so the next look may show something new.
+  mutating func wait() { looks = 0 }
+
   /// `scene` identifies what was on screen before the action.
   mutating func record(_ action: AgentAction, hadEffect: Bool, scene: String?) -> Advice {
+    looks = 0
     guard let footprint = Self.footprint(of: action) else { return .none }
     if hadEffect {
       last = nil

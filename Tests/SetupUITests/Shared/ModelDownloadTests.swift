@@ -141,10 +141,40 @@ final class QueueInstaller: ModelInstalling {
     #expect(await eventually { installer.started.value == ["plain", "trained"] })
     #expect(downloads.state(of: plain) == .installed)
     #expect(downloads.missingBytes(for: [trained]) == 50, "the rest is here already")
+    #expect(downloads.better(than: plain) == nil, "it's on its way")
     #expect(downloads.current(chosen: "trained")?.id == "plain", "what's here works meanwhile")
     installer.finish()
     #expect(await eventually { downloads.state(of: trained) == .installed })
     #expect(downloads.current(chosen: "trained")?.id == "trained")
+  }
+
+  /// After an update there may be a new recommended model. The one that's here goes on working, and nothing says otherwise.
+  @Test func aNewModelDoesntPutTheOldOneOutOfWork() async {
+    var (new, old) = (model, model)
+    (new.id, new.displayName, new.isDefault) = ("new", "New", true)
+    (old.id, old.displayName, old.isDefault) = ("old", "Old", false)
+    let installer = QueueInstaller([old, new])
+    let downloads = ModelDownloads(installer: installer)
+    await downloads.refresh()
+    #expect(downloads.models.map(\.id) == ["new", "old"], "the recommended one comes first")
+    #expect(!downloads.isInstalled(nil) && downloads.model(id: nil)?.id == "new")
+    #expect(downloads.model(id: "old")?.id == "old", "what was chosen is what gets loaded")
+
+    downloads.download(old)
+    #expect(await eventually { installer.started.value == ["old"] })
+    installer.finish()
+    #expect(await eventually { downloads.state(of: old) == .installed })
+    for chosen in [nil, "old", "new", "gone"] {
+      #expect(downloads.isInstalled(chosen) && downloads.model(id: chosen)?.id == "old")
+    }
+
+    #expect(downloads.better(than: old)?.id == "new", "the same files, so nothing is missing")
+    downloads.download(new)
+    #expect(await eventually { installer.started.value == ["old", "new"] })
+    installer.finish()
+    #expect(await eventually { downloads.state(of: new) == .installed })
+    #expect(downloads.model(id: nil)?.id == "new", "as soon as the better one is here, it's used")
+    #expect(downloads.model(id: "old")?.id == "old", "unless the user chose the other one")
   }
 
   @Test func whoWaitsCanBeSentAway() async {

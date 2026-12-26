@@ -88,6 +88,8 @@ public struct CustomEndpoint: Sendable, Hashable, Codable {
 public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var shortcut = KeyCombo.optionUp
   public var engine = EngineKind.claude
+  /// What was in use before the switch in the menu bar was set to this Mac.
+  public var engineBefore: EngineKind?
   public var modelSpeed = ModelSpeed.standard
   public var actionSpeed = ActionSpeed.balanced
   /// Settings → Advanced: model. Nil follows `modelSpeed`.
@@ -129,6 +131,8 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var speechEngine = SpeechEngineKind.parakeet
   /// Turns what the Mac plays down while the user speaks.
   public var lowersMusic = true
+  /// With wireless headphones the Mac's own microphone listens. Theirs would turn the music into a phone call.
+  public var sparesHeadphones = true
   /// Leaves out people who talk further away from the microphone.
   public var hearsOnlyNearVoice = true
   /// The user's voice as numbers, once they have taught it. Stays on this Mac.
@@ -197,6 +201,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     }
     shortcut = read(.shortcut, defaults.shortcut)
     engine = read(.engine, defaults.engine)
+    engineBefore = (try? values.decodeIfPresent(EngineKind.self, forKey: .engineBefore)) ?? nil
     modelSpeed = read(.modelSpeed, defaults.modelSpeed)
     actionSpeed = read(.actionSpeed, defaults.actionSpeed)
     claudeModel = (try? values.decodeIfPresent(String.self, forKey: .claudeModel)) ?? nil
@@ -224,6 +229,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     spokenReplies = read(.spokenReplies, defaults.spokenReplies)
     speechEngine = read(.speechEngine, defaults.speechEngine)
     lowersMusic = read(.lowersMusic, defaults.lowersMusic)
+    sparesHeadphones = read(.sparesHeadphones, defaults.sparesHeadphones)
     hearsOnlyNearVoice = read(.hearsOnlyNearVoice, defaults.hearsOnlyNearVoice)
     voiceProfile = (try? values.decodeIfPresent([Float].self, forKey: .voiceProfile)) ?? nil
     hearsOnlyOwnVoice = read(.hearsOnlyOwnVoice, defaults.hearsOnlyOwnVoice)

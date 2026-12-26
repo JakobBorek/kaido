@@ -60,15 +60,26 @@ final class StagedProvider: ModelProvider {
     func fail(_ error: ProviderError) { stream.finish(throwing: error) }
   }
 
-  let descriptor = ProviderDescriptor(
-    id: "staged", engine: .claude, displayName: "Staged", supportsKeyframes: true, isMetered: true)
+  let descriptor: ProviderDescriptor
+  /// What it was given to read before anybody asked.
+  let ahead = Locked<[ModelRequest]>([])
   let requests = Locked<[ModelRequest]>([])
   let advice = Locked(CompactionAdvice.unnecessary)
   let compactions = Locked(0)
   private let replies: AsyncStream<Reply>
   private let source: AsyncStream<Reply>.Continuation
 
-  init() { (replies, source) = AsyncStream.makeStream(of: Reply.self) }
+  init(engine: EngineKind = .claude) {
+    (replies, source) = AsyncStream.makeStream(of: Reply.self)
+    descriptor = ProviderDescriptor(
+      id: "staged", engine: engine, displayName: "Staged", supportsKeyframes: true,
+      isMetered: engine != .local)
+  }
+
+  func readAhead(_ request: ModelRequest) async throws -> UsageEvent? {
+    ahead.update { $0.append(request) }
+    return nil
+  }
 
   func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelStreamEvent, any Error> {
     let number = requests.update {

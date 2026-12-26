@@ -52,6 +52,18 @@ extension WingsuitSettings {
     }
   }
 
+  /// The switch in the menu bar: to this Mac, and back to what was in use before.
+  public mutating func thinkOnThisMac(_ isOn: Bool) {
+    guard isOn != (engine == .local) else { return }
+    if isOn {
+      (engineBefore, engine) = (engine, .local)
+    } else {
+      let before = engineBefore ?? .custom
+      engine = before == .custom && customEndpoint != nil ? .custom : .claude
+      engineBefore = nil
+    }
+  }
+
   /// Adds a provider or changes it. With `using`, or when it's in use already, it's the one that works from now on.
   public mutating func save(_ provider: CustomEndpoint, using: Bool) {
     if using || customEndpoint?.baseURL == provider.baseURL && customEndpoint?.usesPlan != true {

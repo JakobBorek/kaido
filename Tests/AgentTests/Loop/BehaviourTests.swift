@@ -286,6 +286,45 @@ import WingsuitMocks
     seventh.finish()
   }
 
+  /// A small model took 57 looks in a row at a window it couldn't get at, and would have gone on all night.
+  @Test(arguments: [true, false]) func lookingForEverEnds(_ mayAsk: Bool) async throws {
+    let provider = StagedProvider()
+    let rig = EngineRig(provider: provider)
+    let task = await rig.run(
+      mayAsk ? "press the button" : "press the button and don't ask me anything")
+    for look in 1...16 {
+      let reply = await provider.next()
+      if look == 9 {
+        let advice = reply.request.lastUserTurn?.results[0].result
+        #expect(advice?.isError == true && advice?.text.contains("looked several times") == true)
+      }
+      reply.call(.computer(.screenshot))
+      reply.finish()
+    }
+    await rig.waitForState("an end to it", of: task) {
+      switch $0 {
+      case .paused(.waitingForAnswer(let question)): mayAsk && question.contains("How should I")
+      case .failed(let message): !mayAsk && message.contains("didn't find")
+      default: false
+      }
+    }
+    #expect(provider.requests.value.count == 16)
+  }
+
+  @Test func lookingIsFineWhileSomethingHappens() {
+    var watch = RepetitionWatch()
+    var given: Set<RepetitionWatch.Advice> = []
+    for round in 0..<40 {
+      given.insert(watch.look())
+      if round % 5 == 4 { watch.wait() }
+      if round % 7 == 6 {
+        given.insert(
+          watch.record(.computer(.key(chord: "\(round)", count: 1)), hadEffect: true, scene: nil))
+      }
+    }
+    #expect(given == [.none])
+  }
+
   @Test func whatCountsAsRepeating() {
     var watch = RepetitionWatch()
     func click(_ x: Double) -> AgentAction {

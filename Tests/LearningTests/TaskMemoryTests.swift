@@ -122,6 +122,57 @@ import WingsuitCore
     clean()
   }
 
+  private func names(_ memory: TaskMemory, _ app: String) async -> [String: [String]] {
+    Dictionary(
+      uniqueKeysWithValues: await memory.places(in: app, about: "").map { ($0.name, $0.behind) })
+  }
+
+  /// "The clock makes me nervous" brings the tab with the timer to the front.
+  @Test(.enabled(if: hasModel)) func theTabThatFitsComesFirst() async {
+    let memory = TaskMemory(file: file, meaning: Self.model)
+    let app = "com.example.quiz"
+    await memory.keep(["Skip question", "Use joker"], behind: "Round", in: app)
+    await memory.keep(["Challenge a friend"], behind: "Ranking", in: app)
+    await memory.keep(["Level", "Topic", "Timer"], behind: "Settings page", in: app)
+    await memory.finishPlaces()
+    #expect(
+      await memory.places(in: app, about: "the clock makes me nervous").first?.name
+        == "Settings page")
+    #expect(
+      await memory.places(in: app, about: "I want to play against Tom").first?.name == "Ranking")
+    let later = TaskMemory(file: file, meaning: Self.model)
+    #expect(await later.places(in: app, about: "skip this question").first?.name == "Round")
+    clean()
+  }
+
+  @Test func whereThingsAreInAnApp() async throws {
+    let places = file.deletingLastPathComponent().appending(path: "places.json")
+    let memory = TaskMemory(file: file, meaning: nil, isSecret: { $0.contains("hunter2") })
+    await memory.keep(["Data abroad", "Zone"], behind: "Travel", in: "com.example.mobile")
+    await memory.keep(["hunter2"], behind: "Secrets", in: "com.example.mobile")
+    await memory.keep(["Dark"], behind: "Appearance", in: "com.apple.settings")
+    await memory.finishPlaces()
+    let rights = try FileManager.default.attributesOfItem(atPath: places.path)[.posixPermissions]
+    #expect(rights as? Int == 0o600)
+    let later = TaskMemory(file: file, meaning: nil)
+    #expect(await names(later, "com.example.mobile") == ["Travel": ["Data abroad", "Zone"]])
+    #expect(await later.places(in: "com.example.other", about: "").isEmpty)
+    // The app has changed since.
+    await later.keep(["Roaming"], behind: "Travel", in: "com.example.mobile")
+    #expect(await names(later, "com.example.mobile") == ["Travel": ["Roaming"]])
+    for number in 0..<60 {
+      await later.keep(["Name"], behind: "Door \(number)", in: "com.example.big")
+    }
+    #expect(await later.places(in: "com.example.big", about: "").count == TaskMemory.mostDoors)
+    let off = TaskMemory(file: file, meaning: nil, isOn: { false })
+    await off.keep(["Name"], behind: "Door", in: "com.example.off")
+    #expect(await off.places(in: "com.example.mobile", about: "").isEmpty)
+    await later.forget(nil)
+    #expect(await later.places(in: "com.example.mobile", about: "").isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: places.path))
+    clean()
+  }
+
   @Test func aDamagedLineLosesOnlyItself() async throws {
     _ = await remembered(Array(Self.tasks.prefix(3)))
     var data = try Data(contentsOf: file)

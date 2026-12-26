@@ -22,6 +22,10 @@ public struct SafetyRules: SafetyChecking {
         "jetzt kaufen", "confirmer la commande", "confirmar compra", "conferma ordine", "pay",
         "buy", "purchase", "subscribe", "place order", "checkout", "confirm order",
         "transfer money", "kaufen", "bezahlen", "zahlung", "bestellen", "acheter", "payer",
+        "order now", "place your order", "complete order", "complete purchase", "submit order",
+        "confirm purchase", "confirm and pay", "confirm booking", "book now", "start free trial",
+        "donate", "zahlen", "buchen", "spenden", "abonnieren", "bestellung abschicken",
+        "bestellung aufgeben", "kauf abschliessen", "kauf abschließen",
         "commander",
         "comprar", "pagar", "realizar pedido", "acquista", "paga", "ordina",
       ]
@@ -109,11 +113,48 @@ public struct SafetyRules: SafetyChecking {
     ].contains(label) {
       return nil
     }
-    for (kind, names) in labels {
-      for name in names where label == name || label.hasPrefix(name + " ") { return kind }
+    if ["kostenpflichtig", "zahlungspflichtig", "obligation de paiement"].contains(
+      where: label.contains)
+    {
+      return .purchase
     }
-    return nil
+    let words = label.split(separator: " ").map(String.init)
+    for (kind, names) in labels {
+      for name in names where label == name || label.hasPrefix(name + " ") {
+        if twofold.contains(name), words.count > 1, !afterAVerb.contains(words[1]) { continue }
+        return kind
+      }
+    }
+    // In German the verb comes last: "Jetzt bezahlen", "Foto löschen". "Nicht senden" is the opposite.
+    guard words.count > 1, let last = words.last,
+      !["nicht", "nie", "niemals", "kein", "keine", "ohne"].contains(words[0])
+    else { return nil }
+    if twofold.contains(last), !beforeAVerb.contains(words[0]), title != title.uppercased(),
+      title.split(whereSeparator: { !$0.isLetter }).last?.first?.isUppercase == true
+    {
+      return nil
+    }
+    let kind = lastVerbs.first { $0.1.contains(last) }?.0
+    // That empties a field or shows more again. Nothing is lost.
+    let harmless: Set = [
+      "suche", "suchfeld", "suchbegriff", "eingabe", "feld", "filter", "auswahl",
+    ]
+    return kind == .delete && words.contains(where: harmless.contains) ? nil : kind
   }
+
+  /// To pay, to post and to donate, but also numbers, items and donations: "Zahlen formatieren", "Offene Posten", "Meine Spenden". German writes
+  /// things with a capital letter.
+  private static let twofold: Set = ["zahlen", "posten", "spenden"]
+  private static let afterAVerb: Set = ["mit", "per", "jetzt", "und", "an", "auf", "in", "bei"]
+  private static let beforeAVerb: Set = ["jetzt", "mit", "per", "hier", "sofort", "und"]
+
+  private static let lastVerbs: [(ReviewActionKind, Set<String>)] = [
+    (.purchase, ["kaufen", "bezahlen", "zahlen", "bestellen", "buchen", "spenden", "abonnieren"]),
+    (.delete, ["loschen", "entfernen", "verwerfen", "leeren"]),
+    (.send, ["senden", "abschicken", "absenden", "verschicken", "weiterleiten"]),
+    (.post, ["veroffentlichen", "posten"]), (.share, ["freigeben", "teilen", "einladen"]),
+    (.permission, ["erlauben", "zulassen", "gestatten"]), (.submitPersonal, ["einreichen"]),
+  ]
 
   private static func refuses(_ reason: String) -> SafetyVerdict {
     .refuse(modelMessage: reason, userMustAct: "Please do this step yourself, then press Continue.")
@@ -277,8 +318,12 @@ public struct SafetyRules: SafetyChecking {
       }
     }
 
+    // "Trash" in a list of folders or in the Dock opens it. A button of that name throws something away.
+    let isPlace =
+      ["row", "cell", "link", "radiobutton", "tab", "dockitem", "outlinerow"].contains(role)
+      && ["trash", "bin", "deleted items", "recently deleted"].contains(RuleText.words(label))
     if activation && !["menu", "menubaritem", "axmenubaritem", "axmenu"].contains(role)
-      && !isSearch && !isGoing && bundle != "com.apple.calculator"
+      && !isSearch && !isGoing && !isPlace && bundle != "com.apple.calculator"
     {
       if let option, let detected = Self.kind(for: option) {
         kind = detected

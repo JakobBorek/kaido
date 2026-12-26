@@ -208,6 +208,7 @@ extension TaskRunner {
   }
 
   func say(_ text: String) -> CallOutcome {
+    if let back = sentBackToLook(text) { return back }
     messages.append(.init(role: .assistant, text: text))
     lastSaid = text
     // Next to what was just drawn, a short sentence is easier to follow than in the bar.
@@ -224,6 +225,18 @@ extension TaskRunner {
         result: .text(
           "The user doesn't want to be asked anything. Choose the most sensible option yourself, go on, and say at the end what you chose. If it can't be done without them, finish and say why."
         ))
+    }
+    if !hasBeenSentBack, engine != .local, Wording.asksWhetherUnderstood(question) {
+      hasBeenSentBack = true
+      return .failed(
+        "Not asked: you've just said yourself what they mean, and that's reason enough to do it. Do it now. Whatever needs a yes is asked about by itself."
+      )
+    }
+    if !hasBeenSentBack, let doors = unseenDoors() {
+      hasBeenSentBack = true
+      return .failed(
+        "Not asked yet, because you haven't looked around. What they mean may be behind one of these: \(doors). If one fits what they said, press it and do it there. Ask only if none does."
+      )
     }
     hold(question: question, for: .model)
     return CallOutcome(
@@ -247,6 +260,43 @@ extension TaskRunner {
       ))
   }
 
+  /// The parts of the app it could still look into, as long as it has done nothing but look.
+  private func unseenDoors() -> String? {
+    guard !isTeaching, engine != .local, actionsDone == openedDoors.count, let screen = sent?.scene
+    else { return nil }
+    let doors = AppPlaces.doorNames(on: screen).filter { !openedDoors.contains($0) }
+    guard doors.count + openedDoors.count > 2, !doors.isEmpty else { return nil }
+    return doors.map { ContextWriter.quoted($0, limit: 40) }.joined(separator: ", ")
+  }
+
+  /// "That isn't visible here", said without having looked behind a single tab. It's sent there, and to one more if it wasn't that one.
+  private func sentBackToLook(_ text: String) -> CallOutcome? {
+    guard !hasBeenSentBack || openedDoors.count == 1, Wording.saysItIsNotThere(text),
+      let doors = unseenDoors()
+    else { return nil }
+    hasBeenSentBack = true
+    return .failed(
+      "Not said yet, because you haven't looked everywhere. It may be behind one of these: \(doors). Press the likeliest one, and answer from what you see there. If it has nothing to do with this app, open the app or the web page that knows."
+    )
+  }
+
+  /// One thing was pressed, it only opened a part of the app, and nobody has seen what's there. That's rarely the end of what was asked.
+  private func hasOnlyOpenedSomething() async -> CallOutcome? {
+    guard !hasBeenSentBack, !isTeaching, engine != .local, pressed.count == 1,
+      draft.actions.count == 1, let (door, before) = pressed.first,
+      let geometry = sent?.geometry,
+      !Wording.asksToOpen(
+        door.label, in: messages.filter { $0.role == .user }.map(\.text) + [request]),
+      let screen = await elementList.current(for: geometry)?.snapshot,
+      AppPlaces.behind(door, before: before, after: screen) != nil
+    else { return nil }
+    hasBeenSentBack = true
+    return CallOutcome(
+      result: .text(
+        "Not accepted yet: this has only opened \(ContextWriter.quoted(door.label, limit: 40)). Go on there with what was asked, or call task_done again if opening it was all."
+      ), end: .question)
+  }
+
   func finishTask(_ summary: String) async throws -> CallOutcome {
     // The user may still be adding to the request.
     while isInputOpen, draft.messages.isEmpty {
@@ -259,6 +309,8 @@ extension TaskRunner {
         result: .text("Not finished yet: the user has added something. It follows below."),
         end: .correction)
     }
+    if let back = sentBackToLook(summary) { return back }
+    if let back = await hasOnlyOpenedSomething() { return back }
     if let doubt {
       self.doubt = nil
       return CallOutcome(
@@ -272,7 +324,9 @@ extension TaskRunner {
         result: .text("Not accepted yet: the screen is still loading. Check the new picture."),
         end: .question)
     }
-    finish(summary)
+    // A small model likes to say that it's done, also when the user has just said no to it.
+    let isUntrue = engine == .local && hasJustSaidNo && !Wording.saysNotDone(summary)
+    finish(isUntrue ? "Okay, I left it." : summary)
     return CallOutcome(result: .ok, end: .finished)
   }
 

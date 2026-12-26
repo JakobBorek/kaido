@@ -144,6 +144,14 @@ extension TaskRunner {
       case .showModel(let request): return try await show(request)
       case .draw(let request): return try await draw(request)
       case .quitSelf:
+        // "That's enough, unplug it", said to the app of a car, made it disappear.
+        let said = [request] + messages.filter { $0.role == .user }.map(\.text)
+        if !hasBeenSentBack, !said.contains(where: Wording.mayBeAboutLeaving) {
+          hasBeenSentBack = true
+          return .failed(
+            "Not quit: they said nothing about you leaving. It's about the app in front of them. Do what they want there."
+          )
+        }
         events.send(.quitRequested)
         finish("")
         return CallOutcome(result: .ok, end: .finished)
@@ -228,11 +236,13 @@ extension TaskRunner {
   ) async throws -> CallOutcome {
     switch computer {
     case .screenshot:
+      if let outcome = lookedTooOften() { return outcome }
       _ = await dependencies.watcher.waitUntilSettled(
         since: draft.changesSince ?? sent?.readyAt ?? clock.now(), timeout: tuning.settle)
       try Task.checkCancellation()
       return CallOutcome(result: .image(try await newestPicture()))
     case .zoom(let region):
+      if let outcome = lookedTooOften() { return outcome }
       guard let geometry = sent?.geometry, let frame = dependencies.frames.latestFrame else {
         throw ActionStop.failed("There's no picture to zoom into. Take a screenshot first.")
       }
@@ -251,6 +261,7 @@ extension TaskRunner {
       return CallOutcome(
         result: .text("X=\(Int(position.x.rounded())),Y=\(Int(position.y.rounded()))"))
     case .wait(let duration):
+      repetition.wait()
       try await wait(atMost: duration)
       return .ok
     default: break
@@ -267,6 +278,26 @@ extension TaskRunner {
     let effect = dependencies.watcher.predictEffect(of: input, target: target.element)
     return try await touch(
       action, .input(input), target: target, effect: effect, clearance: clearance)
+  }
+
+  /// Some models look again and again and never act, above all small ones that don't find what they need. Nothing else would end that.
+  private func lookedTooOften() -> CallOutcome? {
+    switch repetition.look() {
+    case .none: return nil
+    case .tryAnotherWay:
+      return .failed(
+        "You've looked several times in a row without doing anything, so nothing new will show. Act on what you see, ask the user, or finish and say what's missing."
+      )
+    case .askUser where asksNothing:
+      fail("I looked several times and didn't find what I need for this.")
+      return .failed("The task has ended, because looking again led nowhere.")
+    case .askUser:
+      hold(
+        question:
+          "I've looked several times and don't find what I need for this. How should I go on?",
+        for: .model)
+      return .failed("Looking again has led nowhere. The user has been asked how to go on.")
+    }
   }
 
   private func input(for computer: ComputerAction) throws -> InputAction {
@@ -642,6 +673,16 @@ extension TaskRunner {
     typed.record(action, in: target.element?.id)
     if let geometry = sent?.geometry { Task { await elementList.refresh(for: geometry) } }
     let outcome = judge(seen, result, action, effect: effect, target: target)
+    if !outcome.result.isError { (hasJustSaidNo, actionsDone) = (false, actionsDone + 1) }
+    // What needed a yes is no door.
+    if !outcome.result.isError, case .unrestricted = clearance, let element = target.element,
+      let scene = sent?.scene
+    {
+      switch action {
+      case .axPress, .computer(.leftClick): pressed.append((element, scene))
+      default: break
+      }
+    }
     if before != nil {
       episode.record(
         before: before, after: dependencies.frames.latestFrame,

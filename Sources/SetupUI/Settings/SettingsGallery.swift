@@ -50,6 +50,11 @@ enum SettingsGallery {
       "settings-models-choose", .models, size: tall,
       services: GallerySamples.services({ $0.engine = .local }, models: .missing)
     ) { $0.openSource = .source(.local) },
+    // After an update: what's here goes on working, and the better one is a small download away.
+    scene(
+      "settings-models-better", .models, size: tall,
+      services: GallerySamples.services({ $0.engine = .local }, models: .plain)
+    ) { $0.openSource = .source(.local) },
     scene(
       "settings-models-plan", .models, size: tall,
       services: GallerySamples.services(plan: SamplePlan(email: "alex@example.com"))

@@ -27,6 +27,9 @@ import Testing
     "Forget that, open Mail instead", "Forget about it and go back", "Vergiss das, öffne Mail",
     "forget that and open mail", "Forget it, use the other one", "forget this. Go back",
     "Remember that, and open Mail", "Vergiss es und geh zurück", "forget that please open mail",
+    // What's on the screen: a place on a map, a page in the browser.
+    "Remember this spot", "remember this page", "Merk dir diesen Ort", "remember where I am",
+    "Merk dir, wo ich war",
   ])
   func leavesEverythingElseAlone(_ said: String) {
     #expect(MemoryRequest(said) == nil)

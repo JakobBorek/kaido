@@ -16,6 +16,15 @@ enum BarGallery {
       state.isListening = true
       state.micLevel = 0.7
     },
+    bar("bar-loud-music") { state in
+      state.isListening = true
+      state.isOverMusic = true
+      state.shortcutName = "⌥↑"
+    },
+    bar("bar-on-call") { state in
+      state.isListening = true
+      state.isOnCall = true
+    },
     bar("bar-thinking") { state in state.tasks = [task("Find a hotel", .thinking, step: 1)] },
     bar("bar-acting") { state in
       state.tasks = [task("Open Safari", .acting, status: "Opening Safari", step: 3)]

@@ -9,6 +9,8 @@ enum VolumeGrammar {
   private static let loud: [String: Int] = [
     "louder": 1, "lauter": 1, "quieter": -1, "softer": -1, "leiser": -1,
   ]
+  /// "100 percent loud". Without a number it says too little.
+  private static let level: Set<String> = ["loud", "laut"]
   private static let directions: [String: Int] = [
     "up": 1, "raise": 1, "increase": 1, "higher": 1, "hoch": 1, "rauf": 1, "hoher": 1, "crank": 1,
     "down": -1, "lower": -1, "decrease": -1, "reduce": -1, "runter": -1, "niedriger": -1,
@@ -40,11 +42,38 @@ enum VolumeGrammar {
     "seventy": 70, "eighty": 80, "ninety": 90,
   ]
 
+  private static let verbs: Set<String> = [
+    "make", "turn", "put", "set", "crank", "mach", "mache", "stell", "stelle", "dreh", "drehe",
+  ]
+  /// These can be louder on their own, in a film that's being cut or when the app speaks.
+  private static let parts: Set<String> = [
+    "voice", "voices", "vocals", "mic", "microphone", "bass", "drums", "guitar", "piano", "clip",
+    "track", "tracks", "layer", "recording", "intro", "outro", "your", "yourself", "stimme",
+    "mikrofon", "spur", "aufnahme", "deine",
+  ]
+
+  /// "Make Last Christmas 100 percent loud", "mach Last Christmas leiser": a verb, what's playing and how loud. The name in the middle can be
+  /// anything. Nothing but sound is 100 percent loud, but "make the ending louder" is only about the Mac while music plays.
+  static func command(about words: [String], isPlaying: () -> Bool) -> InstantCommand? {
+    guard let verb = words.first, verbs.contains(verb), words.count > 2,
+      parts.isDisjoint(with: words)
+    else { return nil }
+    for start in 2..<words.count {
+      let end = Array(words[start...])
+      let isLevel = !level.isDisjoint(with: end)
+      guard isLevel || end.contains(where: { loud[$0] != nil }) else { return nil }
+      if let command = command([verb, "it"] + end) {
+        return isLevel || isPlaying() ? command : nil
+      }
+    }
+    return nil
+  }
+
   /// `words` are lower case and without articles.
   static func command(_ words: [String]) -> InstantCommand? {
     var (number, amount, direction): (Int?, Int?, Int?) = (nil, nil, nil)
     var (hasTopic, isLoud, isTarget, isStep, hasPercent) = (false, false, false, false, false)
-    var isWhole = false
+    var (isWhole, isLevel) = (false, false)
     var lastWasTens = false
     var pending = words[...]
 
@@ -62,6 +91,8 @@ enum VolumeGrammar {
         guard direction == nil || direction == sign else { return nil }
         direction = sign
         if loud[word] != nil { isLoud = true }
+      } else if level.contains(word) {
+        isLevel = true
       } else if let value = Int(word) {
         guard take(value) else { return nil }
       } else if let value = tens[word] {
@@ -100,9 +131,8 @@ enum VolumeGrammar {
     // "Turn it up" is about sound, "raise it" may be about anything.
     let isAudible = hasTopic || isLoud || (words.contains("turn") && words.contains("it"))
     if let number {
-      guard (0...100).contains(number), hasTopic || isLoud || (hasPercent && isAudible) else {
-        return nil
-      }
+      guard (0...100).contains(number), hasTopic || isLoud || isLevel || (hasPercent && isAudible)
+      else { return nil }
       if let direction, !isTarget { return .changeVolume(points: direction * number) }
       return isStep ? nil : .setVolume(percent: number)
     }

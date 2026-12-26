@@ -378,10 +378,11 @@ struct HTTPTransportTests {
       .apiError(429, "rate_limit_error", headers: ["retry-after": "15"])
     }
     let transport = try transport(server, clock: ContinuousClock())
-    let start = MonotonicTime.now()
     let consumer = Task { await transport.stream(request).collect() }
     #expect(await eventually { server.requests.count == 1 })
     try await Task.sleep(for: .milliseconds(100))
+    // From here on, because on a busy Mac the first request alone can take a while.
+    let start = MonotonicTime.now()
     consumer.cancel()
     _ = await consumer.value
     #expect(MonotonicTime.now().milliseconds(since: start) < 12_000)
@@ -402,6 +403,15 @@ struct HTTPTransportTests {
 
   @Test("warming up opens the one connection that requests then share")
   func warmConnection() async throws {
+    // The system takes the connection back a moment after the reply is over. On a busy Mac that's later than the next request here,
+    // and never later than somebody's next sentence. So the pause grows until it was long enough.
+    for pause in [100, 400, 1200] where try await connections(pause: .milliseconds(pause)) == 1 {
+      return
+    }
+    Issue.record("Each request opened a connection of its own.")
+  }
+
+  private func connections(pause: Duration) async throws -> Int {
     let server = try LoopbackServer { request in
       request.method == "GET" ? .json(200, "{\"data\":[]}") : Self.completeStream
     }
@@ -413,15 +423,13 @@ struct HTTPTransportTests {
     }
     #expect(server.requests.map(\.path) == ["/v1/models?limit=1"])
     for _ in 0..<3 {
-      // The system takes the connection back a moment after the reply is over. On a busy Mac that's later than the next
-      // request here, and never later than somebody's next sentence.
-      try await Task.sleep(for: .milliseconds(100))
+      try await Task.sleep(for: pause)
       let (_, error) = await transport.stream(request).collect()
       #expect(error == nil)
     }
     try await transport.warmUp()
     #expect(server.requests.count == 4, "a connection in use needs no warming up")
-    #expect(server.connections == 1)
+    return server.connections
   }
 
   @Test("warming up reports a bad key, but a busy server is warm enough")

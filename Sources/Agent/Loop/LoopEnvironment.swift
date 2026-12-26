@@ -58,6 +58,8 @@ struct LoopEnvironment: Sendable {
   /// message, when a task really needs them.
   func warmUp() async {
     async let screen: Void? = try? screen.prepare()
+    // A model on this Mac reads what's on it.
+    if taskSettings.engine == .local { await screen }
     await connect()
     await screen
   }
@@ -69,10 +71,19 @@ struct LoopEnvironment: Sendable {
     guard let provider = try? await dependencies.provider(settings.engine) else { return }
     try? await provider.warmUp()
     guard await dependencies.usage.snapshot().fractionUsed < 1 else { return }
+    var conversation = Conversation()
+    // What's on the screen goes nowhere before the user has asked for something, except to a model on this Mac.
+    if provider.descriptor.engine == .local {
+      // It has one page in its head at a time, and a running task needs its own.
+      guard !board.all.contains(where: \.state.isRunning) else { return }
+      if let screen = await screenNow() {
+        conversation.append(UserTurn(content: [.context(screen)]))
+      }
+    }
     let request = ModelRequest(
       taskID: TaskID(), turn: 1,
       system: SystemPrompt(base: "", customInstructions: settings.standingInstructions),
-      tools: catalog, conversation: Conversation(), speed: settings.modelSpeed, effort: .low,
+      tools: catalog, conversation: conversation, speed: settings.modelSpeed, effort: .low,
       modelOverride: ModelDefaults.override(settings, isRoutine: true))
     do {
       if let event = try await provider.readAhead(request) {
@@ -84,6 +95,19 @@ struct LoopEnvironment: Sendable {
       outage.begin(at: clock.now())
       await connect()
     } catch {}
+  }
+
+  /// The names of everything on the screen, as they'll stand at the beginning of the next request.
+  private func screenNow() async -> String? {
+    // The first picture comes a moment after the start.
+    for _ in 0..<8 where dependencies.frames.latestFrame == nil {
+      try? await clock.sleep(.milliseconds(50))
+    }
+    guard let frame = dependencies.frames.latestFrame else { return nil }
+    let geometry = frame.geometry.resized(
+      to: frame.geometry.imageSize.fitted(in: ImageEncodeOptions.screenshot.bounds))
+    let list = await ElementList(self, task: "", isToBeRead: true).current(for: geometry)
+    return list.map { ContextWriter(url: $0.snapshot.url, elements: $0.text).text() }
   }
 
   /// The tools that steer the loop, which it runs itself.

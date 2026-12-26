@@ -9,6 +9,8 @@ release=v1.2.0 commit=7b923e60af99239b876f33c192b736623ab573cf
 [[ -d vendor ]] || git -c advice.detachedHead=false clone -q --depth 1 --branch "$release" \
   https://github.com/ggml-org/llama.cpp vendor
 [[ "$(git -C vendor rev-parse HEAD)" == "$commit" ]] || fail "vendor isn't llama.cpp $release"
+# A saved point every so many tokens, so a page that has changed in the middle is only read from there on.
+git -C vendor apply --reverse --check "$PWD/checkpoints.patch" 2>/dev/null || git -C vendor apply "$PWD/checkpoints.patch"
 export PATH="$PWD/.venv/bin:$PATH"
 cmake -S vendor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 \

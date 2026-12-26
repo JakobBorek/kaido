@@ -91,6 +91,10 @@ public final class ShellState {
   public var problem: String?
   /// The user is on the phone in another app and says the name first.
   public var isOnCall = false
+  /// What the Mac plays is too loud to hear the user.
+  public var isOverMusic = false
+  /// What opens the app, to show it as the way to be heard.
+  public var shortcutName = ""
   /// macOS has a question of its own open, and nothing goes on until the user has answered it.
   public var isWaitingForKeychain = false
 
@@ -145,7 +149,8 @@ public final class ShellState {
     }
     guard let task = focusedTask, !(task.state.isTerminal && task.id == readTaskID) else {
       guard isListening, !isMuted else { return "" }
-      return isOnCall ? "On a call. Say “\(AppIdentity.name)” first" : "Listening"
+      if isOnCall { return "On a call. Say “\(AppIdentity.name)” first" }
+      return isOverMusic ? "Loud music. Press \(shortcutName) to talk" : "Listening"
     }
     switch task.state {
     case .queued: return "Waiting for another task"
@@ -248,7 +253,7 @@ public final class ShellState {
       self.isListening = isListening
       if !isListening {
         micLevel = 0
-        isOnCall = false
+        (isOnCall, isOverMusic) = (false, false)
         transcript = nil
       }
     case .muted(let isMuted):
@@ -259,6 +264,7 @@ public final class ShellState {
     // The coordinator opens the bar.
     case .called: break
     case .onCall(let isOnCall): self.isOnCall = isOnCall
+    case .overMusic(let isOverMusic): self.isOverMusic = isOverMusic
     case .transcript(let update):
       transcript = update
       steadyWords.hear(update)

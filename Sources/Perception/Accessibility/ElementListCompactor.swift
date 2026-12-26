@@ -31,8 +31,9 @@ public struct ElementListCompactor: AXCompacting {
     let visible = snapshot.elements.filter { geometry.region.contains($0.frame.center) }
     let controls = visible.filter { $0.isPressable || $0.isEditable }.map { $0.frame.insetBy(-24) }
     let lines = visible.map { element in
-      Line(
-        text: line(for: element, geometry, limit),
+      let isText = element.role == "StaticText" || element.role == "Heading"
+      return Line(
+        text: line(for: element, geometry, isText ? options.maxTextLength : limit),
         priority: priority(of: element, controls: controls), area: element.frame.area)
     }
 
@@ -78,7 +79,10 @@ public struct ElementListCompactor: AXCompacting {
     let width = element.frame.width / geometry.pointsPerPixelX
     let height = element.frame.height / geometry.pointsPerPixelY
     var parts = ["\(element.id)", Self.clean(element.role, limit: 40)]
-    if !element.label.isEmpty { parts.append(Self.quoted(element.label, limit: limit)) }
+    // Many fields are named by nothing but the hint they show while they're empty. Filled in, "Berlin" alone wouldn't say whether it's
+    // where the journey begins or where it ends.
+    let name = element.label.isEmpty && element.value != nil ? element.placeholder : element.label
+    if let name, !name.isEmpty { parts.append(Self.quoted(name, limit: limit)) }
     if let value = element.value {
       parts.append("=\(Self.quoted(value, limit: limit))")
     } else if let placeholder = element.placeholder, element.label.isEmpty {

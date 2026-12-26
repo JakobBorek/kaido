@@ -16,6 +16,8 @@ public final class MacWindows: AppWindows {
   private let history: ([ChatTranscript]) -> Void
   /// Opens the list of versions.
   public var openUpdates: () -> Void = {}
+  /// Whether a model on this Mac is ready to think.
+  public var hasModelHere: () -> Bool = { false }
 
   public init(
     onboarding: @escaping () -> Void, settings: @escaping () -> Void,
@@ -31,7 +33,7 @@ public final class MacWindows: AppWindows {
   }
 
   public func installMenus(for app: AppCoordinator) {
-    status = StatusItemController(app: app)
+    status = StatusItemController(app: app) { [weak self] in self?.hasModelHere() ?? false }
     dock.configure(app: app)
   }
 
@@ -62,10 +64,13 @@ public final class MacWindows: AppWindows {
 public final class StatusItemController: NSObject, NSMenuDelegate {
   private weak var app: AppCoordinator?
   private let models = NSMenuItem(title: "Model", action: nil, keyEquivalent: "")
+  private let here = NSMenuItem(title: "Think on This Mac", action: nil, keyEquivalent: "")
+  private let hasModelHere: () -> Bool
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
-  init(app: AppCoordinator) {
+  init(app: AppCoordinator, hasModelHere: @escaping () -> Bool = { false }) {
     self.app = app
+    self.hasModelHere = hasModelHere
     super.init()
     // The symbol stands in when the app runs outside its bundle, as in tests.
     let image =
@@ -80,6 +85,9 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
     menu.addItem(.separator())
     models.submenu = NSMenu()
     menu.addItem(models)
+    (here.target, here.action) = (self, #selector(switchHere))
+    here.subtitle = "Free, private, without internet"
+    menu.addItem(here)
     menu.delegate = self
     menu.addItem(entry("Settings…", #selector(settings), key: ","))
     menu.addItem(entry("Quit \(AppIdentity.name)", #selector(quit), key: "q"))
@@ -94,6 +102,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
   public func menuNeedsUpdate(_ menu: NSMenu) {
     guard let settings = app?.dependencies.settings.current else { return }
     Self.fill(models, from: settings)
+    Self.mark(here, from: settings, isReady: hasModelHere())
     for item in models.submenu?.items ?? [] where !item.isSeparatorItem {
       (item.target, item.action) = (self, #selector(chooseModel))
     }
@@ -119,6 +128,16 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
     }
     models.submenu?.addItem(.separator())
     for choice in choices { _ = add(choice.label, choice.id) }
+  }
+
+  /// One click to work without internet, and one to go back. Not there before a model is.
+  static func mark(_ here: NSMenuItem, from settings: WingsuitSettings, isReady: Bool) {
+    here.state = settings.engine == .local ? .on : .off
+    here.isHidden = !isReady && settings.engine != .local
+  }
+
+  @objc private func switchHere() {
+    app?.dependencies.settings.update { $0.thinkOnThisMac($0.engine != .local) }
   }
 
   @objc private func chooseModel(_ item: NSMenuItem) {

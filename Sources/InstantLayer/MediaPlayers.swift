@@ -37,6 +37,8 @@ struct SystemMedia: MediaControlling {
   }
 
   func run(_ command: MediaCommand) async throws {
+    // Whoever asks for music wants to hear it, and as loud as they've set it.
+    defer { SoundDucker.shared.end() }
     switch command {
     case .playPause: try press(16)
     case .next: try press(17)

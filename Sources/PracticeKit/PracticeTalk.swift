@@ -16,6 +16,7 @@ public enum PracticeTalk {
   public static func run(
     _ sentences: [String], provider: (any ModelProvider)?, backup: (any ModelProvider)? = nil,
     watcher: any ChangeWatching, settings: WingsuitSettings,
+    past: any TaskRemembering = NoPastTasks(),
     tools: (AgentDependencies) -> [any AgentTool]
   ) async {
     let controller = FixtureController(automated: true)
@@ -33,6 +34,7 @@ public enum PracticeTalk {
     ) { _ in .done("I asked the model.") }
     defer { NotificationCenter.default.removeObserver(sheets) }
     if let provider { parts.provider = { $0 == .custom ? backup ?? provider : provider } }
+    parts.past = past
     parts.tools = tools(parts)
     let engine = AgentEngine(dependencies: parts)
     let events = parts.events.subscribe()

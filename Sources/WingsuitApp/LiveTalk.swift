@@ -2,6 +2,8 @@ import AVFoundation
 import AgentTools
 import AppKit
 import ClaudeProvider
+import Learning
+import LocalProvider
 import PracticeKit
 import Voice
 import Watcher
@@ -34,6 +36,12 @@ enum LiveTalk {
         print((models ?? []).map { "\($0.id) \($0.name ?? "")" }.joined(separator: "\n"))
         exit(0)
       }
+      // `--past FILE`: invented tasks of earlier days, one in a line as "request => answer", to try whether they come to mind.
+      var past: any TaskRemembering = NoPastTasks()
+      if sentences.first == "--past", sentences.count > 1 {
+        past = await earlierTasks(in: URL(filePath: sentences[1]))
+        sentences.removeFirst(2)
+      }
       // `--model NAME`: another model of the plan than the one in Settings, to compare them.
       if sentences.first == "--model", sentences.count > 1 {
         settings.customEndpoint = ChatGPTPlan.endpoint(model: sentences[1])
@@ -64,7 +72,7 @@ enum LiveTalk {
       await PracticeTalk.run(
         isAlone || isPlain ? Array(sentences.dropFirst()) : sentences, provider: provider,
         backup: settings.onBackupPlan.map { chosen($0, store) },
-        watcher: EvidenceWatcher(), settings: settings
+        watcher: EvidenceWatcher(), settings: settings, past: past
       ) { parts in
         AgentTools.all(parts).filter { ["ax_press", "ax_set_value"].contains($0.definition.name) }
       }
@@ -74,7 +82,95 @@ enum LiveTalk {
     exit(0)
   }
 
+  static let imagineFlag = "--imagine"
+
+  /// `--imagine MAC ENDPOINT NAME`: a model does tasks on a Mac that only exists in another program's memory. `research/tune/whole.py` runs it.
+  /// `--imagine MAC plan NAME` is the same with the user's ChatGPT plan, `--imagine MAC here ID` with a model that's installed: the app starts
+  /// it itself, exactly as it does for the user.
+  static func imagine(_ words: [String]) -> Never {
+    setlinebuf(stdout)
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    guard words.count > 2, let mac = URL(string: words[0]), let base = URL(string: words[1]) else {
+      print("--imagine MAC ENDPOINT NAME")
+      exit(2)
+    }
+    Task {
+      var settings = WingsuitSettings()
+      settings.customEndpoint = CustomEndpoint(
+        baseURL: base, model: words[2], contextTokens: 16_000)
+      settings.engine = .local
+      settings.isLearningEnabled = false
+      var provider: any ModelProvider = ChatModelProvider(
+        onThisMac: words[2], name: words[2], isTrained: words[2].hasPrefix("trained")
+      ) { (base, nil) }
+      if words[1] == "plan" {
+        let endpoint = ChatGPTPlan.endpoint(model: words[2])
+        (settings.customEndpoint, settings.engine) = (endpoint, .custom)
+        provider = ChatModelProvider(endpoint: endpoint, account: account, isFast: true)
+      }
+      if words[1] == "here" {
+        settings.localModel = words[2]
+        guard let models = LocalModels(settings: ImaginedRun.store(settings)) else {
+          print("This build came without models.")
+          exit(1)
+        }
+        do {
+          provider = try await models.provider { model, place in
+            print("Holo here: \(model.displayName)")
+            return ChatModelProvider(
+              onThisMac: model.id, name: model.displayName,
+              isTrained: model.actionFormat == .lines, place: place)
+          }
+          try await provider.warmUp()
+        } catch {
+          print("The model doesn't start: \(error)")
+          exit(1)
+        }
+        installed = models
+      }
+      let useful: Set = ["ax_press", "ax_set_value", "open_app", "open_url"]
+      let folder = ProcessInfo.processInfo.environment["IMAGINED_PLACES"]
+      let memory = folder.map {
+        TaskMemory(
+          file: URL(filePath: $0).appending(path: "past-tasks.jsonl"),
+          meaning: Bundle.main.url(forResource: "meaning", withExtension: "bin")
+            ?? ProcessInfo.processInfo.environment["KAIDO_MEANING"].map { URL(filePath: $0) })
+      }
+      await ImaginedRun.run(at: mac, provider: provider, settings: settings, memory: memory) {
+        parts in
+        AgentTools.all(parts).filter { useful.contains($0.definition.name) }
+      }
+      await installed?.unload()
+      exit(0)
+    }
+    NSApplication.shared.run()
+    exit(0)
+  }
+
+  /// In a file of its own, so the user's memory isn't touched.
+  private static func earlierTasks(in list: URL) async -> any TaskRemembering {
+    let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).jsonl")
+    let meaning =
+      Bundle.main.url(forResource: "meaning", withExtension: "bin")
+      ?? ProcessInfo.processInfo.environment["KAIDO_MEANING"].map { URL(filePath: $0) }
+    let before = TaskMemory(file: file, meaning: meaning)
+    let lines = ((try? String(contentsOf: list, encoding: .utf8)) ?? "").split(separator: "\n")
+    for (index, line) in lines.enumerated() {
+      let parts = line.components(separatedBy: " => ")
+      let time = Date(timeIntervalSinceNow: Double(index - lines.count - 9) * 86_400)
+      await before.keep(PastTask(request: parts[0], answer: parts.last ?? "", at: time))
+    }
+    // As after a new start: what was done in the same run is in every request anyway.
+    let memory = TaskMemory(file: file, meaning: meaning)
+    print(
+      "\(await memory.all().count) earlier tasks, \(meaning == nil ? "by their words" : "by their meaning")"
+    )
+    return memory
+  }
+
   private static let account = ChatGPTAccount()
+  /// Held for as long as tasks are running.
+  private static var installed: LocalModels?
 
   /// What the user has chosen in Settings.
   private static func chosen(

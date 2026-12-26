@@ -37,6 +37,9 @@ public actor LlamaServerRuntime: LocalRuntime, Reachable {
   static let standardOptions = [
     "--ctx-size", "16384", "--parallel", "1", "--flash-attn", "on", "--no-context-shift",
     "--cache-ram", "0", "--no-slots", "--no-webui", "--offline", "--jinja",
+    // From one step to the next most of the page stays the same. Holo's memory can't go back without a saved point, so it read everything
+    // again; with one every 256 tokens (research/llama/checkpoints.patch) only from where the page has changed. 50 MB each.
+    "--checkpoint-min-step", "256", "--ctx-checkpoints", "6",
   ]
 
   /// The one inside the app.

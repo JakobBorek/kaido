@@ -131,6 +131,8 @@ public enum VoiceEvent: Sendable, Hashable {
   case called
   /// The user talks to somebody else through another app, so only what has the app's name in it counts.
   case onCall(Bool)
+  /// What the Mac plays is too loud to hear the user. `listenClosely` turns it down for a sentence.
+  case overMusic(Bool)
   case failed(VoiceError)
 }
 
@@ -180,6 +182,11 @@ public protocol VoiceControlling: Sendable {
   /// The user has finished: reads what was said without waiting for a pause.
   func finishSentence() async
 
+  /// The user wants to say something over whatever is playing.
+  func listenClosely() async
+  /// The app has answered on the screen, and the user may want to add something.
+  func answered() async
+
   /// Speaks a reply. Returns at once when spoken replies are off.
   func speak(_ text: String) async
   func stopSpeaking() async
@@ -187,4 +194,6 @@ public protocol VoiceControlling: Sendable {
 
 extension VoiceControlling {
   public func listenForName(_ isOn: Bool) async {}
+  public func listenClosely() async {}
+  public func answered() async {}
 }

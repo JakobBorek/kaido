@@ -38,6 +38,12 @@ struct VoicePane: View {
         Text("Turn music down while you speak")
         Text("And back up when you've finished. Counts from the next start of \(AppIdentity.name)")
       }
+      Toggle(isOn: settings.binding(\.sparesHeadphones)) {
+        Text("Keep the sound of wireless headphones")
+        Text(
+          "\(AppIdentity.name) listens through the Mac. Through theirs, music would sound like a phone call"
+        )
+      }
       Toggle(isOn: settings.binding(\.hearsOnlyNearVoice)) {
         Text("Only listen to the closest voice")
         Text("Leaves out people talking further away. Parakeet only")
