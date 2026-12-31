@@ -27,6 +27,16 @@ extension InstantCommand {
   }
 }
 
+extension InstantCommand {
+  /// Clicks or types. Bringing an app to the front doesn't, so nobody has to let go of the mouse first.
+  var needsHands: Bool {
+    switch self {
+    case .openApp, .quitApp, .direct(.go): false
+    default: usesInput
+    }
+  }
+}
+
 extension TaskRunner {
   /// Whether it's just what takes the last step back, and the user has asked for that.
   func isTakeback(_ move: DirectMove) -> Bool {
@@ -123,7 +133,7 @@ extension TaskRunner {
       throw ActionStop.refused("The session is suspended. Nothing was posted.")
     }
     if command.usesInput {
-      try await waitForHands()
+      if command.needsHands { try await waitForHands() }
       isAtWork = true
       updateExposure()
     }
@@ -171,6 +181,7 @@ extension TaskRunner {
     default: environment.latency.record(.instantCommand, from: recognizedAt, to: now)
     }
     events.send(.instantCommand(command, elapsed: now - recognizedAt))
+    HearingTrace.shared.note(.action(record.summary), at: now)
     record.finishedAt = now
     record.outcome = .succeeded
     events.send(.actionFinished(id, record))

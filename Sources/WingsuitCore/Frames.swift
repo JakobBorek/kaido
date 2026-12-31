@@ -143,16 +143,19 @@ public struct EncodedImage: Sendable, Hashable {
   public var geometry: FrameGeometry
   public var frameSequence: UInt64
   public var capturedAt: MonotonicTime
+  /// What it shows when it isn't the screen, such as a window on another desktop. No position in it is a place to click.
+  public var caption: String?
 
   public init(
     data: Data, format: Format, geometry: FrameGeometry, frameSequence: UInt64,
-    capturedAt: MonotonicTime
+    capturedAt: MonotonicTime, caption: String? = nil
   ) {
     self.data = data
     self.format = format
     self.geometry = geometry
     self.frameSequence = frameSequence
     self.capturedAt = capturedAt
+    self.caption = caption
   }
 
   public var size: PixelSize { geometry.imageSize }

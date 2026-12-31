@@ -183,7 +183,9 @@ struct Story: Sendable {
       case .user(let turn):
         news = []
         for result in turn.results {
-          for case .image(let image) in result.result.content { take(image) }
+          for case .image(let image) in result.result.content where image.caption == nil {
+            take(image)
+          }
           let words = Self.line(result.result.text, limit: 200)
           guard let index = actions[result.callID] else { continue }
           if result.result.isError {

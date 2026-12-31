@@ -17,7 +17,39 @@ final class DeveloperModel {
   @ObservationIgnored private var count = 0
   private static let most = 400
 
-  init(events: AgentEventBus?) { self.events = events }
+  init(events: AgentEventBus?, hearing: HearingTrace = .shared) {
+    (self.events, self.hearing) = (events, hearing)
+  }
+
+  // MARK: What it hears
+
+  @ObservationIgnored private let hearing: HearingTrace
+  /// One for each sentence, the newest last.
+  private(set) var sentences: [HearingTrace.Sentence] = []
+  private(set) var tracesHearing = false
+
+  func traceHearing(_ isOn: Bool) {
+    hearing.isOn = isOn
+    look()
+  }
+
+  /// Runs for as long as the pane is open.
+  func followHearing() async {
+    look()
+    for await _ in hearing.news() { look() }
+  }
+
+  private func look() { (tracesHearing, sentences) = (hearing.isOn, hearing.sentences) }
+
+  /// What "Copy All" puts on the clipboard.
+  var hearingText: String {
+    sentences.map { sentence in
+      let time = sentence.date.formatted(.iso8601.time(includingFractionalSeconds: false))
+      return ([time + "  " + sentence.line] + sentence.readings.map { "    " + $0 })
+        .joined(separator: "\n")
+    }
+    .joined(separator: "\n")
+  }
 
   /// Runs for as long as the pane is open.
   func follow() async {

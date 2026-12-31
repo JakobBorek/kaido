@@ -90,6 +90,9 @@ struct Credit: Identifiable {
     Credit(
       "Silero VAD", "Notices when you speak", "MIT", "https://github.com/snakers4/silero-vad"),
     Credit(
+      "Smart Turn by Daily", "Hears whether you’ve finished or only paused", "BSD 2-Clause",
+      "https://github.com/pipecat-ai/smart-turn"),
+    Credit(
       "FluidAudio", "Runs speech recognition", "Apache 2.0",
       "https://github.com/FluidInference/FluidAudio"),
     Credit(

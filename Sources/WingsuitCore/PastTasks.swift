@@ -9,10 +9,14 @@ public struct PastTask: Sendable, Hashable, Codable, Identifiable {
   public var answer: String
   public var app: String?
   public var at: Date
+  /// What had been done when the user stopped it. Nil for one that was finished.
+  public var done: [String]?
 
   public init(
-    id: UUID = UUID(), request: String, answer: String, app: String? = nil, at: Date = Date()
+    id: UUID = UUID(), request: String, answer: String, app: String? = nil, at: Date = Date(),
+    done: [String]? = nil
   ) {
+    self.done = done.map { Array($0.suffix(12)) }
     self.id = id
     self.request = String(request.prefix(Self.length))
     self.answer = String(answer.prefix(Self.length))

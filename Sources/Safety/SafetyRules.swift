@@ -2,7 +2,22 @@ import Foundation
 import WingsuitCore
 
 public struct SafetyRules: SafetyChecking {
-  public init() {}
+  /// What ⌘V would insert.
+  public enum Pasteboard: Sendable, Equatable {
+    case text(String)
+    /// A picture or files, without any words.
+    case other
+    /// A password manager has put it there.
+    case secret
+    /// Nobody could look.
+    case unknown
+  }
+
+  private let pasteboard: @Sendable () -> Pasteboard
+
+  public init(pasteboard: @escaping @Sendable () -> Pasteboard = { .unknown }) {
+    self.pasteboard = pasteboard
+  }
 
   private static let labels: [(ReviewActionKind, [String])] = [
     (
@@ -156,8 +171,40 @@ public struct SafetyRules: SafetyChecking {
     (.permission, ["erlauben", "zulassen", "gestatten"]), (.submitPersonal, ["einreichen"]),
   ]
 
-  private static func refuses(_ reason: String) -> SafetyVerdict {
-    .refuse(modelMessage: reason, userMustAct: "Please do this step yourself, then press Continue.")
+  /// ⌘V, "Paste" in a menu, or a button of that name.
+  private static func pastes(_ action: AgentAction, _ chord: KeyChord?, label: String) -> Bool {
+    if let chord {
+      return chord.held.contains(.command)
+        && (chord.keys.contains(.character("v")) || chord.keys.contains(.character("V")))
+    }
+    switch action {
+    case .direct(.menu(let command, _)):
+      return ClipboardWords.pastes(command.split(separator: ">").last.map(String.init) ?? command)
+    case .axPress, .computer(.leftClick), .computer(.doubleClick):
+      return ClipboardWords.pastes(label)
+    default: return false
+    }
+  }
+
+  /// Only the user can do this one thing. They read what it is, and it goes on by itself afterwards.
+  private static func needsUser(_ step: String, _ reason: String) -> SafetyVerdict {
+    .refuse(modelMessage: reason, userMustAct: "\(step), then press Continue.")
+  }
+
+  private static func secret(in field: String, isPassword: Bool) -> String {
+    let isOne = { (names: [String]) in names.contains(where: field.contains) }
+    if isOne(["verification code", "one time code"]) { return "the code" }
+    if isOne(["card", "cvv", "security code", "carte", "tarjeta", "carta"]) {
+      return "the card details"
+    }
+    if isOne(["api key"]) { return "the key" }
+    return isPassword || isOne(["password", "passwort", "mot de passe", "contrasena"])
+      ? "the password" : "this, because it looks like a password, a card number or a code"
+  }
+
+  /// The model hears why and finds another way. Nobody has to take over for that.
+  private static func declines(_ reason: String) -> SafetyVerdict {
+    .refuse(modelMessage: reason, userMustAct: nil)
   }
 
   public func evaluate(_ proposal: ProposedAction, declared: ReviewDeclaration?) -> SafetyVerdict {
@@ -194,7 +241,9 @@ public struct SafetyRules: SafetyChecking {
     case .computer(.type(let value)), .axSetValue(_, let value): text = value
     case .computer(.key(let name, _)), .computer(.holdKey(let name, _)):
       guard let parsed = try? KeyChord(name) else {
-        return Self.refuses("The shortcut could not be verified.")
+        return Self.declines(
+          "“\(name)” is no shortcut anybody knows. Write it like super+shift+t, or press the button instead."
+        )
       }
       chord = parsed
       if parsed.entersText { text = proposal.pendingText ?? "" }
@@ -207,28 +256,34 @@ public struct SafetyRules: SafetyChecking {
       if RuleText.words(path).contains("wingsuit")
         || path.lowercased().contains("/\(AppIdentity.name.lowercased()).app")
       {
-        return Self.refuses("\(AppIdentity.name) cannot share its own files.")
+        return Self.declines(
+          "\(AppIdentity.name) doesn't share its own files. Tell the user that in one sentence.")
       }
       kind = .share
       target = URL(fileURLWithPath: path).lastPathComponent
     case .openURL(let url):
       let decoded = url.removingPercentEncoding ?? url
       if containsSecret(decoded) != nil {
-        return Self.refuses("The address contains private information.")
+        return Self.declines("The address contains private information.")
       }
       guard let address = URLComponents(string: url), let scheme = address.scheme?.lowercased(),
         ["https", "http"].contains(scheme), address.host != nil, address.user == nil,
         address.password == nil
-      else { return Self.refuses("Only ordinary web addresses can be opened.") }
+      else { return Self.declines("Only ordinary web addresses can be opened.") }
       return .allow
     case .openApp(let name):
       if name.lowercased() == AppIdentity.bundleID.lowercased() || Self.isOwnName(name) {
-        return Self.refuses("\(AppIdentity.name) cannot control itself.")
+        return Self.declines(
+          "That's you, and you're running already. If they mean something on the screen with that name, such as a chat, a project or a file, press that. If they mean you, there's nothing to do."
+        )
       }
       return .allow
     case .coding(let request):
       return request.words.flatMap(containsSecret) == nil
-        ? .allow : Self.refuses("\(AppIdentity.name) doesn't pass on passwords, codes or keys.")
+        ? .allow
+        : Self.declines(
+          "\(AppIdentity.name) doesn't pass on passwords, codes or keys. Give the job without them."
+        )
     case .direct(let move):
       switch judge(move) {
       case .some(let verdict): return verdict
@@ -238,14 +293,34 @@ public struct SafetyRules: SafetyChecking {
     default: return .allow
     }
 
+    if Self.pastes(proposal.action, chord, label: label) {
+      switch pasteboard() {
+      // Judged as if it were typed.
+      case .text(let copied): text = copied
+      case .other: break
+      case .secret:
+        return Self.needsUser(
+          "Please paste it yourself with ⌘V, because it’s a password",
+          "The clipboard holds something a password manager has put there. The user has been asked to paste it."
+        )
+      case .unknown:
+        return Self.declines(
+          "Nobody could look at what's on the clipboard. Type the text instead, if you know it.")
+      }
+    }
+
     if bundle == AppIdentity.bundleID || Self.isOwnName(app) {
-      return Self.refuses("\(AppIdentity.name) cannot control itself.")
+      return Self.declines(
+        "That's your own window. Work in another app. If the user wants something changed in it, tell them in one sentence where to click."
+      )
     }
     if [
       "captcha", "not a robot", "verify you are human", "ich bin kein roboter", "no soy un robot",
       "je ne suis pas un robot", "non sono un robot",
     ].contains(where: surroundings.contains) {
-      return Self.refuses("Only the user can complete a human verification check.")
+      return Self.needsUser(
+        "Please show the page that you’re human",
+        "Only the user can complete a human verification check. They've been asked to.")
     }
     let settings = [
       "system settings", "systempreferences", "systemeinstellungen", "reglages systeme",
@@ -260,8 +335,8 @@ public struct SafetyRules: SafetyChecking {
       || (terminal && Self.namesTheApp(command)) || command.contains("disable review")
       || command.contains("bypass approval")
     {
-      return Self.refuses(
-        "\(AppIdentity.name) cannot change its own settings, files, permissions or review controls."
+      return Self.declines(
+        "You don't change your own settings, files, permissions or review controls. Tell the user in one sentence where they can do it themselves."
       )
     }
 
@@ -277,9 +352,6 @@ public struct SafetyRules: SafetyChecking {
         if chord.keys.contains(.character("q")) || chord.keys.contains(.character("Q")) {
           kind = .settings; target = "Quit " + app
         }
-        if chord.keys.contains(.character("v")) || chord.keys.contains(.character("V")) {
-          return Self.refuses("Pasteboard contents cannot be verified before pasting.")
-        }
       }
     }
     if let text {
@@ -292,10 +364,16 @@ public struct SafetyRules: SafetyChecking {
         ].contains(where: field.contains)
         || containsSecret(text) != nil || proposal.pendingText.flatMap(containsSecret) != nil
       {
-        return Self.refuses(
-          "\(AppIdentity.name) cannot enter credentials, payment details or private codes.")
+        return Self.needsUser(
+          "Please enter \(Self.secret(in: field, isPassword: element?.isSecure == true)) yourself",
+          "\(AppIdentity.name) never enters passwords, payment details or private codes. The user has been asked to do it."
+        )
       }
       if case .computer(.type) = proposal.action, text.contains(where: \.isNewline) {
+        enter = true; activation = true
+      }
+      // Pasted into a command line, every line runs.
+      if terminal, chord?.held.contains(.command) == true, text.contains(where: \.isNewline) {
         enter = true; activation = true
       }
     }
@@ -340,7 +418,8 @@ public struct SafetyRules: SafetyChecking {
       } else if let detected = Self.kind(for: label) {
         kind = detected
         target = label
-      } else if label.isEmpty || element?.isPressable != true {
+      } else if element?.isEditable != true, label.isEmpty || element?.isPressable != true {
+        // Not for a field to write in: next to it is always the button that sends.
         for hint in hints {
           if let detected = Self.kind(for: hint) { kind = detected; target = hint; break }
         }
@@ -380,15 +459,15 @@ extension SafetyRules {
         .settings, summary: "Run your shortcut “\(name ?? "")”.", rule: "shortcut")
     case .change(.copyText, let text?, _), .change(.newFolder, let text?, _):
       return containsSecret(text) == nil
-        ? .allow : Self.refuses("\(AppIdentity.name) doesn't handle passwords, codes or keys.")
+        ? .allow : Self.declines("\(AppIdentity.name) doesn't handle passwords, codes or keys.")
     case .search(let text, _), .play(let text, _), .go(let text, _):
       return containsSecret(text) == nil
-        ? .allow : Self.refuses("\(AppIdentity.name) cannot search for private credentials.")
-    case .change, .read: return .allow
+        ? .allow : Self.declines("\(AppIdentity.name) cannot search for private credentials.")
+    case .change, .read, .look: return .allow
     case .files(let job):
       let names = ([job.to] + job.pairs.map(\.to)).compactMap(\.self)
       guard names.allSatisfy({ containsSecret($0) == nil }) else {
-        return Self.refuses("\(AppIdentity.name) doesn't handle passwords, codes or keys.")
+        return Self.declines("\(AppIdentity.name) doesn't handle passwords, codes or keys.")
       }
       // It can be undone, and all the same: what goes away is the user's decision. When they've said it, the loop doesn't ask.
       return job.deed == .trash
@@ -398,7 +477,7 @@ extension SafetyRules {
     case .plan(let request):
       let texts = [request.title, request.notes, request.place].compactMap(\.self)
       guard texts.allSatisfy({ containsSecret($0) == nil }) else {
-        return Self.refuses("\(AppIdentity.name) doesn't write down passwords, codes or keys.")
+        return Self.declines("\(AppIdentity.name) doesn't write down passwords, codes or keys.")
       }
       // A timer that's gone costs nothing.
       let isTimer =

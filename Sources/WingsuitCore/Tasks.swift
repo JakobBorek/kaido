@@ -69,6 +69,9 @@ public enum PauseReason: Sendable, Hashable {
 
 public enum StopCause: String, Sendable, Hashable, Codable {
   case stopButton, escapeTwice, hotkey, hardKill, budgetExhausted, quit, replaced
+
+  /// The user wanted it to stop, and may want it to go on later.
+  public var isByUser: Bool { [.stopButton, .escapeTwice, .hotkey, .hardKill].contains(self) }
 }
 
 public enum TaskState: Sendable, Hashable {

@@ -279,8 +279,7 @@ struct MessageEncoder: Sendable, Hashable {
       for text in texts { content.text(text) }
       if texts.isEmpty, pictures.isEmpty { content.text("OK") }
       let screen = screen ?? Screen(encoder: self)
-      let label = call.name == ComputerAction.zoom(region: .unit).name ? "Close-up" : nil
-      screen.write(into: &content, afterPictures: pictures, labelled: label)
+      screen.write(into: &content, afterPictures: pictures)
     }
   }
 
@@ -301,10 +300,6 @@ struct MessageEncoder: Sendable, Hashable {
     }
     return nil
   }
-}
-
-extension ImageRect {
-  fileprivate static let unit = ImageRect(x0: 0, y0: 0, x1: 1, y1: 1)
 }
 
 // MARK: - The screen
@@ -348,16 +343,16 @@ private struct Screen {
     let text = result.text.isEmpty ? "" : ": \(result.text)"
     facts.append("An action from the reply that broke off \(outcome)\(text)")
     guard now == nil else { return }
-    for case .image(let image) in result.content { now = (image, nil) }
+    for case .image(let image) in result.content where image.caption == nil { now = (image, nil) }
   }
 
   func write(into blocks: inout BlockList) {
-    write(into: &blocks, afterPictures: [], labelled: nil)
+    write(into: &blocks, afterPictures: [])
   }
 
   /// `own` are pictures that belong to the result itself, such as the answer to `screenshot`. They're
   /// newer than the frames, so they come after them.
-  func write(into blocks: inout BlockList, afterPictures own: [EncodedImage], labelled: String?) {
+  func write(into blocks: inout BlockList, afterPictures own: [EncodedImage]) {
     if encoder.omitsScreen {
       if !isEmpty || !own.isEmpty { blocks.text(MessageEncoder.screenLeftOut) }
       return
@@ -378,7 +373,7 @@ private struct Screen {
     let count = frames.count + own.count + (current == nil ? 0 : 1)
     for image in own {
       write(
-        image, label: labelled ?? (count > 1 ? Self.title(of: image) : nil), into: &blocks)
+        image, label: image.caption ?? (count > 1 ? Self.title(of: image) : nil), into: &blocks)
     }
     if let current {
       let title = count > 1 ? Self.title(of: current.image) : nil

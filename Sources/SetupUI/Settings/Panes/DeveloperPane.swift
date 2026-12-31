@@ -40,6 +40,26 @@ struct DeveloperPane: View {
         )
       }
       Section {
+        Toggle(
+          isOn: Binding {
+            model.tracesHearing
+          } set: {
+            model.traceHearing($0)
+          }
+        ) {
+          Text("Follow each sentence")
+          Text("From the first sound to the first action").font(.callout)
+            .foregroundStyle(.secondary)
+        }
+        if model.tracesHearing { HearingList(model: model) }
+      } header: {
+        Text("What it hears")
+      } footer: {
+        Explanation(
+          "Shows which words were left out and why, and where the time goes. It holds what you said, so it's never written down anywhere: it's gone when you switch it off or quit."
+        )
+      }
+      Section {
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 3) {
             ForEach(model.lines) { line in
@@ -75,8 +95,49 @@ struct DeveloperPane: View {
       }
     }
     .task { await model.follow() }
+    .task { await model.followHearing() }
   }
 
   static let command =
     "git clone \(AppIdentity.source.absoluteString).git && cd kaido && scripts/remix.sh \"My Assistant\""
+}
+
+/// One line for each sentence. A click shows how it was read while it was spoken.
+private struct HearingList: View {
+  let model: DeveloperModel
+  @State private var open: Set<Int> = []
+
+  var body: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 6) {
+        ForEach(model.sentences) { sentence in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(sentence.line)
+            if open.contains(sentence.id) {
+              ForEach(Array(sentence.readings.enumerated()), id: \.offset) { _, reading in
+                Text(reading).foregroundStyle(.secondary)
+              }
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(.rect)
+          .onTapGesture { open.formSymmetricDifference([sentence.id]) }
+        }
+      }
+      .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+    }
+    .defaultScrollAnchor(.bottom)
+    .frame(height: 180)
+    .overlay {
+      if model.sentences.isEmpty { Text("Say something.").foregroundStyle(.secondary) }
+    }
+    HStack {
+      Spacer()
+      Button("Copy All") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(model.hearingText, forType: .string)
+      }
+      .disabled(model.sentences.isEmpty)
+    }
+  }
 }

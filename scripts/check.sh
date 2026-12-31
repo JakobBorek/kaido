@@ -44,11 +44,12 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
   leaked="$(git grep -nIE 'sk-ant-[A-Za-z0-9_-]{12,}' -- . | grep -v 'sk-ant-test' || true)"
   [[ -z "$leaked" ]] || fail "possible API key in:"$'\n'"$(cut -d: -f1,2 <<<"$leaked")"
 fi
-# "Continue with ChatGPT" has to say so, but only in the files that are about signing in.
+# "Continue with ChatGPT" has to say so, but only in the files that are about signing in. Two more are about what the user calls things: the page
+# where a plan's limits are shown, and names the recognizer gets wrong.
 named="$({
   grep -rni 'skydive' Sources assets Support
   grep -rni 'chatgpt' Sources assets Support | grep -vE \
-    '/(PlanAccount|ChatGPTAccount|ResponsesShape|ChatModelProvider|PlanModel|PlanFields|ModelWish|SetupServices|Settings|ModelsPane|ModelSections|SettingsGallery|SettingsPane|AISource|PrivacyPane|EndpointModel|AppDelegate|LiveTalk|TaskRunner\+Steering|StepPage|StepButtons|CodingPane|Workshop)\.swift:'
+    '/(PlanAccount|ChatGPTAccount|ResponsesShape|ChatModelProvider|PlanModel|PlanFields|ModelWish|SetupServices|Settings|ModelsPane|ModelSections|SettingsGallery|SettingsPane|AISource|PrivacyPane|EndpointModel|AppDelegate|LiveTalk|TaskRunner\+Steering|StepPage|StepButtons|CodingPane|Workshop|KnownPages|Mishearing)\.swift:'
 } 2>/dev/null | cut -c1-160 || true)"
 [[ -z "$named" ]] || fail "names that must not ship:"$'\n'"$named"
 

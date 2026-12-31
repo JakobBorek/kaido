@@ -34,4 +34,12 @@ public final class MockDirectMoves: DirectMoving {
   public func describe(_ move: DirectMove) async -> String? { words.value }
 
   public func elsewhere() async -> Elsewhere { around.value }
+
+  /// The app that plays music, by its bundle ID.
+  public let player = Locked<String?>(nil)
+  public func app(for move: DirectMove) -> String? {
+    guard case .play(_, let app) = move, app == nil || app == "Spotify" else { return nil }
+    return player.value
+  }
+  public var websites: [String] { ["youtube", "youtube music", "google", "google docs"] }
 }

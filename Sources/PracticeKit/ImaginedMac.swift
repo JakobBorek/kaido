@@ -9,7 +9,9 @@ import WingsuitMocks
 
 /// A Mac that only exists in another program's memory. That one says over HTTP what's on the screen and is told what's done to it. With it the real
 /// engine and a real model do whole tasks without a window, also while the screen is locked (`research/tune/whole.py`).
-final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, DirectMoving {
+final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, DirectMoving,
+  PointerReading
+{
   private struct Thing: Decodable {
     var id: String
     var kind: String
@@ -28,7 +30,14 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
     /// What a menu has, when the wanted option isn't in it.
     var offered: [String]?
   }
-  struct Next: Decodable { var request: String? }
+  struct Next: Decodable {
+    var request: String?
+    /// A sound file with the request, to be heard instead of read, and when its last word ends, in seconds.
+    var sound: String?
+    var spokenEnd: Double?
+    /// Apps it has besides the usual ones.
+    var apps: [String]?
+  }
 
   private let base: URL
   private let feed = Broadcaster<AXEvent>()
@@ -52,9 +61,17 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
 
   func show() async {
     guard let screen = try? await ask("screen") as Screen else { return }
-    let frame = SyntheticFrame.make(
-      sequence: picture.value.sequence + 1, pixelSize: PixelSize(width: 1512, height: 982)
-    ) { context in
+    let frame = Self.draw(screen, sequence: picture.value.sequence + 1)
+    picture.value = frame
+    if let file = ProcessInfo.processInfo.environment["IMAGINED_PICTURE"] {
+      try? FrameEncoder().encode(frame, options: .screenshot).data.write(to: URL(filePath: file))
+    }
+    if frames.configuration != nil { frames.push(frame) }
+  }
+
+  private static func draw(_ screen: Screen, sequence: UInt64) -> Frame {
+    SyntheticFrame.make(sequence: sequence, pixelSize: PixelSize(width: 1512, height: 982)) {
+      context in
       Self.write("\(screen.app)   \(screen.window)", at: CGPoint(x: 60, y: 48), in: context)
       for (index, thing) in screen.things.enumerated() {
         let place = Self.place(index)
@@ -78,11 +95,6 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
         Self.write(words, at: CGPoint(x: place.x + 8, y: place.y + 15), in: context)
       }
     }
-    picture.value = frame
-    if let file = ProcessInfo.processInfo.environment["IMAGINED_PICTURE"] {
-      try? FrameEncoder().encode(frame, options: .screenshot).data.write(to: URL(filePath: file))
-    }
-    if frames.configuration != nil { frames.push(frame) }
   }
 
   private static func write(_ words: String, at point: CGPoint, in context: CGContext) {
@@ -128,7 +140,10 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
   func frontmostApp() async -> AppInfo? { try? await snapshot(AXSnapshotOptions()).app }
 
   func snapshot(_ options: AXSnapshotOptions) async throws -> AXSnapshot {
-    let screen: Screen = try await ask("screen")
+    snapshot(of: try await ask("screen"))
+  }
+
+  private func snapshot(of screen: Screen) -> AXSnapshot {
     let fields: Set = ["TextField", "TextArea", "SearchField", "SecureTextField", "ComboBox"]
     let elements = screen.things.enumerated().map { place, thing in
       let isField = fields.contains(thing.kind)
@@ -145,7 +160,8 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
     }
     return AXSnapshot(
       app: AppInfo(bundleID: "imagined.\(screen.app)", name: screen.app, pid: 4242),
-      windowTitle: screen.window, url: screen.url, elements: elements, focusedID: focus.value)
+      windowTitle: screen.window, windowFrame: ScreenRect(x: 0, y: 0, width: 1512, height: 982),
+      url: screen.url, elements: elements, focusedID: focus.value)
   }
 
   func element(at point: ScreenPoint) async -> AXElement? {
@@ -159,6 +175,20 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
   func events() -> AsyncStream<AXEvent> { feed.subscribe() }
   func startObserving() async {}
   func stopObserving() async {}
+
+  private struct Mouse: Decodable { var id: String?, selection: String? }
+
+  /// What the invented user points at.
+  func pointing() async -> Pointing? {
+    guard let mouse = try? await ask("pointer") as Mouse, mouse.id != nil || mouse.selection != nil
+    else { return nil }
+    let element = mouse.id.map(AXElementID.init(rawValue:))
+    let found = try? await snapshot(AXSnapshotOptions())
+    let thing = element.flatMap { found?[$0] }
+    return Pointing(
+      point: thing?.frame.center ?? ScreenPoint(x: 700, y: 500), element: thing,
+      selection: mouse.selection)
+  }
 
   // MARK: Doing
 
@@ -223,6 +253,30 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
     var windows: [Window]?
   }
 
+  private struct Looked: Decodable {
+    var said: String
+    var data: String?
+    var id: UInt32?
+    var screen: Screen?
+  }
+
+  /// A window that isn't in front, drawn the same way.
+  private func look(_ request: LookRequest) async throws -> DirectMoveResult {
+    var body: [String: String] = [:]
+    if let name = request.name { body["name"] = name }
+    if let window = request.window { body["window"] = "\(window)" }
+    let seen: Looked = try await ask("look", body)
+    guard let id = seen.id, let screen = seen.screen else {
+      return DirectMoveResult(seen.said, isOnlyAStep: true, data: seen.data)
+    }
+    var image = try FrameEncoder().encode(
+      Self.draw(screen, sequence: .random(in: 1_000_000...9_000_000)), options: .screenshot)
+    image.caption = "The window of \(screen.app), which isn't on the screen. Not for clicking."
+    return DirectMoveResult(
+      seen.said, isOnlyAStep: true, data: seen.data, picture: image,
+      window: .init(id: id, controls: snapshot(of: screen)))
+  }
+
   /// Something else than a direct move that needs no screen either.
   func tell(_ action: AgentAction) async throws {
     let input = ToolCodec.encodeInput(action).objectValue ?? [:]
@@ -233,6 +287,7 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
   }
 
   func run(_ move: DirectMove) async throws -> DirectMoveResult {
+    if case .look(let request) = move { return try await look(request) }
     let input = ToolCodec.encodeInput(.direct(move)).objectValue ?? [:]
     var body = input.mapValues { $0.stringValue ?? $0.jsonString }
     body["tool"] = AgentAction.direct(move).toolName
@@ -256,6 +311,15 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
     return path
   }
 
+  /// As on a Mac with Spotify.
+  func app(for move: DirectMove) -> String? {
+    guard case .play(_, let app) = move, app.map({ $0.lowercased() == "spotify" }) ?? true else {
+      return nil
+    }
+    return "com.apple.Spotify"
+  }
+  var websites: [String] { ["youtube", "google", "google docs", "gmail"] }
+
   func elsewhere() async -> Elsewhere {
     guard let around = try? await ask("elsewhere") as Around, let windows = around.windows else {
       return Elsewhere()
@@ -267,6 +331,29 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
           app: $0.app, title: $0.title, desktop: $0.desktop, isMinimized: $0.isMinimized ?? false)
       })
   }
+}
+
+/// Opening an app or a page shows it on the invented Mac.
+private struct ImaginedApps: AppCataloging {
+  let known: MockAppCatalog
+  let mac: ImaginedMac
+
+  func resolve(_ name: String) -> AppCandidate? { known.resolve(name) }
+  func installedApps() -> [AppCandidate] { known.installedApps() }
+  func open(_ app: AppCandidate) async throws -> AppInfo {
+    let info = try await known.open(app)
+    try? await mac.tell(.openApp(name: app.name))
+    return info
+  }
+  func openURL(_ url: URL) async throws {
+    try await known.openURL(url)
+    try? await mac.tell(.openURL(url.absoluteString))
+  }
+  func quit(_ app: AppCandidate) async throws { try await known.quit(app) }
+  func quitAll(except kept: [AppCandidate]) async -> (closed: [String], open: [String]) {
+    await known.quitAll(except: kept)
+  }
+  func refresh() async {}
 }
 
 /// Finds the files of the invented Mac. Nobody's real ones are in an exam.
@@ -376,9 +463,16 @@ public enum ImaginedRun {
     at base: URL, provider: any ModelProvider, settings: WingsuitSettings,
     memory: (any TaskRemembering)? = nil,
     instant: ((AgentDependencies) -> any InstantHandling)? = nil,
+    listen: (
+      (URL, any SettingsStoring, any InstantHandling) async -> (
+        voice: any VoiceControlling, began: @Sendable () -> MonotonicTime?
+      )
+    )? = nil,
+    speculation: ((any AppCataloging) -> any SpeculativeStarting)? = nil,
     tools: (AgentDependencies, any FileSearching) -> [any AgentTool]
   ) async {
-    while let request = (try? await ImaginedMac(at: base).ask("next") as ImaginedMac.Next)?.request
+    while let next = try? await ImaginedMac(at: base).ask("next") as ImaginedMac.Next,
+      let request = next.request
     {
       // A new one for each task, so nothing said before is in the request.
       let mac = ImaginedMac(at: base)
@@ -390,21 +484,38 @@ public enum ImaginedRun {
       await mac.show()
       parts.reviews = MockReviewer(.cancel)
       if let memory { parts.past = OnlyPlaces(memory: memory) }
-      let apps = MockAppCatalog([
-        "Safari", "Mail", "Notes", "Messages", "WhatsApp", "Calendar", "Music", "Spotify", "Finder",
-        "System Settings", "Reminders", "Photos", "Google Chrome", "Calculator",
-      ])
-      parts.apps = apps
+      let apps = MockAppCatalog(
+        [
+          "Safari", "Mail", "Notes", "Messages", "WhatsApp", "Calendar", "Music", "Spotify",
+          "Finder",
+          "System Settings", "Reminders", "Photos", "Google Chrome", "Calculator",
+        ] + (next.apps ?? []))
+      parts.apps = ImaginedApps(known: apps, mac: mac)
+      parts.pointer = mac
       (parts.moves, parts.coding) = (mac, ImaginedCoding(mac: mac))
       parts.instant = ImaginedInstant(mac: mac, grammar: instant?(parts))
       parts.tools = tools(parts, ImaginedFiles(mac: mac))
+      var heard: (voice: any VoiceControlling, began: @Sendable () -> MonotonicTime?)?
+      if let sound = next.sound, let listen {
+        heard = await listen(URL(filePath: sound), parts.settings, parts.instant)
+        if let heard { parts.voice = heard.voice }
+        if let speculation { parts.speculation = speculation(parts.apps) }
+      }
       let engine = AgentEngine(dependencies: parts)
       let (said, steps, turns, cards) = (
         Locked(""), Locked<[String]>([]), Locked(0), Locked<[String]>([])
       )
+      let (began, asked) = (Locked<MonotonicTime?>(nil), Locked(false))
+      let isLoud = ProcessInfo.processInfo.environment["IMAGINED_LOUD"] == "1"
+      let opened = MonotonicTime.now()
       let log = Task.detached { [events = parts.events.subscribe()] in
         for await event in events {
+          if isLoud {
+            let at = String(format: "%.2f", MonotonicTime.now().milliseconds(since: opened) / 1000)
+            print(at, "\(event)".prefix(420))
+          }
           switch event {
+          case .actionStarted: began.update { $0 = $0 ?? .now() }
           case .actionFinished(_, let action):
             steps.update {
               $0.append(
@@ -413,7 +524,7 @@ public enum ImaginedRun {
             }
           case .turnFinished: turns.update { $0 += 1 }
           case .reply(_, let reply): said.value = reply.text
-          case .question(_, let text): said.value = text
+          case .question(_, let text): (said.value, asked.value) = (text, true)
           case .problem(_, let text): said.value = text
           case .reviewOpened(let session): cards.update { $0.append(session.request.summary) }
           default: break
@@ -421,17 +532,28 @@ public enum ImaginedRun {
         }
       }
       await engine.prepare()
-      let start = MonotonicTime.now()
-      await engine.submit(TaskRequest(text: request, origin: .voice))
-      let limit = ContinuousClock.now + .seconds(60)
+      var start = MonotonicTime.now()
+      if let heard {
+        try? await heard.voice.startListening()
+        // Until it has been said, and a moment for what comes of it.
+        while heard.began() == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        // Counted from the end of the last word.
+        start = (heard.began() ?? start) + .seconds(next.spokenEnd ?? 0)
+        try? await Task.sleep(for: max(.zero, start - .now()) + .milliseconds(1600))
+      } else {
+        await engine.submit(TaskRequest(text: request, origin: .voice))
+      }
+      let limit = ContinuousClock.now + .seconds(heard == nil ? 60 : 25)
       while ContinuousClock.now < limit {
         try? await Task.sleep(for: .milliseconds(30))
-        let isBusy = await engine.tasks().contains { task in
+        let tasks = await engine.tasks()
+        let isBusy = tasks.contains { task in
           if case .paused(.waitingForAnswer) = task.state { return false }
           return !task.state.isTerminal
         }
-        if !isBusy { break }
+        if !isBusy, heard == nil || !tasks.isEmpty { break }
       }
+      await heard?.voice.stopListening()
       let seconds = MonotonicTime.now().milliseconds(since: start) / 1000
       // The last words may still be on their way.
       try? await Task.sleep(for: .milliseconds(80))
@@ -444,6 +566,11 @@ public enum ImaginedRun {
           "turns": "\(turns.value)", "seconds": String(format: "%.1f", seconds),
           "cards": cards.value.joined(separator: " | "),
           "opened": apps.opened.value.joined(separator: "\n"),
+          "first": began.value.map {
+            String(format: "%.2f", $0.milliseconds(since: start) / 1000)
+          } ?? "",
+          "asked": asked.value ? "yes" : "",
+          "dollars": String(format: "%.5f", await parts.usage.snapshot().sessionUSD),
         ])
     }
   }

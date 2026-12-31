@@ -286,6 +286,7 @@ private struct ClaudePage: View {
   var body: some View {
     let settings = model.settings
     ClaudeKeySection(key: model.key)
+    ClaudePlanSection()
     if model.key.hasKey {
       Section {
         Picker("Model", selection: settings.binding(\.claudeModel)) {
@@ -415,14 +416,17 @@ private struct AddProviderPage: View {
             Text(endpoint.service?.name ?? "Your own address")
           }
         } footer: {
-          Explanation(
-            "Any model that sees pictures and uses tools. The key stays in the macOS Keychain and goes only to this provider."
-          )
+          VStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
+            Explanation(
+              "Any model that sees pictures and uses tools. The key stays in the macOS Keychain and goes only to this provider."
+            )
+            if let note = endpoint.service?.note { Explanation("\(note)") }
+          }
         }
       } else {
         Section {
           ForEach(ModelService.all) { service in
-            row(service.name, "With your API key") { endpoint.add(service) }
+            row(service.name, service.offer ?? "With your API key") { endpoint.add(service) }
           }
         } header: {
           VStack(alignment: .leading, spacing: DesignTokens.Space.s) {

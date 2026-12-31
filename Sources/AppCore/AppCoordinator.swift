@@ -17,6 +17,8 @@ public protocol AppWindows: AnyObject {
   var isBarInSight: Bool { get }
   func showOnboarding()
   func openSettings()
+  /// A page of the app's own settings.
+  func openPage(_ page: OwnPage)
   /// The window with the coding projects.
   func openProject(_ id: UUID?)
   /// Everything done before. The newest first.
@@ -95,6 +97,19 @@ public final class AppCoordinator {
   var dictation = Dictation()
   /// Tasks that go on once the text is written.
   var waitingForDictation: [TaskID] = []
+  /// Puts the cursor where the text should go, while the user is already dictating.
+  var placing: Task<Bool, Never>?
+  var placingTask: TaskID?
+  /// The sentence the dictation began with. The order at its beginning isn't part of the text.
+  var openingUtterance: Int?
+  /// How often in a row that sentence has read like something else since.
+  var misreadings = 0
+  /// How long the last words of a dictation may take. They're worth waiting for.
+  var lastWords = Duration.seconds(5)
+  /// "Dictate and enhance the following."
+  var isPolished = false
+  /// Asks the model for a better version of a text.
+  public var polish: ((String) async throws -> String)?
   /// Puts a text on the clipboard.
   var copy: (String) -> Void = {
     NSPasteboard.general.clearContents()
@@ -185,7 +200,7 @@ public final class AppCoordinator {
       case .toggleVoice: self.toggleVoice()
       case .hardKill: self.stop(.hardKill)
       case .toggleMute: self.muteFromAnywhere()
-      case .toggleDictation: self.toggleDictation()
+      case .toggleDictation: self.toggleDictation(at: at)
       }
     }
     do { try hotkeys.register(.shiftCommandEscape, for: .hardKill) } catch {
@@ -257,6 +272,8 @@ public final class AppCoordinator {
     case .minimize: minimize()
     case .stopAndMinimize: stop(.hotkey); minimize()
     case .show(let mode):
+      // Before the window: they may be speaking already.
+      if mode == .voice { dependencies.voice.willListen(since: time) }
       show(mode)
       LatencyRecorder.shared.record(.hotkeyToBar, from: time)
       if settings.voiceOnStart { askForMicrophone() }
@@ -548,7 +565,7 @@ public final class AppCoordinator {
   func mute() {
     guard canListen else { return }
     let muted = !state.isMuted
-    state.isMuted = muted
+    (state.isMuted, state.mayMute) = (muted, false)
     wentQuiet = false
     dependencies.session.listen(!muted)
     if !muted { heardSomething() }

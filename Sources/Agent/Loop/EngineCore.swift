@@ -15,6 +15,9 @@ actor EngineCore {
   /// Tasks that are over and written down.
   private var ended: Set<TaskID> = []
 
+  /// What the user stopped last, and what had been done by then. "Go on" picks it up.
+  private var stopped: (request: String, done: [String], at: Date)?
+
   private var speech = SpeechSession()
   /// The user hasn't answered the question at half the budget yet.
   private var isBudgetOpen = false
@@ -26,9 +29,20 @@ actor EngineCore {
   private var lastWords: String?
   /// Something was ordered out loud a moment ago, and they may not be done describing it.
   private var ordered: (words: String, until: MonotonicTime)?
+  /// The last thing they've said to do, in full, and until when more words belong to it.
+  private var instruction: Instruction?
+  /// When they've begun to speak.
+  private var speaksSince: MonotonicTime?
+  /// What this sentence read like a moment ago.
+  private var lastReading: (utterance: Int, text: String)?
+  /// The task that ended last, and what it did.
+  private var lastEnded: (id: TaskID, done: [String])?
+  /// What the user pointed at when they said "that one", in the sentence that's being spoken or was just typed.
+  private var pointed: Task<Pointing?, Never>?
   private var quiet: Task<Void, Never>?
   private var budgetTicker: Task<Void, Never>?
   private var permissionWatch: Task<Void, Never>?
+  private var internetWatch: Task<Void, Never>?
   private var screenRest: Task<Void, Never>?
 
   private var dependencies: AgentDependencies { environment.dependencies }
@@ -41,6 +55,7 @@ actor EngineCore {
     quiet?.cancel()
     budgetTicker?.cancel()
     permissionWatch?.cancel()
+    internetWatch?.cancel()
     screenRest?.cancel()
   }
 
@@ -49,6 +64,8 @@ actor EngineCore {
   func submit(_ request: TaskRequest) async -> TaskID {
     var text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return focused ?? TaskID() }
+    if request.origin != .voice { pointed = nil }
+    notePointing(text)
     if !request.isOpenEnded, asksToQuit(text) {
       dependencies.events.send(.quitRequested)
       return focused ?? TaskID()
@@ -56,6 +73,21 @@ actor EngineCore {
     if !request.isOpenEnded, Wording.asksToHide(text) {
       dependencies.events.send(.hideRequested)
       return focused ?? TaskID()
+    }
+    if !request.isOpenEnded, MuteWish.isMeant(by: text) {
+      dependencies.events.send(.muteRequested)
+      return focused ?? TaskID()
+    }
+    if !request.isOpenEnded, let page = OwnPage.asked(for: text) {
+      dependencies.events.send(.pageRequested(page))
+      return focused ?? TaskID()
+    }
+    if !request.isOpenEnded, focused.map({ !isActive($0) }) ?? true {
+      if Wording.callsStop(text) {
+        await dependencies.voice.stopSpeaking()
+        return focused ?? TaskID()
+      }
+      if let brief = await pickedUp(text, at: request.createdAt) { return await begin(brief) }
     }
     // It's there already. Nobody has to think about that.
     if !request.isOpenEnded, Wording.asksToShow(text) { return focused ?? TaskID() }
@@ -274,6 +306,7 @@ actor EngineCore {
   private func begin(_ brief: TaskRunner.Brief) async -> TaskID {
     let id = TaskID()
     var brief = brief
+    brief.pointed = pointed
     brief.isPicture = Wording.asksForPicture(brief.request)
     if !brief.isPicture, Wording.asksForBetterPicture(brief.request) {
       brief.isPicture = await environment.overlay.marks().contains { $0.kind == .picture }
@@ -291,6 +324,7 @@ actor EngineCore {
     order.append(id)
     setFocus(id)
     startWatching()
+    watchInternet()
     await runner.start()
     if isBudgetOpen, dependencies.settings.current.isPaid {
       await runner.pause(.budget)
@@ -318,6 +352,7 @@ actor EngineCore {
     if Wording.isStop(text) { return await runner.stop(.stopButton) }
     // An open card stays until it's decided or the user takes the plan back.
     let isWaiting = if case .needsReview = await runner.state { true } else { false }
+    await runner.notice(pointed)
     await runner.add(
       text, kind: .addition,
       isCorrection: isWaiting ? Wording.isCorrection(text) : !Wording.isForLater(text))
@@ -399,7 +434,7 @@ actor EngineCore {
   /// What was said on both sides, whatever came of it. Whoever says "quit it" or "yes" means what was just
   /// talked about, also when it failed or was cut short.
   static func exchange(
-    _ transcript: ChatTranscript?, request: String, _ ending: TaskEnding
+    _ transcript: ChatTranscript?, request: String, _ ending: TaskEnding, _ done: [String] = []
   ) -> String? {
     var said = (transcript?.messages ?? []).filter { !$0.text.isEmpty }.suffix(6).map { message in
       (message.role == .user ? "the user said " : "you said ")
@@ -414,9 +449,39 @@ actor EngineCore {
       if summary != last { said.append("you said \(ContextWriter.quoted(summary, limit: 400))") }
     case .failed(let message):
       said.append("that failed: \(ContextWriter.quoted(message, limit: 300))")
-    case .stopped: said.append("the user stopped you before it was done")
+    case .stopped:
+      said.append(
+        "the user stopped you before it was done"
+          + (done.isEmpty ? "" : ". By then you had: " + done.suffix(8).joined(separator: "; ")))
     }
     return said.joined(separator: ", ")
+  }
+
+  /// The task that goes on with a stopped one.
+  private var isPickedUp: TaskID?
+
+  /// "Go on": what the user stopped goes on, with everything that was done and said by then. After a restart as well, from what the app remembers.
+  private func pickedUp(_ text: String, at time: MonotonicTime) async -> TaskRunner.Brief? {
+    guard let new = Wording.goesOn(text), let last = await unfinished() else { return nil }
+    let request = new.isEmpty ? last.request : last.request + ". " + new
+    return TaskRunner.Brief(
+      request: request, instruction: request,
+      earlier: earlier + [
+        "you had begun with exactly this, the user stopped you, and now they want you to go on with it. "
+          + (last.done.isEmpty
+            ? "Nothing had been done yet." : "Done by then: \(last.done.joined(separator: "; ")).")
+          + " Look at the screen, do what's missing, and do nothing twice"
+      ], recognizedAt: time)
+  }
+
+  private func unfinished() async -> (request: String, done: [String])? {
+    if let stopped, -stopped.at.timeIntervalSinceNow < 86_400 {
+      return (stopped.request, stopped.done)
+    }
+    guard let last = await dependencies.past.all().first, let done = last.done,
+      -last.at.timeIntervalSinceNow < 7 * 86_400
+    else { return nil }
+    return (last.request, done)
   }
 
   private func taskEnded(_ id: TaskID, _ ending: TaskEnding) async {
@@ -424,7 +489,16 @@ actor EngineCore {
     // Asked for once and together: the next request may come at any await, and has to find this task either running or over.
     let left = await runner.left(ending)
     transcripts[id] = left.transcript
-    if let exchange = Self.exchange(left.transcript, request: runner.request, ending) {
+    lastEnded = (id, left.done)
+    if instruction?.task == id { instruction?.done = left.done }
+    if case .stopped(let cause) = ending, cause.isByUser {
+      stopped = (left.request, left.done, Date())
+    } else if case .finished(let summary) = ending, !summary.isEmpty, isPickedUp == id {
+      stopped = nil
+    }
+    if let exchange = Self.exchange(
+      left.transcript, request: left.request, ending, left.done)
+    {
       earlier.append(exchange)
       earlier = earlier.suffix(8)
     }
@@ -531,6 +605,22 @@ actor EngineCore {
     }
   }
 
+  private func watchInternet() {
+    guard internetWatch == nil else { return }
+    let changes = dependencies.internet.changes()
+    internetWatch = Task { [weak self] in
+      for await isThere in changes where isThere {
+        // It's announced a moment before anything gets through.
+        try? await Task.sleep(for: .milliseconds(300))
+        await self?.internetIsBack()
+      }
+    }
+  }
+
+  private func internetIsBack() async {
+    for id in order { await runners[id]?.internetIsBack() }
+  }
+
   private func permissionGranted(_ kind: PermissionKind) async {
     for id in order { await runners[id]?.permissionGranted(kind) }
   }
@@ -620,7 +710,8 @@ actor EngineCore {
       await hear(update)
     case .listening(true), .muted(false):
       Task { [environment] in await environment.connect() }
-    case .speechStarted:
+    case .speechStarted(let at):
+      speaksSince = at
       // Whoever starts talking wants something done in a moment. Only listening isn't a reason to look at
       // the screen: the microphone is on for a minute each time the bar opens.
       Task { [environment] in await environment.warmUp() }
@@ -663,15 +754,28 @@ actor EngineCore {
     await endSpeech()
   }
 
+  /// "Click on that one": where the mouse is now is what they mean, not where it is once they've finished.
+  private func notePointing(_ text: String) {
+    guard pointed == nil, Pointing.isMeant(by: text) else { return }
+    let reader = dependencies.pointer
+    pointed = Task { await reader.pointing() }
+  }
+
   private func hear(_ update: TranscriptUpdate) async {
     if update.utterance != speech.utterance {
+      pointed = nil
       await endSpeech()
       speech = SpeechSession(utterance: update.utterance)
+      if let instruction, (speaksSince ?? update.at) <= instruction.until {
+        speech.before = instruction
+      }
+      instruction = nil
       // It counts when they begin to speak. The sentence itself may take a while.
       if let ordered, clock.now() > ordered.until { self.ordered = nil }
     }
     if update.isFinal, update.text.isEmpty { return await endSpeech() }
     guard !speech.isClosed, !update.text.isEmpty else { return }
+    notePointing(update.text)
     // Ahead of everything else, whatever is open, asked or begun.
     if asksToQuit(update.text) {
       guard update.isFinal else { return }
@@ -680,6 +784,42 @@ actor EngineCore {
       return
     }
     if !update.isFinal, speech.started == nil, QuitWish.mayBegin(update.text) { return }
+    if MuteWish.isMeant(by: update.text) {
+      guard update.isFinal else {
+        // Seen at once. It only counts when nothing follows: "mute the music" is something else.
+        if !speech.mayMute { dependencies.events.send(.muteExpected(true)) }
+        speech.mayMute = true
+        return
+      }
+      speech.mayMute = false
+      dependencies.events.send(.muteRequested)
+      return await endSpeech()
+    }
+    if speech.mayMute {
+      speech.mayMute = false
+      dependencies.events.send(.muteExpected(false))
+    }
+    if speech.started == nil, let page = OwnPage.asked(for: update.text) {
+      guard update.isFinal else { return }
+      dependencies.events.send(.pageRequested(page))
+      return await endSpeech()
+    }
+    if speech.started == nil, focused.map({ !isActive($0) }) ?? true {
+      // With nothing under way there's nothing to stop, and nothing to say about it either.
+      if Wording.callsStop(update.text) {
+        guard update.isFinal else { return }
+        await dependencies.voice.stopSpeaking()
+        return await endSpeech()
+      }
+      if Wording.goesOn(update.text) != nil, await unfinished() != nil {
+        guard update.isFinal else { return }
+        if let brief = await pickedUp(update.text, at: update.at) {
+          speech.task = await begin(brief)
+          isPickedUp = speech.task
+          return await endSpeech()
+        }
+      }
+    }
     // A skill is explained in whole sentences. Nothing in it is a command.
     if speech.started == nil, awaited != nil || SkillRequest.mayBegin(update.text) {
       guard update.isFinal else { return }
@@ -731,6 +871,8 @@ actor EngineCore {
       return await hear(request, update)
     }
     if speech.started == nil, !update.isFinal, ModelWish.mayBegin(update.text) { return }
+    defer { lastReading = (update.utterance, update.text) }
+    await openUp(for: update)
     let running = focused.flatMap { isActive($0) ? runners[$0] : nil }
 
     if let running, speech.started == nil {
@@ -769,14 +911,35 @@ actor EngineCore {
     }
     defer { if update.isFinal { lastWords = update.text } }
 
+    if !update.isFinal, speech.started == nil, running == nil, awaited == nil,
+      await openEarly(update)
+    {
+      return
+    }
+
     // An order for software counts as a whole, at the end of the sentence. Whoever thought ahead about its beginning would have that built.
     if !update.isFinal, speech.started == nil, await codingWish(in: update.text) != nil { return }
 
+    // They had only paused, so it's all one instruction. The task has held still since the second word.
+    if let before = speech.before {
+      if let running, before.task == running.id, speech.isAhead || goesOn(update.text) {
+        return await hear(before.text + " " + update.text, for: running, update)
+      }
+      // Heard halfway, "no wait" may still be something else, so it's asked anew each time.
+      if !isActive(before.task), speech.followsUp || refersBack(update.text) {
+        return await followUp(before, update)
+      }
+    }
+    // The same when they've paused within a sentence, and the model has thought about its beginning or an app was opened already.
+    if let own = speech.task.flatMap({ isActive($0) ? runners[$0] : nil }) {
+      if speech.isAhead { return await hear(update.text, for: own, update) }
+      if await finishCommands(of: own, update) { return }
+    }
     if update.isLikelyOver, !update.isFinal, speech.started == nil, running == nil,
       Self.isForTheModel(update.text, dependencies.instant)
     {
       // Most pauses after a whole sentence are its end. Thinking begins now instead of half a second later.
-      speech.started = .model(update.text)
+      (speech.started, speech.isAhead) = (.model(update.text), true)
       speech.consume(update.text)
       speech.task = await begin(
         TaskRunner.Brief(
@@ -793,6 +956,201 @@ actor EngineCore {
     }
     if decision != .wait { dependencies.events.send(.speculation(decision)) }
     await act(on: decision, update, running)
+    if update.isFinal { keepInstruction(update.text) }
+  }
+
+  // MARK: While they're still speaking
+
+  /// "Can you play … Blinding Lights on Spotify": they had paused, and the model has thought about the beginning. That mustn't keep Spotify from coming
+  /// up, or make a quick command wait for the model. Thinking begins anew where it's needed.
+  private func openUp(for update: TranscriptUpdate) async {
+    guard speech.isAhead, speech.before == nil, !speech.followsUp, let task = speech.task,
+      isActive(task), let runner = runners[task], await runner.hasDoneNothing
+    else { return }
+    if update.isFinal {
+      guard let parsed = dependencies.instant.parse(Wording.withoutCallings(update.text)),
+        parsed.remainder == nil
+      else { return }
+    } else {
+      guard await earlyCommand(update) != nil else { return }
+    }
+    await runner.stop(.replaced)
+    await taskEnded(task, .stopped(.replaced))
+    (speech.started, speech.task, speech.isAhead, speech.consumed) = (nil, nil, false, "")
+  }
+
+  /// The app or page a sentence is about, as soon as that's certain, and the words that are done with it.
+  private func earlyCommand(_ update: TranscriptUpdate) async -> (InstantCommand, String)? {
+    let before = lastReading?.utterance == update.utterance ? lastReading?.text : nil
+    let (apps, moves) = (dependencies.apps, dependencies.moves)
+    let early = EarlyApp(resolve: apps.resolve, sites: moves.websites, apps: apps.installedApps)
+    var (command, consumed): (InstantCommand?, String) = (nil, "")
+    if let found = early.find(
+      in: update.text, before: before, isOver: update.isLikelyOver)
+    {
+      consumed = found.consumed
+      command = found.app.map(InstantCommand.openApp) ?? .direct(.go(found.name, kind: nil))
+    } else if let before, let id = player(for: before), player(for: update.text) == id,
+      let app = apps.resolve(id)
+    {
+      // "Play Brazilian funk": the player comes up while they say what.
+      command = .openApp(app)
+    }
+    guard let command, !speech.commands.contains(command) else { return nil }
+    if case .openApp(let app) = command {
+      // This app is never opened, and one that's in front already needn't be.
+      guard app.bundleID != AppIdentity.bundleID,
+        await dependencies.accessibility.frontmostApp()?.bundleID != app.bundleID
+      else { return nil }
+    }
+    return (command, consumed)
+  }
+
+  /// Brings up the app they've named, and nothing else. What's to be done in it waits for the end of the sentence.
+  private func openEarly(_ update: TranscriptUpdate) async -> Bool {
+    guard let (command, consumed) = await earlyCommand(update),
+      speech.commands.insert(command).inserted
+    else { return false }
+    speech.started = .instant(command)
+    speech.consume(consumed)
+    speech.task = await begin(
+      TaskRunner.Brief(
+        request: consumed.isEmpty ? update.text : consumed, isOpenEnded: true, commands: [command],
+        earlier: earlier, recognizedAt: update.at))
+    return true
+  }
+
+  private func player(for words: String) -> String? {
+    guard case .direct(let move)? = dependencies.instant.parse(words)?.command else { return nil }
+    return dependencies.moves.app(for: move)
+  }
+
+  /// "Open YouTube and play lo-fi beats": on YouTube, and not in the app that usually plays music. Nil when that takes somebody who thinks.
+  private func within(_ command: InstantCommand) -> InstantCommand? {
+    var site: String?
+    var isPlayer = true
+    for one in speech.commands {
+      if case .direct(.go(let name, nil)) = one { site = name }
+      if case .openApp(let app) = one, let id = app.bundleID {
+        isPlayer = dependencies.moves.app(for: .play("", app: app.name)) == id
+      }
+    }
+    switch command {
+    case .direct(.play(let words, nil)):
+      if let site { return .direct(.play(words, app: site)) }
+      return isPlayer ? command : nil
+    case .direct(.search(let words, nil)):
+      return site.map { .direct(.search(words, place: $0)) } ?? command
+    default: return command
+    }
+  }
+
+  // MARK: One instruction, however often they pause
+
+  /// The model gets all of it each time. In a pause it may think, and only when it's over something is done.
+  private func hear(_ whole: String, for runner: TaskRunner, _ update: TranscriptUpdate) async {
+    guard update.isFinal || update.isLikelyOver else { return }
+    speech.started = speech.started ?? .model(whole)
+    (speech.task, speech.isAhead) = (runner.id, true)
+    await runner.notice(pointed)
+    await runner.hear(whole: whole, isAhead: !update.isFinal)
+    speech.isHolding = false
+    await runner.resume(isExplicit: false)
+    guard update.isFinal else { return }
+    keepInstruction(whole)
+    await endSpeech()
+  }
+
+  /// "Open Mail." is done at once, and then comes "and find the last one from Anna". The model hears both, and what's done already.
+  private func followUp(_ before: Instruction, _ update: TranscriptUpdate) async {
+    guard update.isFinal || update.isLikelyOver else { return }
+    let whole = before.text + " " + update.text
+    speech.followsUp = true
+    if let own = speech.task.flatMap({ isActive($0) ? runners[$0] : nil }) {
+      return await hear(whole, for: own, update)
+    }
+    (speech.started, speech.isAhead) = (.model(whole), true)
+    let done = before.done ?? []
+    speech.task = await begin(
+      TaskRunner.Brief(
+        request: whole, isOpenEnded: !update.isFinal, thinksAhead: !update.isFinal,
+        instruction: whole,
+        earlier: earlier + [
+          "they had only paused while speaking, and the first part of what they want is over"
+            + (done.isEmpty ? "" : ": \(done.joined(separator: "; "))")
+            + ". Do the rest, and nothing twice"
+        ], recognizedAt: update.at))
+    guard update.isFinal else { return }
+    keepInstruction(whole)
+    await endSpeech()
+  }
+
+  /// "And …", "no, …": words that need what came before.
+  private func refersBack(_ text: String) -> Bool {
+    guard let first = Wording.normalized(text).split(separator: " ").first.map(String.init) else {
+      return false
+    }
+    let isCommand =
+      dependencies.instant.parse(Wording.withoutCallings(text)).map { $0.remainder == nil } ?? false
+    return !isCommand && Wording.agreement(text) != true
+      && (Self.links.contains(first) || Self.corrections.contains(first)
+        || Wording.isCorrection(text))
+  }
+
+  private static let links: Set = [
+    "and", "then", "or", "but", "also", "with", "plus", "because", "und", "dann", "oder", "aber",
+    "auch", "mit", "weil",
+  ]
+  private static let corrections: Set = [
+    "no", "nope", "wait", "sorry", "actually", "rather", "nein", "nee", "warte", "doch",
+    "sondern",
+  ]
+
+  /// Whether that still belongs to what they said a moment ago. A quick command, the app called by its name and a thank-you don't.
+  private func goesOn(_ text: String) -> Bool {
+    if let first = Wording.normalized(text).split(separator: " ").first,
+      Self.links.contains(String(first))
+    {
+      return true
+    }
+    let isCommand = dependencies.instant.parse(text).map { $0.remainder == nil } ?? false
+    return !isCommand && Wording.replacement(text) == nil && !Wording.asksForParallelTask(text)
+      && Wording.agreement(text) == nil && !SmallTalk.isThanks(text)
+      && Wording.button(in: text) == nil
+      && MemoryRequest(text) == nil
+  }
+
+  /// "Open Mail" is done already. What comes behind it is done the same way, or the model gets the whole sentence. False when nothing does.
+  private func finishCommands(of runner: TaskRunner, _ update: TranscriptUpdate) async -> Bool {
+    guard !speech.commands.isEmpty, update.isFinal || update.isLikelyOver else { return false }
+    var rest = speech.unconsumed(in: update.text)
+    guard !rest.isEmpty, !isOnlyAReason(rest) else { return false }
+    var commands: [InstantCommand] = []
+    while commands.count < 4,
+      let parsed = dependencies.instant.parse(Wording.withoutCallings(rest)),
+      let command = within(parsed.command)
+    {
+      commands.append(command)
+      rest = parsed.remainder ?? ""
+    }
+    if rest.isEmpty {
+      // Whether that's all is only known at the end.
+      guard update.isFinal else { return true }
+      await runner.hears(all: update.text)
+      for command in commands { await runner.add(command) }
+      keepInstruction(update.text)
+      await endSpeech()
+    } else {
+      await hear(update.text, for: runner, update)
+    }
+    return true
+  }
+
+  private func keepInstruction(_ text: String) {
+    guard let task = speech.task else { return }
+    instruction = Instruction(
+      text: text, task: task, until: clock.now() + tuning.thinkingPause,
+      done: lastEnded?.id == task ? lastEnded?.done : nil)
   }
 
   /// "… and a contact form", after a pause to think. "And open Mail" is something new.
@@ -906,12 +1264,21 @@ actor EngineCore {
     on decision: SpeculationDecision, _ update: TranscriptUpdate, _ running: TaskRunner?
   ) async {
     let target = speech.task.flatMap { isActive($0) ? runners[$0] : nil } ?? running
+    // Opening an app does no harm. Everything else waits until they've said all of it: whoever begins with the first half of a sentence
+    // misses the second.
+    guard update.isFinal || decision.isCommand else { return }
     switch decision {
     case .wait: break
     case .start(.instant(let command)):
       // Never from unfinished speech, whatever the speculator thinks.
       guard !command.requiresFinalSpeech || update.isFinal else { return }
-      guard speech.commands.insert(command).inserted else { return }
+      // What's under way gets the whole sentence, not its first words.
+      guard update.isFinal || target == nil || target?.id == speech.task else { return }
+      guard speech.commands.insert(command).inserted else {
+        // Done already, while they were still speaking.
+        if update.isFinal { await endSpeech() }
+        return
+      }
       let words = speech.words(of: update.text, parsedBy: dependencies.instant)
       speech.started = speech.started ?? .instant(command)
       speech.consume(words)
@@ -947,6 +1314,7 @@ actor EngineCore {
       guard let target else { return await startOver(with: new, update) }
       speech.task = target.id
       await target.openInput()
+      await target.notice(pointed)
       await target.add(new, kind: .addition, isCorrection: true)
       await target.resume(isExplicit: false)
     case .finish(let remainder):
@@ -966,6 +1334,7 @@ actor EngineCore {
                   text: next, origin: .voice, placement: .newTask, createdAt: update.at))
             } else if !new.isEmpty {
               await steer(target, new)
+              speech.task = target.id
             }
           } else {
             speech.task = await submit(
@@ -1013,12 +1382,17 @@ actor EngineCore {
     let isWaiting = if case .needsReview = await target.state { true } else { false }
     speech.task = target.id
     await target.openInput()
+    await target.notice(pointed)
     await target.add(text, kind: kind, isCorrection: isNew && !isWaiting)
     await target.resume(isExplicit: false)
   }
 
   /// The utterance is over: nothing more will come for its task.
   private func endSpeech() async {
+    if speech.mayMute {
+      speech.mayMute = false
+      dependencies.events.send(.muteExpected(false))
+    }
     if speech.isHolding, !dependencies.session.suspended, let focused {
       await runners[focused]?.stopListening()
     }
@@ -1031,6 +1405,19 @@ actor EngineCore {
   }
 }
 
+/// What somebody wants done, in full, and who does it.
+struct Instruction: Sendable {
+  var text: String
+  var task: TaskID
+  var until: MonotonicTime
+  /// What came of it, once it's over.
+  var done: [String]?
+}
+
+extension SpeculationDecision {
+  fileprivate var isCommand: Bool { if case .start(.instant) = self { true } else { false } }
+}
+
 /// What has become of the current utterance, so that every word is used once.
 struct SpeechSession: Sendable {
   var utterance: Int?
@@ -1039,8 +1426,16 @@ struct SpeechSession: Sendable {
   var commands: Set<InstantCommand> = []
   /// The task the words go to.
   var task: TaskID?
+  /// The model has all the words so far, and gets all of them again when more come.
+  var isAhead = false
+  /// It goes on with what a task before this one was about.
+  var followsUp = false
+  /// What they said right before, when this may still belong to it.
+  var before: Instruction?
   /// Paused on the word "stop", until it's clear whether that was all.
   var isHolding = false
+  /// The microphone is shown as muted already, until it's clear that this was all.
+  var mayMute = false
   var isClosed = false
 
   mutating func consume(_ words: String) {

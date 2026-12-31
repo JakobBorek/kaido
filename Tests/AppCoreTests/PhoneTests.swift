@@ -20,6 +20,7 @@ private final class Screen: AppWindows {
   var isBarInSight: Bool { state.isVisible }
   func showOnboarding() {}
   func openSettings() {}
+  func openPage(_ page: OwnPage) {}
   func openProject(_ id: UUID?) { projects.append(id) }
   func openHistory(_ recent: [ChatTranscript]) {}
   func openLogFolder() {}

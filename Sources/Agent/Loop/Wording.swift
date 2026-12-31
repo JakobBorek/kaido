@@ -68,6 +68,17 @@ enum Wording {
     return rest
   }
 
+  /// "No wait, open Chrome" without its beginning.
+  static func withoutCallings(_ text: String) -> String {
+    var words = text.split(whereSeparator: \.isWhitespace)
+    while words.count > 1, let first = words.first.map({ normalized(String($0)) }),
+      callings.contains(first) || ["and", "then", "und", "dann", "also"].contains(first)
+    {
+      words.removeFirst()
+    }
+    return words.joined(separator: " ")
+  }
+
   private static let callings: Set<String> = [
     "hey", "hei", "hay", "hi", "ok", "okay", "no", "nope", "stop", "wait", "um", "uh", "so",
     "please", "now", "nein",
@@ -174,17 +185,143 @@ enum Wording {
     ].contains { words.hasPrefix($0 + " ") }
   }
 
+  /// The request as it was said, without "Hey Kaido, can you please".
+  static func withoutCourtesy(_ text: String) -> [String] {
+    var words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+    let idle: Set = [
+      "hey", "hi", "ok", "okay", "so", "um", "uh", "please", "can", "could", "would", "will", "you",
+      "now", "and", "just", "then", "bitte", "kannst", "könntest", "du", "mal", "also",
+    ]
+    while words.count > 1, let first = words.first {
+      let plain = normalized(first)
+      guard idle.contains(plain) || QuitWish.isTheApp(plain) else { break }
+      words.removeFirst()
+    }
+    return words
+  }
+
   /// Nothing but an order to stop. "Stop the music" is a request, not this.
   static func isStop(_ text: String) -> Bool {
     let words = droppingCourtesy(normalized(text))
-    return stopPhrases.contains(words)
+    return stopPhrases.contains(words) || callsStop(text)
+  }
+
+  /// "Kaido, stop." with somebody else's words around it. The name and the order right beside each other, and nothing behind them that they could
+  /// be about: "Kaido, stop the music" is something else.
+  static func callsStop(_ text: String) -> Bool {
+    let clauses = text.split { ",.!?;:–—".contains($0) }.map { normalized(String($0)) }
+      .filter { !$0.isEmpty }
+    func isName(_ words: String) -> Bool {
+      words.split(separator: " ").last.map { QuitWish.isTheApp(String($0)) } ?? false
+        && words.split(separator: " ").count <= 2
+    }
+    for (index, clause) in clauses.enumerated() {
+      if index > 0, isName(clauses[index - 1]), stopPhrases.contains(clause) { return true }
+      let words = clause.split(separator: " ").map(String.init)
+      guard words.count > 1 else { continue }
+      if let name = words.firstIndex(where: QuitWish.isTheApp),
+        stopPhrases.contains(words[(name + 1)...].joined(separator: " "))
+      {
+        return true
+      }
+    }
+    return false
+  }
+
+  /// "Go on", "mach weiter", "continue, but use Safari": returns what's new in it, which may be nothing. Nil when it's something else.
+  static func goesOn(_ text: String) -> String? {
+    let words = droppingCourtesy(normalized(text))
+    if goOnPhrases.contains(words) { return "" }
+    for phrase in goOnPhrases where words.hasPrefix(phrase + " ") {
+      let rest = words.dropFirst(phrase.count + 1)
+      for link in ["and ", "but ", "with ", "und ", "aber ", "mit "] where rest.hasPrefix(link) {
+        // As it was said, with its capitals.
+        let count = rest.dropFirst(link.count).split(separator: " ").count
+        return text.split(whereSeparator: \.isWhitespace).suffix(count).joined(separator: " ")
+      }
+    }
+    return nil
+  }
+
+  /// "I'd need to open the settings to check. Should I do that?" Whoever asks that knows what to do, and the user has asked for it already. Not when
+  /// it's something that can't be taken back.
+  static func onlyOffers(_ said: String) -> Bool {
+    let sentences = said.split { ".!\n".contains($0) }.map { normalized(String($0)) }
+    guard said.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?"),
+      let last = sentences.last
+    else { return false }
+    let offers = [
+      "should i", "shall i", "do you want me to", "would you like me to", "want me to",
+      "may i", "can i go ahead", "soll ich", "möchtest du dass ich", "willst du dass ich",
+      "darf ich",
+    ]
+    guard offers.contains(where: { last.hasPrefix($0 + " ") || contains(last, $0) }),
+      !contains(last, "or"), !contains(last, "oder")
+    else { return false }
+    let all = normalized(said)
+    let risky = [
+      "send", "sent", "buy", "order", "pay", "purchase", "delete", "remove", "post", "publish",
+      "book", "cancel", "erase", "overwrite", "unsubscribe", "sign out", "log out", "password",
+      "senden", "abschicken", "schicken", "kaufen", "bestellen", "bezahlen", "löschen", "buchen",
+      "stornieren", "abmelden", "passwort",
+    ]
+    return !risky.contains { contains(all, $0) }
+  }
+
+  /// Something they want to know.
+  static func asksForAnAnswer(_ request: String) -> Bool {
+    if request.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") { return true }
+    let words = droppingCourtesy(normalized(request))
+    return [
+      "how much", "how many", "how long", "how old", "how far", "what's", "what is", "what are",
+      "what does", "when", "where", "who", "why", "which", "wie viel", "wie viele", "wie lange",
+      "was ist", "was sind", "wann", "wo ist", "wer", "warum", "welche",
+    ].contains { words.hasPrefix($0 + " ") }
+  }
+
+  /// "Looked it up in the settings." That's what was done, and not what they wanted to know.
+  static func onlyReports(_ said: String) -> Bool {
+    let words = normalized(said)
+    guard !said.contains(where: \.isNumber), words.split(separator: " ").count < 16 else {
+      return false
+    }
+    return [
+      "looked", "checked", "opened", "read", "searched", "showed", "shown", "nachgesehen",
+      "nachgeschaut", "geöffnet", "geprüft", "gelesen", "gesucht", "angezeigt",
+    ].contains { contains(words, $0) } && !contains(words, "yes") && !contains(words, "no")
+      && !contains(words, "ja") && !contains(words, "nein")
+  }
+
+  /// "Which service do you mean?", "it's not clear which plan you're on": a question back.
+  static func asksWhich(_ said: String) -> Bool {
+    guard said.contains("?") else { return false }
+    let words = normalized(said)
+    return [
+      "which", "what do you mean", "do you mean", "did you mean", "can you tell me",
+      "could you tell me", "please tell me", "clarify", "more specific", "not clear",
+      "what exactly",
+      "where exactly", "welche", "welcher", "welches", "welchen", "welchem", "meinst du",
+      "was genau", "wo genau", "kannst du mir sagen", "unklar",
+    ].contains { contains(words, $0) }
   }
 
   /// "Kaido, close yourself", "stop operating my Mac": the app is meant, not one of the user's others.
   static func asksToQuit(_ text: String) -> Bool { QuitWish.isMeant(by: text) }
 
   /// "Hey Kaido, hide", "geh mal weg": out of sight, and not gone. "Hide this window" is about something else.
-  static func asksToHide(_ text: String) -> Bool { means(text, hidePhrases, hideVerbs) }
+  static func asksToHide(_ text: String) -> Bool {
+    means(text, hidePhrases, hideVerbs) || Farewell.isMeant(by: text)
+  }
+
+  /// "Paste it here", "put in what I've copied", "füg das ein".
+  static func isAboutTheClipboard(_ text: String) -> Bool {
+    let words = normalized(text)
+    return [
+      "paste", "pasted", "pasting", "clipboard", "copy", "copied", "insert", "einfügen",
+      "eingefügt",
+      "zwischenablage", "kopier", "kopiere", "kopiert", "kopierte", "kopierten",
+    ].contains { contains(words, $0) } || words.contains(#/\bfüge?\b.*\bein\b/#)
+  }
 
   /// "Undo that", "nein, mach das rückgängig": what was just done should be as it was.
   static func takesBack(_ text: String) -> Bool {
@@ -449,7 +586,12 @@ enum Wording {
   }
 
   /// "I could not play it because the search bar was not accessible." An ending that says it can't be done, not one that says what was found.
-  static func givesUp(_ said: String) -> Bool {
+  static func givesUp(_ whole: String) -> Bool {
+    // "88 % is left. I haven't found a second plan." The answer came first, so it's one.
+    let first = whole.split(whereSeparator: \.isNewline).first.map(String.init) ?? whole
+    let end = first.firstRange(of: #/[.!?](?=\s)/#)?.upperBound ?? first.endIndex
+    let sentence = String(first[..<end])
+    let said = sentence.contains(where: \.isNumber) && sentence != whole ? sentence : whole
     let words = normalized(said)
     let excuses = [
       "could not", "couldn't", "cannot", "can't", "can not", "unable to", "not able to",
@@ -799,6 +941,17 @@ enum Wording {
     "cancel everything", "never mind", "nevermind", "abort", "halt", "stopp", "hör auf",
     "abbrechen", "aufhören", "para", "pare", "para com isso", "para já", "cancela", "cancelar",
     "detente", "alto", "cancélalo", "arrête", "arrête toi", "annule",
+  ]
+
+  private static let goOnPhrases = [
+    "go on with what you were doing", "continue what you were doing", "finish what you were doing",
+    "finish what you started", "continue where you left off", "continue where you stopped",
+    "pick up where you left off", "go on where you stopped", "pick it up again",
+    "go on with that", "go on with it", "continue with that", "continue with it",
+    "resume the task", "continue the task", "resume that", "resume it", "finish that", "finish it",
+    "keep going", "carry on", "go on", "continue", "resume", "mach da weiter wo du aufgehört hast",
+    "mach weiter wo du aufgehört hast", "mach damit weiter", "mach es fertig", "mach das fertig",
+    "mach weiter", "weitermachen", "fahr fort", "weiter",
   ]
 
   private static let parallelPhrases = [

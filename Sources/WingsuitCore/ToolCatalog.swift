@@ -43,7 +43,7 @@ public enum ToolCatalog {
   public static let all: [ToolDefinition] = [
     openApp, quitApp, openURL, axPress, axSetValue, switchDisplay, findFiles, revealInFinder,
     attachFile,
-    mac, search, goTo, menu, read, files, calendar, codingProject,
+    mac, search, goTo, lookAt, menu, read, files, calendar, codingProject,
     setVolume, media, annotate, draw, editDrawing, showModel, clearAnnotations, requestReview, say,
     askUser, askModel,
     quitYourself, takeDictation, taskDone,
@@ -156,6 +156,16 @@ public enum ToolCatalog {
         "kind": choice(PlaceKind.allCases.map(\.rawValue), "Only if the name alone is unclear."),
       ], required: ["name"]),
     access: .input)
+
+  public static let lookAt = ToolDefinition(
+    name: "look_at",
+    description:
+      "See a window that isn't in the picture, without anything moving on the user's screen: on another desktop or display, behind other windows, or minimized. You get its picture and its controls. `ax_press` and `ax_set_value` work with those controls while the window stays where it is; clicks don't. Without a name you get a list of every open window with its title and place. Always this first when the answer may be in something that's open already.",
+    inputSchema: object(
+      [
+        "name": string("An app, the title of a window, or a display such as \"display 1\".")
+      ], required: []),
+    access: .background)
 
   public static let menu = ToolDefinition(
     name: "menu",

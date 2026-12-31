@@ -1,6 +1,27 @@
 import SwiftUI
 import WingsuitCore
 
+/// Anthropic lets no other app sign in with somebody's Claude plan. But the bigger plans come with credit for a key, every month.
+struct ClaudePlanSection: View {
+  @Environment(\.openSetupLink) private var open
+
+  var body: some View {
+    Section {
+      SettingRow(
+        "Let your Claude plan pay",
+        detail: "Max, Ultra and Team include API credit every month. \(AppIdentity.name) can use it"
+      ) {
+        Button("Claim Credit") { SetupLinks.planCredit.map(open) }
+      }
+      Button("How it works") { SetupLinks.planCreditHelp.map(open) }.buttonStyle(.link)
+    } footer: {
+      Explanation(
+        "On claude.ai, under Billing, choose “Link organization” and take the one your key comes from. Signing in with a Claude plan is only allowed in Anthropic’s own apps."
+      )
+    }
+  }
+}
+
 struct ClaudeKeySection: View {
   @Bindable var key: KeyEntryModel
   @State private var asksToRemove = false

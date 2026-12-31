@@ -32,7 +32,8 @@ struct BarButtons: View {
     case .microphone:
       BarButton(
         model: model, control: .microphone, symbol: microphoneSymbol, label: "Microphone",
-        value: microphoneValue, help: microphoneHelp, isQuiet: !state.isListening || state.isMuted)
+        value: microphoneValue, help: microphoneHelp, isQuiet: !state.isListening,
+        isAlarming: state.isListening && state.showsMuted)
     case .history:
       BarButton(
         model: model, control: .history, symbol: "clock.arrow.circlepath", label: "History",
@@ -53,17 +54,17 @@ struct BarButtons: View {
 
   private var microphoneSymbol: String {
     guard model.state.isListening else { return "mic" }
-    return model.state.isMuted ? "mic.slash.fill" : "mic.fill"
+    return model.state.showsMuted ? "mic.slash.fill" : "mic.fill"
   }
 
   private var microphoneValue: String {
     guard model.state.isListening else { return "Off" }
-    return model.state.isMuted ? "Muted" : "On"
+    return model.state.showsMuted ? "Muted" : "On"
   }
 
   private var microphoneHelp: String {
     guard model.state.isListening else { return "Talk to \(AppIdentity.name) ⌘D" }
-    return model.state.isMuted ? "Unmute ⌥M" : "Mute ⌥M. ⌘D switches to typing"
+    return model.state.showsMuted ? "Unmute ⌥M" : "Mute ⌥M. ⌘D switches to typing"
   }
 }
 
@@ -75,6 +76,8 @@ struct BarButton: View {
   var value = ""
   var help: String
   var isQuiet = false
+  /// Red: the microphone is off, and nobody is heard.
+  var isAlarming = false
   var scale = 1.0
   @State private var isHovering = false
   @Environment(\.barMetrics) private var metrics
@@ -90,8 +93,17 @@ struct BarButton: View {
             size: metrics.symbol * scale, weight: .medium)
         )
         .contentTransition(preferences.reduceMotion ? .opacity : .symbolEffect(.replace))
-        .foregroundStyle(isQuiet && !isHovering ? AnyShapeStyle(.quiet) : AnyShapeStyle(.primary))
+        .foregroundStyle(
+          isAlarming
+            ? AnyShapeStyle(.white)
+            : isQuiet && !isHovering ? AnyShapeStyle(.quiet) : AnyShapeStyle(.primary)
+        )
         .frame(width: metrics.hitTarget, height: metrics.hitTarget)
+        .background {
+          Circle().fill(DesignTokens.Palette.recordingRed.color)
+            .scaleEffect(isAlarming || preferences.reduceMotion ? 1 : 0.4)
+            .opacity(isAlarming ? 1 : 0)
+        }
     }
     .buttonStyle(BarButtonStyle(isHovering: isHovering))
     // Tab works through `BarModel`, whatever the system's keyboard navigation setting is.

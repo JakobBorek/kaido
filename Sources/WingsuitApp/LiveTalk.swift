@@ -9,6 +9,7 @@ import PracticeKit
 import Voice
 import Watcher
 import WingsuitCore
+import WingsuitMocks
 
 /// `Kaido --talk "sentence" "next sentence"`: the user's own Claude key, but only the practice window. Costs a few
 /// cents. `scripts/talk.sh` runs it.
@@ -109,6 +110,14 @@ enum LiveTalk {
         (settings.customEndpoint, settings.engine) = (endpoint, .custom)
         provider = ChatModelProvider(endpoint: endpoint, account: account, isFast: true)
       }
+      if words[1] == "claude" {
+        settings = UserDefaultsSettingsStore().current
+        (settings.customInstructions, settings.memories, settings.skills) = ("", [], [])
+        (settings.engine, settings.isLearningEnabled) = (.claude, false)
+        settings.claudeModel = words[2]
+        provider = ClaudeModelProvider(
+          secrets: KeychainStore(), settings: ImaginedRun.store(settings))
+      }
       if words[1] == "here" {
         settings.localModel = words[2]
         guard let models = LocalModels(settings: ImaginedRun.store(settings)) else {
@@ -130,8 +139,8 @@ enum LiveTalk {
         installed = models
       }
       let useful: Set = [
-        "ax_press", "ax_set_value", "open_app", "open_url", "mac", "search", "go_to", "menu",
-        "media", "set_volume", "quit_app", "read", "files", "calendar", "coding_project",
+        "ax_press", "ax_set_value", "open_app", "open_url", "mac", "search", "go_to", "look_at",
+        "menu", "media", "set_volume", "quit_app", "read", "files", "calendar", "coding_project",
         "find_files",
       ]
       // IMAGINED_INSTANT=1: what's understood without a model is done without one, as in real life.
@@ -151,6 +160,17 @@ enum LiveTalk {
               catalog: $0.apps, actuator: $0.actuator, moves: $0.moves, clearDrawings: {})
           }
           : nil,
+        listen: { sound, settings, instant in
+          Self.ears.endEarly { words in
+            instant.parse(words).map { $0.remainder == nil && $0.command.isQuick } ?? false
+          }
+          settings.update { ($0.voiceProfile, $0.speechEngine) = (nil, .parakeet) }
+          let source = FileSpeech(url: sound)
+          let voice = VoiceController(settings: settings, source: source, parakeet: Self.ears)
+          try? await voice.prepare()
+          return (voice, { source.began.value })
+        },
+        speculation: { LiveSpeculation(catalog: $0) },
         tools: { parts, files in
           AgentTools.all(parts, search: files).filter { useful.contains($0.definition.name) }
         })
@@ -183,6 +203,8 @@ enum LiveTalk {
   }
 
   private static let account = ChatGPTAccount()
+  /// Loaded once for all sound files.
+  private static let ears = ParakeetEngine()
   /// Held for as long as tasks are running.
   private static var installed: LocalModels?
 
@@ -240,6 +262,8 @@ enum LiveTalk {
 /// Plays a 16 kHz file into the recognizer as fast as somebody speaks.
 private struct FileSpeech: AudioSource {
   var url: URL
+  /// When the first sound of the file was played.
+  let began = Locked<MonotonicTime?>(nil)
 
   func start() async throws -> AsyncStream<AudioChunk> {
     let file = try AVAudioFile(forReading: url)
@@ -253,6 +277,8 @@ private struct FileSpeech: AudioSource {
     let samples = [Float](repeating: 0, count: 8000) + speech + [Float](repeating: 0, count: 64000)
     return AsyncStream { output in
       let start = MonotonicTime.now()
+      // Half a second of quiet comes first.
+      began.value = start + .milliseconds(500)
       let job = Task {
         for offset in stride(from: 0, to: samples.count, by: 320) {
           let chunk = AudioChunk(

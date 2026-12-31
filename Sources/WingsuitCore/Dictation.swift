@@ -131,6 +131,97 @@ public struct Dictation: Sendable, Equatable {
     return rest(next, tokens, words)
   }
 
+  /// How a dictation begins: where the text should go, if they've said that, and what of it was said already.
+  public struct Opening: Equatable, Sendable {
+    public var place: String?
+    public var words: String
+    /// It should also be improved before it's written: "dictate and enhance the following".
+    public var isPolished = false
+
+    public init(place: String? = nil, words: String = "", isPolished: Bool = false) {
+      (self.place, self.words, self.isPolished) = (place, words, isPolished)
+    }
+  }
+
+  public static func opening(_ text: String) -> Opening? {
+    let isPolished = text.contains(
+      #/(?i)\b(?:dictat\w*|diktier\w*)\b.{0,12}\b(?:enhance|improve|polish|clean (?:it |this )?up|refine|verbesser\w*|überarbeite\w*)\b/#
+    )
+    if let (place, words) = place(text) {
+      return Opening(place: place.isEmpty ? nil : place, words: words, isPolished: isPolished)
+    }
+    return start(text).map { Opening(place: nil, words: $0, isPolished: isPolished) }
+  }
+
+  /// It's certain before the sentence is over that somebody dictates, and what they say about it is over: "… and start dictating".
+  public static func isAnnounced(_ text: String) -> Bool {
+    let words = text.lowercased()
+    return [
+      "start dictating", "start dictation", "start the dictation", "start to dictate",
+      "the following",
+      "let me dictate", "dictation mode", "begin dictating", "folgendes", "das folgende",
+      "fang an zu diktieren", "starte das diktat", "starte diktat",
+    ].contains { words.contains($0) }
+  }
+
+  /// "Go to the prompt box and start dictating", "dictate the following into Notes: …": where it should go. Empty when they mean the field where the
+  /// cursor is, and nil when they don't say.
+  static func place(_ words: String) -> (place: String, words: String)? {
+    let tokens = Token.split(words)
+    var index = 0
+    while index < tokens.count,
+      tokens[index].isName || courtesies.contains(tokens[index].plain)
+        || ["can", "could", "you", "kannst", "du", "mal"].contains(tokens[index].plain)
+        || index > 0 && tokens[index - 1].isGreeting
+          && AppIdentity.heardAfterHey.contains(tokens[index].plain)
+    { index += 1 }
+    guard index < tokens.count else { return nil }
+    let rest = String(words[tokens[index].range.lowerBound...])
+    let going =
+      #/(?i)^(?:go (?:to|into|in)|open(?: up)?|click (?:on|into|in)|click|jump (?:to|into)|switch to|focus(?: on)?|select|put the cursor (?:in|into)|move (?:in)?to|geh(?:e)? (?:mal )?(?:in|ins|zu|zum|zur|auf|an)|öffne|klick(?:e)? (?:mal )?(?:in|ins|auf))\s+(?:the |my |den |die |das |dem )?(.{2,60}?)[,.]?\s+(?:and then|and|then|und dann|und|dann)\s+(?:please |bitte )?(?:start (?:the )?(?:dictating|dictation|to dictate)|begin (?:dictating|the dictation|to dictate)|dictate(?: the following| this)?(?: thing)?|let me dictate|take (?:a |the )?dictation|fang(?:e)? an zu diktieren|starte (?:das |ein )?diktat|diktier(?:e|en)?(?: folgendes| das folgende)?)(?: there| in there| into it| in it)?\s*[:.,?!]*\s*(.*)$/#
+      .dotMatchesNewlines()
+    let into =
+      #/(?i)^(?:(?:start dictating|start dictation|begin dictating|dictate|diktier(?:e)?)(?: and \w+)?(?:\s+(?:the following(?: things?| text| message)?|this|something|a text|folgendes|das folgende|den folgenden text))?|(?:type|write|schreib(?:e)?)\s+(?:the following|this|folgendes))\s+(?:into|in|inside|ins|in den|in die|in das)\s+(?:the |my |a |den |die |das |dem )?([^:.?!]{2,50}?)\s*(?:[:.?!]+\s*(.*))?$/#
+      .dotMatchesNewlines()
+    var found: (String, String)?
+    if let match = rest.wholeMatch(of: going) {
+      found = (String(match.1), String(match.2))
+    } else if let match = rest.wholeMatch(of: into) {
+      found = (String(match.1), match.2.map(String.init) ?? "")
+    }
+    guard var (place, said) = found else { return nil }
+    // "The following prompt box", "this text field": the one in front of them.
+    var isThis = false
+    if let word = place.split(separator: " ").first, place.count > word.count + 1,
+      pointing.contains(word.lowercased())
+    {
+      isThis = true
+      place = String(place.dropFirst(word.count + 1))
+    }
+    let plain = place.lowercased()
+    if ["here", "there", "hier", "it"].contains(plain) || isThis && !fields.contains(plain) {
+      return ("", said)
+    }
+    // "Dictate this in German" is no place to go to.
+    guard place.split(separator: " ").count <= 6, !notAPlace.contains(plain) else { return nil }
+    return (place, said)
+  }
+
+  private static let pointing: Set = [
+    "this", "following", "current", "same", "dieses", "diese", "diesen", "folgendes", "folgende",
+    "aktuelle",
+  ]
+  /// The one big field of a window, as people call it.
+  public static let fields: Set = [
+    "prompt", "prompt box", "prompt field", "prompt bar", "text box", "textbox", "text field",
+    "input", "input field", "input box", "chat box", "chat field", "message box", "message field",
+    "prompt window", "eingabefeld", "textfeld", "chatfeld", "nachrichtenfeld", "chat",
+  ]
+  private static let notAPlace: Set = [
+    "english", "german", "french", "spanish", "italian", "portuguese",
+    "deutsch", "englisch", "bold", "capitals", "quotes", "a moment", "a minute", "general",
+  ]
+
   private static func rest(_ index: Int, _ tokens: [Token], _ words: String) -> String {
     guard index < tokens.count else { return "" }
     return String(words[tokens[index].range.lowerBound...])
@@ -181,6 +272,8 @@ public struct Dictation: Sendable, Equatable {
       [
         "the following text", "the following message", "the following sentence",
         "the following email",
+        "the following thing", "the following things", "and enhance", "and improve", "and polish",
+        "and clean up", "and correct", "and refine", "and fix", "und verbessere", "und korrigiere",
         "the following", "following", "something", "some text", "a text", "a message", "a note",
         "an email",
         "a letter", "a sentence", "a paragraph", "what i say", "what i'm saying",
@@ -227,6 +320,7 @@ public struct Dictation: Sendable, Equatable {
     // From the front: "stop dictating and stop the music" has two of them.
     for index in tokens.indices {
       if let end = sending(at: index, in: tokens, of: words) { return end }
+      if let end = parting(at: index, in: tokens) { return end }
       guard let (length, isStrong, isCancel) = ending(at: index, in: tokens) else { continue }
       var first = index
       while first > 0, between.contains(tokens[first - 1].plain) { first -= 1 }
@@ -295,6 +389,17 @@ public struct Dictation: Sendable, Equatable {
       start: tokens[first].range.lowerBound, then: String(words[tokens[index].range.lowerBound...]))
   }
 
+  /// "Goodbye, Kaido": it's written down, and the app goes out of sight.
+  private static func parting(at index: Int, in tokens: [Token]) -> End? {
+    guard let length = longest(Farewell.phrases, at: index, in: tokens),
+      index + length == tokens.count - 1,
+      tokens[index + length].isName || Farewell.isTheApp(tokens[index + length].plain)
+    else { return nil }
+    var first = index
+    while first > 0, between.contains(tokens[first - 1].plain) { first -= 1 }
+    return End(start: tokens[first].range.lowerBound, then: "hide")
+  }
+
   /// The "hey" and "okay" before the name. In "that's okay Kaido, stop dictating" it belongs to the text.
   private static func calling(at index: Int, in tokens: [Token]) -> Bool {
     let word = tokens[index].plain
@@ -309,6 +414,13 @@ public struct Dictation: Sendable, Equatable {
     Int, isStrong: Bool, isCancel: Bool
   )? {
     if let length = longest(cancelling, at: index, in: tokens) { return (length, true, true) }
+    // "Catastrop dictating": the name and "stop", heard as one word.
+    if index + 1 < tokens.count,
+      ["dictating", "dictation", "dictate"].contains(tokens[index + 1].plain),
+      tokens[index].plain.contains(#/^\w{2,8}st?r?op+(?:ed|s)?$/#), tokens[index].plain != "nonstop"
+    {
+      return (2, true, false)
+    }
     if let length = longest(strong, at: index, in: tokens) { return (length, true, false) }
     if let length = longest(
       [

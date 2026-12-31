@@ -31,6 +31,8 @@ final class GuardedMoves: DirectMoving {
   func describe(_ move: DirectMove) async -> String? { await moves.describe(move) }
   func elsewhere() async -> Elsewhere { await moves.elsewhere() }
   func prepare() async { await moves.prepare() }
+  func app(for move: DirectMove) -> String? { moves.app(for: move) }
+  var websites: [String] { moves.websites }
 }
 
 /// The same lock for pressing and filling controls directly. Reading menus stays possible.

@@ -161,3 +161,101 @@ Claude Haiku 5.5 over the interface of the other providers (`scripts/talk.sh --p
 2.1 s, "How do I send this?" circled and answered after 3.1 s. Nothing is cached over that interface. Claude Opus 5.6 shows the first layer
 of a drawing after 16 to 20 s and the second after 32 to 40 s; the practice run ends there, so the whole time and the cost weren't measured.
 Loading, checking and swapping a published version took 2.4 s.
+
+## Hearing, 29 December 2026: the numbers from before
+Version 1.8.1. `scripts/hear_test.sh`: 59 sentences read by seven computer voices, soft, loud, stressed, with pauses, with other people in the room, and
+ten read by a person into the microphone of the Mac. All of them go through the real recognizer, and what comes out goes through the real engine at the speed it
+was spoken, with a pretended model that answers after 1.2 s. "Lost" is a word nothing came out for. "First word" is whether the sentence still has its beginning.
+
+| | Sentences | Words | First word kept | Lost | Words nobody said |
+| --- | --- | --- | --- | --- | --- |
+| Computer voices | 50 | 734 | 45 of 50 | 40 (5.4 %) | 1 |
+| A person | 9 | 98 | 9 of 9 | 0 | 2 |
+| A minute of dictation, six times (three by a person) | 6 | 534 | 6 of 6 | 0 | 6 |
+| With somebody else talking in the room | 8 | 210 | 8 of 8 | 9 (4.3 %) | 3 |
+
+Said within a minute after a louder sentence, "Can you please click on *that one*" came out as "Click on that one", or as nothing at all. That's the user's own example.
+
+Which filter does it, 14 sentences with a soft beginning or end (144 words):
+
+| Switched off | First word kept | Lost |
+| --- | --- | --- |
+| nothing | 9 of 14 | 37 |
+| only the closest voice (`hearsOnlyNearVoice`) | 13 of 14 | 2 |
+| what isn't a voice after a second is dropped | 9 of 14 | 37 |
+| both | 13 of 14 | 2 |
+| 0.6 s from before the first loud moment instead of 0.24 | 9 of 14 | 35 |
+| all three | 13 of 14 | 2 |
+
+The voice profile wasn't tested: the user has none, so it can't be the cause for them. The microphone of the installed app delivered after 194 ms (median of 14, 72 to 878).
+
+Instructions with pauses to think (16 to 37 words, pauses of 0.5 to 1.5 s): **1 of 22 stayed one task with the full text.** In the others the app began to act 2 to 9
+seconds before the end, with the first piece only.
+
+### After step 2: nothing is left out unless it's somebody else (D-191, D-192)
+The same sentences, the same test.
+
+| | First word kept, before | now | Lost, before | now | Words nobody said, before | now |
+| --- | --- | --- | --- | --- | --- | --- |
+| Computer voices, 50 sentences, 734 words | 45 | **50** | 40 | **0** | 1 | 0 |
+| A person, 9 sentences, 98 words | 9 | 9 | 0 | 0 | 2 | 2 |
+| With somebody else in the room, 8 sentences, 210 words | 8 | 8 | 9 | **0** | 3 | 29 |
+
+27 of the 29 come from one sentence: the user speaks so softly there that the other one is only 3 dB quieter. Nobody can tell them apart by then, so the words stay. When somebody else begins to talk right behind the user, the sentence ends 1.15 s after the last word
+(before: 0.8). In a quiet room nothing changes: 0.6 to 0.86 s.
+
+How alike a person's voice is to itself, seconds of the ten recordings against the mean of others, and against computer voices ("1 %": only 1 of 100 is below):
+
+| The app knows | The same person, 1 % | middle | Others, middle | 95 % |
+| --- | --- | --- | --- | --- |
+| 1 s of the voice | 0.17 | 0.46 | 0.18 | 0.37 |
+| 3 s | 0.34 | 0.59 | 0.23 | 0.38 |
+| 8 s | 0.46 | 0.66 | 0.26 | 0.39 |
+
+## 30 December 2026: after all six steps (D-193 to D-204)
+
+The voice test, all sentences, with the user's voice taught (`scripts/hear_test.sh --taught`):
+
+| | First word kept | Words lost | Words nobody said |
+| --- | --- | --- | --- |
+| Computer voices, 53 sentences, 1049 words | 53 of 53 | 0 | 0 |
+| The user, 13 sentences and dictations from their ten recordings, 429 words | 13 of 13 | 2 (0.5 %) | 13 |
+| With somebody else in the room, 10, 434 words | 10 of 10 | 4 (0.9 %) | 42 |
+
+The four dictations of about a minute lost no word (427 words). Dictation with somebody else interjecting, 112 words of the user and 25 of the other: 0 or 1 lost, 3 to 10 of the others' words got in, whether they were 9 dB quieter or 5 dB louder.
+
+| Instructions with pauses, 22 | Before | Now |
+| --- | --- | --- |
+| The model gets the full text in one piece | 1 | **22** |
+| All in one task | 1 | 21 (in one the pretended model had finished the first half within the pause) |
+| Something is done before they're through. Before, opening an app counted too; now only what's more than that | 21 | 11, all of them computer voices that end each sentence as if it were the last. None of the user's own recordings |
+
+**From the last word to the first action.** `SPOKEN=1 scripts/errands.py`: sentences read by a computer voice, the real recognizer, the real engine, Claude Haiku 5.5, on a Mac that only exists in memory. So without the time a real screen needs.
+
+| | Before | Now | Target |
+| --- | --- | --- | --- |
+| Ten quick commands, no model, median | 0.88 s | **0.41 s** | 0.5 |
+| the slowest | 1.56 s | 0.68 s | |
+| Eleven requests for the model, median | 1.59 s | **1.16 s** | 1.5 |
+| nine of ten under | 1.85 s | 1.44 s | 2.5 |
+| the slowest | 4.14 s | 1.55 s | |
+
+Where the time goes now: 0.2 s until thinking begins, 0.6 to 0.7 s until the model's first word, 0.3 to 0.5 s until its first complete call. Uploading the picture isn't it: 43 Mbit/s up, 24 ms to the server.
+
+**Looking at a window on another desktop:** 0.08 s (median of 7, the first 0.15), behind others 0.11 s, minimized 0.07 s. The front app, the desktop and the mouse stay where they are.
+
+**Errands** (`scripts/errands.sh`): 11 of 11 done, twice typed and twice spoken, not one question back. Before these changes "how much usage do I have left in my plan?" ended with "which service do you mean?".
+
+**Not measured:** the user's real apps with their real screen, a second display (none is connected), and Benson, which isn't installed on this Mac. All model runs together cost 0.14 dollars.
+
+## 31 December 2026: from the word to what's seen
+
+`scripts/word_test.sh`: 40 sentences of two computer voices through the real recognizer at the speed they speak, M1 Pro. Seconds after the end of the word itself; negative means it was already there while the word was still being said. "Before" is 1.8.1's rule in the same run. What macOS needs to start an app comes on top, and so does a tenth of a second for the box to fade in.
+
+| From the word | Before, median | Now, median | Now, slowest |
+|---|---:|---:|---:|
+| "dictate" to the box | 0.58 s | -0.10 s | 0.04 s |
+| The name of an app until it's opened | 1.79 s | 0.00 s | 0.31 s |
+| "mute" to the red microphone | 0.34 s | -0.16 s | 0.04 s |
+
+In 12 sentences about something else ("What does the word dictate mean", "Don't open Spotify", "Kaido, mute the music") nothing happened early. The slowest are apps with ordinary names ("Mail"), which wait for the next word.

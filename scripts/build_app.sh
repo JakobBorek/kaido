@@ -33,6 +33,8 @@ done
 cp assets/AppIcon.icns assets/MenuBarIcon.png assets/MenuBarIcon@2x.png "$app/Contents/Resources/"
 # Without it, earlier tasks are found by their words only. Made by research/meaning/build_meaning.py.
 if [[ -f build/meaning/meaning.bin ]]; then cp build/meaning/meaning.bin "$app/Contents/Resources/"; fi
+# Hears whether somebody is through or only thinking. Without it, the words alone decide.
+cp -R Support/SmartTurn/smart_turn.mlmodelc "$app/Contents/Resources/"
 [[ -f config/models.lock ]] && cp config/models.lock "$app/Contents/Resources/"
 [[ -d Support/Trainer ]] && cp -R Support/Trainer "$app/Contents/Resources/Trainer"
 cp -R Support/Licenses "$app/Contents/Resources/Licenses"

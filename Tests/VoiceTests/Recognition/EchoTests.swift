@@ -167,6 +167,11 @@ func clean(_ microphone: [Float], played: [Float]) -> [Float] {
     // The loudspeaker never said what it played, and still everything arrives.
     #expect(chunks.count == 6 && chunks.allSatisfy { $0.samples.count == 480 })
     #expect(chunks.map(\.startedAt) == chunks.map(\.startedAt).sorted())
+    // It's switched off right behind the last bit of sound.
+    let end = ContinuousClock.now + .seconds(5)
+    while loudspeaker.sound.withLock({ $0 != nil }), ContinuousClock.now < end {
+      try? await Task.sleep(for: .milliseconds(1))
+    }
     #expect(loudspeaker.sound.withLock { $0 == nil })
   }
 }

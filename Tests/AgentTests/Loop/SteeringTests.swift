@@ -339,7 +339,7 @@ import WingsuitMocks
     let rig = EngineRig(provider: provider)
     let one = await rig.run("close the big window")
     let first = await provider.next()
-    first.call(.say(text: "Which one do you mean?"))
+    first.call(.say(text: "There are two of them. The left or the right?"))
     await rig.wait("the answer") {
       rig.allEvents.contains { if case .reply = $0 { true } else { false } }
     }
@@ -350,7 +350,7 @@ import WingsuitMocks
     let second = await provider.next()
     let context = second.request.context
     #expect(context.contains("the user said \"close the big window\""))
-    #expect(context.contains("you said \"Which one do you mean?\""))
+    #expect(context.contains("you said \"There are two of them. The left or the right?\""))
     #expect(context.contains("the user stopped you"))
     second.call(.done)
     second.finish()

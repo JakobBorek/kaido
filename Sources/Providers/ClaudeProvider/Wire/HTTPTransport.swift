@@ -12,6 +12,9 @@ final class HTTPTransport: WireTransport {
   struct Options: Sendable {
     /// How long the server may be silent. While it works it sends a ping at least every 30 seconds.
     var idleTimeout = Duration.seconds(60)
+    /// How long it may take until the server says anything at all. It answers within seconds, before the model has begun to write. A connection
+    /// that died while the Mac changed networks says nothing for a minute.
+    var headTimeout = Duration.seconds(15)
     /// How long a whole reply may take.
     var replyTimeout = Duration.seconds(600)
     var retries = RetryPolicy()
@@ -99,7 +102,9 @@ final class HTTPTransport: WireTransport {
             post.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             let reply = StreamedReply(
               deliver: { continuation.yield($0) }, onUse: { self.noteUse(of: session) })
-            try await reply.receive(session.dataTask(with: post), willSend: self.options.willSend)
+            try await reply.receive(
+              session.dataTask(with: post), willSend: self.options.willSend,
+              within: self.options.headTimeout)
           }
           continuation.finish()
         } catch {
@@ -324,10 +329,18 @@ private final class StreamedReply: NSObject, URLSessionDataDelegate {
   }
 
   /// Returns once the reply is complete. Throws `WireFailure`.
-  func receive(_ task: URLSessionDataTask, willSend: (@Sendable (MonotonicTime) -> Void)?)
-    async throws
-  {
+  func receive(
+    _ task: URLSessionDataTask, willSend: (@Sendable (MonotonicTime) -> Void)?,
+    within limit: Duration
+  ) async throws {
     task.delegate = self
+    let watch = Task { [weak self] in
+      try await Task.sleep(for: limit)
+      guard let self, self.state.withLock({ $0.response == nil }) else { return }
+      self.finish(.failure(WireFailure.broken("Claude didn't answer in time.", hasStarted: false)))
+      task.cancel()
+    }
+    defer { watch.cancel() }
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         state.withLock { $0.end = continuation }

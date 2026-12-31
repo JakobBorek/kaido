@@ -21,6 +21,32 @@ struct Approval: Sendable {
 }
 
 extension TaskRunner {
+  /// What the user has copied is theirs. It's only pasted when they've asked for that, or when this task has copied it. A page could ask for it as well.
+  private func minds(theClipboard action: AgentAction, _ target: ActionTarget) throws {
+    var (copies, pastes) = (false, false)
+    switch action {
+    case .computer(.key(let name, _)):
+      guard let chord = try? KeyChord(name), chord.held.contains(.command) else { return }
+      copies = ["c", "C", "x", "X"].contains { chord.keys.contains(.character($0)) }
+      pastes = ["v", "V"].contains { chord.keys.contains(.character($0)) }
+    case .direct(.menu(let command, _)):
+      let name = command.split(separator: ">").last.map(String.init) ?? command
+      (copies, pastes) = (ClipboardWords.copies(name), ClipboardWords.pastes(name))
+    case .direct(.change(.copyText, _, _)): copies = true
+    case .axPress, .computer(.leftClick), .computer(.doubleClick):
+      let label = target.element?.label ?? ""
+      (copies, pastes) = (ClipboardWords.copies(label), ClipboardWords.pastes(label))
+    default: return
+    }
+    if copies { hasCopied = true }
+    guard pastes, !hasCopied,
+      !messages.contains(where: { $0.role == .user && Wording.isAboutTheClipboard($0.text) })
+    else { return }
+    throw ActionStop.refused(
+      "What's on the clipboard is the user's, and they haven't asked you to paste it. Type the text instead, or copy it first."
+    )
+  }
+
   static let passwordStop = ActionStop.userMustAct(
     task: "Enter your password yourself, then press Continue.",
     message:
@@ -36,6 +62,7 @@ extension TaskRunner {
     let pending = typed.pending(after: action, in: field)
     // Nothing can make an exception for a secret, so this comes first.
     try await refuseSecrets(in: action, pending: pending, target: target)
+    try minds(theClipboard: action, target)
 
     let proposal = ProposedAction(
       taskID: id, action: action, target: target.element, nearbyText: target.nearbyText,
@@ -64,6 +91,11 @@ extension TaskRunner {
       // They've said it already, so nobody asks them again.
       throw ActionStop.failed(
         "The user said not to send it. What's written stays as it is. Finish now, and say that it's ready and not sent."
+      )
+    // Return has sent it, and now it wants to click Send as well. Nobody is asked whether it may.
+    case .review(.send, _, _) where sentAt.map { actionsDone <= $0 + 1 } ?? false:
+      throw ActionStop.failed(
+        "It's been sent already, one step ago. Don't send it twice: look at the screen and go on, or finish."
       )
     case .review(let kind, _, _) where takeOrder(for: kind): return .unrestricted
     case .review where isShortcutOfTheirs(action) || isRemovalOfTheirs(action):
@@ -328,7 +360,7 @@ extension TaskRunner {
   }
 
   /// Once a page has tried to give orders, whatever reaches far beyond the screen needs the user's yes: it may be the page that wants it.
-  private func whatThePageMayWant(_ action: AgentAction) -> SafetyVerdict? {
+  func whatThePageMayWant(_ action: AgentAction) -> SafetyVerdict? {
     guard sawOrders else { return nil }
     switch action {
     case .coding(let request):
@@ -386,6 +418,7 @@ extension TaskRunner {
   func takeOrder(for kind: ReviewActionKind) -> Bool {
     guard isOrdered(kind) else { return false }
     messagesSent += 1
+    sentAt = actionsDone
     dependencies.log.log(
       ActionLogEntry(
         task: id.description, event: "ordered", detail: "sent because the user said so"))

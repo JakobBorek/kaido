@@ -209,7 +209,40 @@ extension TaskRunner {
       .map { ContextWriter.quoted($0, limit: 40) }.joined(separator: ", ")
   }
 
+  /// "Should I open it?" isn't an answer, and "which one do you mean?" isn't one before anybody has looked. The user has asked, so it's done, and
+  /// only then something is said. Once in a task, so a real question gets through.
+  func notHeard(_ said: String) -> String? {
+    guard !hasOffered, !isTeaching, !asksNothing, engine != .local else { return nil }
+    if Wording.onlyOffers(said) {
+      hasOffered = true
+      return
+        "Don't ask whether you should. The user has asked for it, so do it now, without a word about what you can't see. Open the app or the web page that knows, or look at a window on another desktop, and come back with the answer."
+    }
+    if turn <= 1, actionsDone == 0, history.isEmpty, Wording.asksWhich(said) {
+      hasOffered = true
+      return
+        "Don't ask before you've looked. Take what they most likely mean, beginning with what's in front of them and what they've talked about, and do it now. In the answer, say which one you took. Ask only if a wrong guess would be hard to undo."
+    }
+    return nil
+  }
+
+  private func onlyOffered(_ said: String) -> CallOutcome? {
+    notHeard(said).map { .failed("Not said. \($0)") }
+  }
+
+  /// The same for an answer that's plain text, without a call.
+  func sentBack(_ answer: String) -> String? {
+    if let why = notHeard(answer) { return why }
+    if let back = sentBackToLook(answer) { return back.result.text }
+    guard engine != .local, !hasTriedDirectly, !hasMovedDirectly, !isTeaching, !hasJustSaidNo,
+      Wording.givesUp(answer)
+    else { return nil }
+    hasTriedDirectly = true
+    return Self.otherWays
+  }
+
   func say(_ text: String) async -> CallOutcome {
+    if let back = onlyOffered(text) { return back }
     if let back = sentBackToLook(text) { return back }
     if let back = await tryDirectly(insteadOf: text) { return back }
     messages.append(.init(role: .assistant, text: text))
@@ -235,6 +268,7 @@ extension TaskRunner {
         "Not asked: you've just said yourself what they mean, and that's reason enough to do it. Do it now. Whatever needs a yes is asked about by itself."
       )
     }
+    if let back = onlyOffered(question) { return back }
     if engine != .local, let back = await tryDirectly(insteadOf: question) { return back }
     if !hasBeenSentBack, let doors = unseenDoors() {
       hasBeenSentBack = true
@@ -313,10 +347,11 @@ extension TaskRunner {
         return CallOutcome(result: .text("Not finished: \(result.said)"), end: .question)
       } catch { return nil }
     }
-    return .failed(
-      "Not accepted yet. What isn't on the screen can still be reached: `search` works in every app without its search field, `media` plays anything by name, `menu` has nearly every command of an app, `go_to` finds windows on other desktops, settings and files, and `mac` changes the Mac itself. Use whichever fits, now. Only when that fails too, say what was in the way."
-    )
+    return .failed("Not accepted yet. " + Self.otherWays)
   }
+
+  private static let otherWays =
+    "What isn't on the screen can still be reached: `look_at` sees windows behind and on other desktops, `search` works in every app without its search field, `media` plays anything by name, `menu` has nearly every command of an app, `go_to` finds windows, settings and files, and `mac` changes the Mac itself. Use whichever fits, now. Only when that fails too, say what was in the way."
 
   /// One thing was pressed, it only opened a part of the app, and nobody has seen what's there. That's rarely the end of what was asked.
   private func hasOnlyOpenedSomething() async -> CallOutcome? {
@@ -346,6 +381,15 @@ extension TaskRunner {
       return CallOutcome(
         result: .text("Not finished yet: the user has added something. It follows below."),
         end: .correction)
+    }
+    if let back = onlyOffered(summary) { return back }
+    if lastSaid == nil, !hasOffered, engine != .local, !isTeaching,
+      Wording.asksForAnAnswer(request), Wording.onlyReports(summary)
+    {
+      hasOffered = true
+      return .failed(
+        "Not accepted: they've asked a question, and this only says where you've looked. Say the answer itself."
+      )
     }
     if let back = sentBackToLook(summary) { return back }
     if let back = await tryDirectly(insteadOf: summary) { return back }

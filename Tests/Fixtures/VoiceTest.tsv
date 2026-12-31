@@ -1,0 +1,61 @@
+# The sentences of the voice test (`scripts/hear_test.sh`), read by computer voices.
+# name	voice	words per minute	how it's spoken	what it is	text. [1.0] is a pause of a second, in the middle of one melody. | is where one sentence falls and the next begins.
+click-even	Samantha	175	even	command	Can you please click on that one
+click-quiet-start	Samantha	175	quiet-start	command	Can you please click on that one
+click-stressed	Daniel	170	stressed-end	command	Can you please click on that one
+click-after-loud	Karen	180	after-loud	command	Can you please click on that one
+click-noisy	Moira	175	quiet-start,noisy	command	Can you please click on that one
+button-quiet-start	Tessa	175	quiet-start	command	Could you press this button here for me
+button-stressed	Samantha	180	stressed-end	command	Please press the blue button over there
+calendar-at-once	Samantha	185	at-once	command	What's on my calendar tomorrow
+safari-at-once	Daniel	180	at-once	command	Open Safari and go to my mail
+weather-at-once	Karen	190	at-once,quiet-start	command	How is the weather in Lisbon this weekend
+newest-loud-start	Karen	180	loud-start	command	Open my downloads and show me the newest file
+price-loud-start	Samantha	170	loud-start	command	Scroll down to the bottom of the page and tell me the price
+photos-noisy	Daniel	175	even,noisy	command	Rename all the photos in my downloads to Paris
+volume-soft	Tessa	175	soft	command	Turn the volume down to thirty percent
+window-soft	Rishi	175	soft	command	Put this window on the left side of the screen
+message-after-loud	Samantha	175	after-loud	command	And tell her that I will be there at eight
+scroll-short	Samantha	175	even	command	Scroll down
+send-short	Daniel	175	soft	command	Click send
+back-short	Karen	175	after-loud	command	Go back
+safari-chrome	Samantha	180	even	correction	Open Safari, no wait, open Chrome
+tom-anna	Daniel	175	even	correction	Write to Tom, sorry, I mean to Anna, that I'm ten minutes late
+de-klick-leise	Anna	175	quiet-start	command	Kannst du bitte mal auf das da klicken
+de-knopf-betont	Anna	185	stressed-end	command	Klick bitte mal auf diesen blauen Knopf
+de-kalender-sofort	Anna	180	at-once	command	Was steht morgen in meinem Kalender
+de-neueste	Anna	175	loud-start	command	Öffne meine Downloads und zeig mir die neueste Datei
+de-musik-leise	Anna	175	soft	command	Mach die Musik ein bisschen leiser
+de-nach-laut	Anna	175	after-loud	command	Und sag ihr dass ich um acht da bin
+de-safari-chrome	Anna	180	even	correction	Öffne Safari, nein warte, öffne Chrome
+anna-1.2	Samantha	175	even	long	Open Mail, and then [1.2] find the last one from Anna and reply that I'm late
+anna-falls	Daniel	170	even	long	Open Mail | [1.0] and find the last one from Anna and reply that I'm late
+steps-0.5	Samantha	175	even	long	Go to my downloads and find the newest PDF [0.5] then rename it to invoice December [1.0] and after that move it into the folder called taxes
+steps-1.5	Daniel	170	even	long	Go to my downloads and find the newest PDF [1.5] then rename it to invoice December [1.0] and after that move it into the folder called taxes
+steps-falls	Karen	180	even	long	Go to my downloads and find the newest PDF | [1.0] then rename it to invoice December | [1.5] and after that move it into the folder called taxes
+hotel-1.0	Samantha	180	even	long	Open the browser and look for a hotel in Lisbon [1.0] it should have a pool and breakfast [1.5] and then write the three cheapest ones into my notes with the price for each night
+hotel-falls	Moira	175	even	long	Open the browser and look for a hotel in Lisbon | [1.0] it should have a pool and breakfast | [1.0] and then write the three cheapest ones into my notes with the price for each night
+slides-0.5	Karen	180	quiet-start	long	Open the presentation from last week [0.5] change the title on the first slide to Winter Plan [1.0] and then send it to Tom with a short message that it's ready
+slides-falls	Samantha	175	even	long	Open the presentation from last week | [1.0] change the title on the first slide to Winter Plan | [1.5] and then send it to Tom with a short message that it's ready
+meeting-1.5	Daniel	170	even	long	Look at my calendar for next week [1.5] find a free hour on Tuesday or Wednesday [1.0] and invite Lena and Tom to a meeting about the new website
+meeting-falls	Tessa	175	even	long	Look at my calendar for next week | [1.5] find a free hour on Tuesday or Wednesday | [0.5] and invite Lena and Tom to a meeting about the new website
+dark-1.0	Moira	175	even	long	Go to the settings and turn on dark mode [1.0] after that open the photos app [0.5] and show me all the pictures from our trip to Italy in the summer
+dark-falls	Samantha	180	loud-start	long	Go to the settings and turn on dark mode | [1.5] after that open the photos app | [1.0] and show me all the pictures from our trip to Italy in the summer
+de-anna-1.2	Anna	175	even	long	Öffne Mail und dann [1.2] such die letzte Nachricht von Anna und antworte ihr dass ich später komme
+de-steuern-1.0	Anna	175	even	long	Geh zu meinen Downloads und such das neueste PDF [0.5] dann nenn es um in Rechnung Dezember [1.0] und danach verschieb es in den Ordner mit dem Namen Steuern
+de-steuern-falls	Anna	180	even	long	Geh zu meinen Downloads und such das neueste PDF | [1.0] dann nenn es um in Rechnung Dezember | [1.5] und danach verschieb es in den Ordner mit dem Namen Steuern
+de-hotel-1.5	Anna	175	quiet-start	long	Such im Internet nach einem Hotel in Lissabon [1.5] mit Pool und Frühstück [1.0] und schreib mir die drei günstigsten mit dem Preis pro Nacht in meine Notizen
+de-hotel-falls	Anna	185	even	long	Such im Internet nach einem Hotel in Lissabon | [1.0] es soll einen Pool und Frühstück haben | [1.0] und schreib mir die drei günstigsten mit dem Preis pro Nacht in meine Notizen
+de-termin-1.0	Anna	175	even	long	Öffne den Kalender [1.0] trag für Freitag um drei ein Treffen mit Lena ein [1.5] und schreib ihr danach dass ich mich sehr freue und dass ich den Kuchen mitbringe
+letter	Samantha	170	even	dictation	Hi Anna, thank you for your message | [1.5] I've thought about the trip, and I think we should take the train on Thursday morning | [3.0] It's a bit slower than flying, but we can work on the way [1.5] and nobody has to get up at four | [2.5] I'll book two seats by the window | [1.0] Could you ask Tom whether he wants to come along | [4.0] He said he would be free from the eleventh [1.0] but I'm not sure he meant this month | [2.0] One more thing: the hotel needs our names and the time we arrive, so please send me your name exactly as it's written in your passport | [3.0] I'm looking forward to it | [0.5] See you on Wednesday
+report	Daniel	165	loud-start	dictation	The meeting went better than we expected | [2.0] Lena showed the new website, and most people liked the colors and the short texts [1.5] but the pictures on the first page load too slowly on older phones | [3.5] We decided to make them smaller and to try again on Monday | [1.5] The second point was the budget | [2.5] We have spent about half of it so far [1.0] and the rest should be enough until the end of March if nothing unexpected happens | [4.0] Tom will write a list of everything that's still open | [2.0] After that we can decide what has to wait until spring | [1.0] The next meeting is on Tuesday at ten
+de-brief	Anna	170	quiet-start	dictation	Liebe Lena, danke für deine Nachricht | [2.0] Ich habe über die Reise nachgedacht und finde wir sollten am Donnerstag den Zug nehmen | [3.0] Das dauert etwas länger als mit dem Flugzeug [1.5] aber wir können unterwegs arbeiten und niemand muss um vier Uhr aufstehen | [2.5] Ich kaufe zwei Karten am Fenster | [1.0] Fragst du bitte noch Tom ob er mitkommen möchte | [4.0] Er hat gesagt dass er ab dem elften Zeit hat [1.0] aber ich bin nicht sicher ob er diesen Monat gemeint hat | [2.0] Das Hotel braucht unsere Namen und die Uhrzeit wann wir ankommen | [1.5] Ich freue mich schon sehr darauf | [0.5] Bis Mittwoch
+room-after-15	Samantha	175	others-15	room	Write to Anna that I am running late for dinner
+room-after-20	Daniel	175	others-20	room	Find the document and open a new window
+room-tv-20	Karen	180	tv-20	room	Turn the volume down to thirty percent
+room-first-15	Samantha	175	others-15,fresh	room	Write to Anna that I am running late for dinner
+room-soft-user	Tessa	175	others-15,softly	room	And tell her that I will be there at eight
+de-room-after-15	Anna	175	others-15	room	Schreib Anna dass ich heute später komme
+click-key-first	Samantha	175	key	command	Can you please click on that one
+click-key-soft	Daniel	170	key,quiet-start	command	Can you please click on that one
+click-only-end-loud	Karen	180	after-loud,rising	command	Can you please click on that one

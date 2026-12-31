@@ -40,6 +40,30 @@ public actor VoiceTeacher: VoiceLearning {
     }
   }
 
+  /// The same from recordings that are there already.
+  public static func learn(from recordings: [[Float]], with own: OwnVoice) async throws -> [Float]?
+  {
+    try await own.prepare()
+    var prints: [[Float]] = []
+    for recording in recordings {
+      let spoken = voiced(recording)
+      guard spoken.count >= 16_000 else { continue }
+      prints.append(try await own.print(of: Array(spoken.prefix(160_000))))
+    }
+    let mean = OwnVoice.mean(prints)
+    // One that doesn't sound like the others would only make it worse.
+    let alike = prints.filter { OwnVoice.likeness($0, mean) > 0.45 }
+    return alike.count >= 4 ? OwnVoice.mean(alike) : nil
+  }
+
+  /// Without the silence in it, and without whoever was quieter.
+  static func voiced(_ sentence: [Float]) -> [Float] {
+    let levels = NearVoice.levels(of: sentence)
+    guard let level = NearVoice.reference(levels) else { return [] }
+    return levels.enumerated().filter { $0.element > level - NearVoice.margin }
+      .flatMap { sentence[($0.offset * NearVoice.frame)..<(($0.offset + 1) * NearVoice.frame)] }
+  }
+
   private func listen(
     for count: Int, _ output: AsyncThrowingStream<VoiceLearningStep, any Error>.Continuation
   ) async throws {
@@ -62,11 +86,7 @@ public actor VoiceTeacher: VoiceLearning {
           sentence = []
           endpoint = Endpoint()
         }
-        // Without the silence after it, and without whoever was quieter.
-        let levels = NearVoice.levels(of: sentence)
-        guard let level = NearVoice.reference(levels) else { continue }
-        let spoken = levels.enumerated().filter { $0.element > level - NearVoice.margin }
-          .flatMap { sentence[($0.offset * NearVoice.frame)..<(($0.offset + 1) * NearVoice.frame)] }
+        let spoken = Self.voiced(sentence)
         guard spoken.count >= 16000 else {
           output.yield(.again("That was too short. Please read the whole sentence."))
           continue

@@ -14,6 +14,8 @@ struct UserMessage: Sendable, Hashable {
 
   var text: String
   var kind: Kind
+  /// Which instruction it is. Of several readings of the same one only the last counts. Nil for what stands alone.
+  var instruction: Int?
 }
 
 /// Everything the next request has to say. It's kept until a reply has used it, so nothing the user
@@ -32,6 +34,14 @@ struct TurnDraft: Sendable {
   var hasWork: Bool { !results.isEmpty || !messages.isEmpty || needsReply }
   /// The last reply led nowhere and the model should go on.
   var needsReply = false
+
+  /// What there's to say. Whoever pauses in the middle of an instruction is heard twice, once with half of it.
+  var said: [UserMessage] {
+    messages.enumerated().filter { index, message in
+      message.instruction == nil
+        || !messages[(index + 1)...].contains { $0.instruction == message.instruction }
+    }.map(\.element)
+  }
 
   mutating func note(_ text: String) {
     if !notes.contains(text) { notes.append(text) }

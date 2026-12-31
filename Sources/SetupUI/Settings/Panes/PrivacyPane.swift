@@ -73,7 +73,7 @@ struct PrivacyPane: View {
   /// Only about what's in use now. The rest would be noise.
   private var leaves: (symbol: String, title: String, text: String) {
     func away(_ whom: String) -> String {
-      "While a task runs, screenshots, text on the screen, the names of open apps and what you ask go to \(whom), and to nobody else. Without a task, nothing is sent."
+      "While a task runs, screenshots, pictures of other windows it looks at, text on the screen, the names of open apps and what you ask go to \(whom), and to nobody else. Without a task, nothing is sent."
     }
     let values = model.settings.values
     switch values.source {

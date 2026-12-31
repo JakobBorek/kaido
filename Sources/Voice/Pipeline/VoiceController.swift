@@ -24,6 +24,11 @@ public actor VoiceController: VoiceControlling {
   private var generation = 0
   private var requested = false
   private var opening: Task<AsyncStream<AudioChunk>, any Error>?
+  /// When the shortcut was pressed.
+  private nonisolated let pressed = Mutex<MonotonicTime?>(nil)
+  /// Closes a microphone that was opened for the shortcut, and that nobody has asked for after all.
+  private var early: Task<Void, Never>?
+  private let earlyLimit: Duration
   private var closing: Task<Void, Never>?
   private var capture: Task<Void, Never>?
   private var recognition: Task<Void, Never>?
@@ -79,12 +84,13 @@ public actor VoiceController: VoiceControlling {
     synthesizer: any SpeechSynthesizing = Synthesizer(),
     own: OwnVoice? = nil,
     isCommon: @escaping @MainActor @Sendable (String) -> Bool = { _ in false },
-    isOnCall: (@Sendable () -> Bool)? = nil,
+    isOnCall: (@Sendable () -> Bool)? = nil, earlyLimit: Duration = .seconds(3),
     notice: @escaping @Sendable (String) -> Void = { _ in
       Log.voice.notice("Using installed system speech.")
     }
   ) {
     self.settings = settings
+    self.earlyLimit = earlyLimit
     // Only somebody who has answers read out needs them taken out of the recording again.
     self.source =
       source
@@ -123,10 +129,14 @@ public actor VoiceController: VoiceControlling {
 
   public func answered() async { echo?.answered() }
 
-  public func finishSentence() async { (engine as? ParakeetEngine)?.finishSentence() }
+  public func finishSentence() async {
+    guard isListening, !isMuted else { return }
+    await (engine as? ParakeetEngine)?.finishSentence(within: .seconds(4))
+  }
 
   public func prepare() async throws {
-    if settings.current.voiceProfile != nil { Task { [own] in try? await own?.prepare() } }
+    // Without the file for it, voices just aren't compared.
+    Task { [own] in try? await own?.prepare() }
     let choice = settings.current.speechEngine
     if let warming {
       engine = try await warming.value
@@ -163,12 +173,55 @@ public actor VoiceController: VoiceControlling {
     selection = choice
   }
 
+  public nonisolated func willListen(since time: MonotonicTime) {
+    pressed.withLock { $0 = time }
+    Task(priority: .userInitiated) { await self.openEarly() }
+  }
+
+  private func openEarly() {
+    guard !requested, !isListening, !isMuted, opening == nil else { return }
+    openMicrophone()
+    early = Task { [weak self, earlyLimit] in
+      do { try await Task.sleep(for: earlyLimit) } catch { return }
+      await self?.closeEarly()
+    }
+  }
+
+  private func closeEarly() async {
+    guard !requested, opening != nil else { return }
+    await closeInput()
+    if wantsName { await listenForName(true) }
+  }
+
+  /// Everything that's heard from now on waits in the stream until somebody reads it.
+  @discardableResult
+  private func openMicrophone() -> Task<AsyncStream<AudioChunk>, any Error> {
+    if let opening { return opening }
+    // Called by its name, the app hears the sentence from its first word on, over the microphone that's open already.
+    let called = watch
+    watch = nil
+    let since = pressed.withLock { time in
+      defer { time = nil }
+      return time ?? .now()
+    }
+    let start = Task { [source, closing] in
+      await closing?.value
+      if let called { return called.handOver(since: since) }
+      return try await source.start()
+    }
+    opening = start
+    return start
+  }
+
   public func startListening() async throws {
     if isListening || requested { return }
     requested = true
+    early?.cancel()
     generation += 1
     let ticket = generation
     do {
+      // The microphone first: loading the recognizer may take seconds, and what's said meanwhile counts.
+      if !isMuted { openMicrophone() }
       try await prepare()
       try Task.checkCancellation()
       guard ticket == generation else { return }
@@ -195,26 +248,14 @@ public actor VoiceController: VoiceControlling {
       engine.hearsOnlyNearVoice = settings.hearsOnlyNearVoice
       engine.setDictating(context.isDictating || context.isExplaining)
       engine.listenThroughMusic { [echo] in echo?.isActive ?? false }
-      engine.ownVoice =
-        settings.hearsOnlyOwnVoice
-        ? own.flatMap { own in
-          settings.voiceProfile.map { (own, $0) }
-        } : nil
+      engine.ownVoice = own.map { ($0, settings.hearsOnlyOwnVoice ? settings.voiceProfile : nil) }
     }
-    // Called by its name, the app hears the sentence from its first word on, over the microphone that's open already.
-    let called = watch
-    watch = nil
-    let start = Task { [source] in
-      if let called { return called.handOver() }
-      return try await source.start()
-    }
-    opening = start
-    let raw = try await start.value
+    let raw = try await openMicrophone().value
     let audio = echo?.clean(raw) ?? raw
     guard generation == ticket else { return }
     opening = nil
     try Task.checkCancellation()
-    let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingOldest(256))
+    let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingOldest(2048))
     listening(true)
     streamID = nil
     finalSeen = false
@@ -274,6 +315,7 @@ public actor VoiceController: VoiceControlling {
       filter.speechStarted(at: time)
       await interrupt(ticket)
       guard generation == ticket else { return }
+      if engine?.info.kind == .system { HearingTrace.shared.note(.onset, at: time) }
       feed.send(.speechStarted(at: time))
     case .speechEnded(let time):
       feed.send(.speechEnded(at: time))
@@ -286,13 +328,19 @@ public actor VoiceController: VoiceControlling {
       }
       guard !finalSeen else { return }
       finalSeen = update.isFinal
-      guard filter.allows(update) else { return }
+      guard filter.allows(update) else {
+        if update.isFinal {
+          HearingTrace.shared.note(.lost(.ownReply, seconds: 0, words: update.text))
+        }
+        return
+      }
       // A scrap of a song now and then looks like a word.
       if echo?.isActive == true, !context.isDeciding, !context.isAnswering,
         SongScraps.isOne(update.text)
       {
         if update.isFinal {
           Log.voice.notice("Left out a scrap of a song.")
+          HearingTrace.shared.note(.lost(.song, seconds: 0, words: update.text))
           // Whoever heard the beginning of it has to know that it's over.
           update.utterance = utterance
           (update.stableText, update.volatileText) = ("", "")
@@ -305,8 +353,16 @@ public actor VoiceController: VoiceControlling {
       let vocabulary = Vocabulary.ofUser(settings.current)
       update.stableText = vocabulary.corrected(update.stableText)
       update.volatileText = vocabulary.corrected(update.volatileText)
+      // Known by the words around it, so there has to be a pause.
+      if update.volatileText.isEmpty { update.stableText = Mishearing.corrected(update.stableText) }
       let isForUs = isAddressed(update)
       update = await understood(update)
+      if update.isFinal {
+        HearingTrace.shared.note(
+          isForUs
+            ? .final(update.text)
+            : .lost(isDrowned ? .song : .notAddressed, seconds: 0, words: update.text))
+      }
       guard generation == ticket, isForUs else { return }
       if update.isFinal, !update.text.isEmpty { echo?.heard() }
       if update.isFinal, let end = update.speechEndedAt, update.at >= end {
@@ -521,6 +577,7 @@ public actor VoiceController: VoiceControlling {
       generation += 1
       let ticket = generation
       do {
+        openMicrophone()
         try await prepare()
         try await begin(ticket)
       } catch {

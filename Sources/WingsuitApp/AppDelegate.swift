@@ -76,6 +76,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       history: { [weak self] in self?.chat?.openHistory($0) })
     windows.hasModelHere = { [weak self] in self?.localModels?.installer.hasAny ?? false }
     windows.projects = { [weak self] in self?.projects.show($0) }
+    windows.page = { [weak self] page in
+      guard let self, self.coordinator?.isSetUp == true else { return self?.showSetup() ?? () }
+      self.setup.settings.show(SettingsPane(rawValue: page.rawValue) ?? .about)
+      if page == .updates {
+        Task { [updates = self.setup.settings.updates] in await updates.check() }
+      }
+    }
     self.windows = windows
     let parts = dependencies(reviews: windows.reviewPresenter)
     (events, usage, log, safety) = (parts.events, parts.usage, parts.log, parts.safety)
@@ -99,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       windows: windows)
     coordinator.isUnlocked = { PracticeProof.isGiven }
     coordinator.photograph = { await ScreenPhoto.take() }
+    let polisher = TextPolisher(parts)
+    coordinator.polish = { try await polisher.polish($0) }
     self.coordinator = coordinator
     LaunchTrace.reached("engine, chat and coordinator")
     practice.onStart = { [weak windows] in windows?.hideBar() }
@@ -280,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       countdowns: countdowns)
     let moves = GuardedMoves(reach)
     Task(priority: .utility) { await reach.prepare() }
-    let safety = SafetyRules()
+    let safety = SafetyRules(pasteboard: { Clipboard.look() })
     let recorder = EpisodeRecorder(takeover: takeover, accessibility: accessibility) {
       safety.containsSecret($0) != nil
     }
@@ -340,6 +349,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       recorder: recorder, examples: recorder)
     parts.past = past
     parts.moves = moves
+    parts.pointer = accessibility
+    parts.internet = InternetWatch()
+    parakeet.endEarly { [instant = parts.instant] words in
+      instant.parse(words).map { $0.remainder == nil && $0.command.isQuick } ?? false
+    }
     let foreman = Foreman(
       home: AppPaths.home.appending(path: "projects"),
       place: { [settings] in

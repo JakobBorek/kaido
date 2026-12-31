@@ -43,10 +43,22 @@ enum LookAround {
     if bundleID == "front" { checkFront() }
     if bundleID == "picture" { checkPicture() }
     if let words = bundleID, words.hasPrefix("keeper:") { checkKeeper(words) }
+    #if DEBUG
+      if let words = bundleID, words.hasPrefix("stage:") {
+        WindowStage.show(String(words.dropFirst(6)))
+      }
+    #endif
     NSApplication.shared.setActivationPolicy(.prohibited)
     Task {
       let reader = AccessibilityService()
       print("permission:", reader.isTrusted)
+      #if DEBUG
+        if let words = bundleID, words.hasPrefix("at:") {
+          await WindowStage.look(at: String(words.dropFirst(3)), reader)
+          print("done")
+          exit(0)
+        }
+      #endif
       let reach = Reach(
         apps: AppCatalog(), actuator: MockActuator(), controls: reader, reader: reader)
       print("elsewhere:", await reach.elsewhere().line ?? "nothing")

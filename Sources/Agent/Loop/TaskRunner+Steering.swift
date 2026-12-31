@@ -11,21 +11,10 @@ extension TaskRunner {
   func add(_ text: String, kind: UserMessage.Kind, isCorrection: Bool = false) {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !machine.isEnded, !text.isEmpty else { return }
-    draft.messages.append(UserMessage(text: text, kind: kind))
+    instruction += 1
+    draft.messages.append(UserMessage(text: text, kind: kind, instruction: instruction))
     messages.append(.init(role: .user, text: text))
-    if let note = dependencies.settings.current.skillNote(for: text) { draft.note(note) }
-    if let wantsQuestions = Wording.wantsQuestions(text) { asksNothing = !wantsQuestions }
-    if kind != .detail {
-      repetition.reset()
-      declined = [:]
-      lapsed = [:]
-      waitsForUserStep = false
-      stepWait?.cancel()
-      if !isTeachingFixed {
-        if Wording.asksToAct(text) { isTeaching = false }
-        if Wording.asksToBeShown(text) { isTeaching = true }
-      }
-    }
+    if kind == .detail { note(text) } else { settle(on: text) }
     tellNews()
     if isCorrection, kind != .detail, !isInputOpen {
       draft.note(
@@ -35,6 +24,25 @@ extension TaskRunner {
     // What was thought ahead was about half a sentence.
     if isCorrection || thinksAhead { apply(machine.interrupt(.correction)) }
     goOn()
+  }
+
+  private func note(_ text: String) {
+    if let note = dependencies.settings.current.skillNote(for: text) { draft.note(note) }
+    if let wantsQuestions = Wording.wantsQuestions(text) { asksNothing = !wantsQuestions }
+  }
+
+  /// What new words change about how it works.
+  func settle(on text: String) {
+    note(text)
+    repetition.reset()
+    declined = [:]
+    lapsed = [:]
+    waitsForUserStep = false
+    stepWait?.cancel()
+    if !isTeachingFixed {
+      if Wording.asksToAct(text) { isTeaching = false }
+      if Wording.asksToBeShown(text) { isTeaching = true }
+    }
   }
 
   func closeInput() {
@@ -368,6 +376,7 @@ extension TaskRunner {
       let message = ProblemWords.describe(.billing(""))
       events.send(.problem(id, message))
       return pause(.connection(message))
+    case .network, .streamInterrupted: return lostConnection()
     default: break
     }
     let message = ProblemWords.describe(error)

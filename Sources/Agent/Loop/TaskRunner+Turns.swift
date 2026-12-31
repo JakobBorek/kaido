@@ -25,6 +25,7 @@ extension TaskRunner {
       // Also from earlier tasks: "a bit more to the right" is a new one.
       let marks = await environment.overlay.marks()
       let elsewhere = await whatElseIsOpen()
+      await notePointed(in: picture.geometry)
       await mind
       guard machine.isCurrent(attempt) else { return }
 
@@ -51,6 +52,35 @@ extension TaskRunner {
       machine.giveUpAssembly(attempt: attempt)
       handle(error)
     }
+  }
+
+  /// What "that one" is, so nobody has to ask.
+  private func notePointed(in geometry: FrameGeometry) async {
+    guard let pointed else { return }
+    self.pointed = nil
+    guard let found = await clock.within(tuning.pointing, { await pointed.value }) ?? nil else {
+      return
+    }
+    var line: String
+    if geometry.region.contains(found.point) {
+      let place = geometry.imagePoint(for: found.point)
+      line =
+        "their own mouse was at \(Int(place.x.rounded())),\(Int(place.y.rounded())) when they said it"
+    } else {
+      let display = dependencies.displays.displays().first { $0.frame.contains(found.point) }
+      line =
+        "their own mouse was on \(display.map { "display \($0.index)" } ?? "another display") when they said it"
+    }
+    if let element = found.element, !element.isSecure {
+      let name = [element.label, element.value ?? ""].first { !$0.isEmpty }
+      line += ", on \(element.id) \(element.role)"
+      if let name { line += " \(ContextWriter.quoted(name, limit: 100))" }
+    }
+    line += ". “That one”, “this” and “here” mean what's there: never ask which one"
+    if let selection = found.selection {
+      line += ". They've selected this text: \(ContextWriter.quoted(selection, limit: 1500))"
+    }
+    draft.note(line)
   }
 
   /// Keeps what the last press has brought to light, and says what's behind the other tabs, as far as earlier tasks have seen it.
@@ -151,12 +181,21 @@ extension TaskRunner {
   }
 
   /// What stays of a task that's over.
-  func left(_ ending: TaskEnding) -> (transcript: ChatTranscript, memory: PastTask?) {
-    (transcript(), pastTask(ending))
+  func left(_ ending: TaskEnding) -> (
+    transcript: ChatTranscript, memory: PastTask?, done: [String], request: String
+  ) {
+    (transcript(), pastTask(ending), history, request)
   }
 
   /// What's worth remembering of this one. "Scroll down" and "open Mail" aren't: nobody comes back to them.
   private func pastTask(_ ending: TaskEnding) -> PastTask? {
+    if case .stopped(let cause) = ending, cause.isByUser, !history.isEmpty {
+      let said = messages.filter { $0.role == .user && !$0.text.isEmpty }.map(\.text)
+      return PastTask(
+        request: (said.isEmpty ? [request] : Array(said.prefix(4))).joined(separator: " Then: "),
+        answer: "Not finished, the user stopped it. Done by then: "
+          + history.suffix(6).joined(separator: "; "), app: app?.name, done: history)
+    }
     guard turn > 0, case .finished(let summary) = ending, !summary.isEmpty else { return nil }
     let asked = messages.filter { $0.role == .user && !$0.text.isEmpty }.map(\.text)
     let answer = messages.last { $0.role == .assistant && !$0.text.isEmpty }?.text ?? summary
@@ -283,13 +322,14 @@ extension TaskRunner {
   ) -> UserTurn {
     var turn = UserTurn(results: draft.results)
     turn.content += draft.examples.map { .example(Self.write($0)) }
-    turn.content += draft.messages.map { .instruction($0.text) }
+    turn.content += draft.said.map { .instruction($0.text) }
 
     var notes = draft.notes
     if self.turn == 0 {
       // The menu bar's clock may be hidden, and no model knows the date.
       notes.append("it is \(Self.clockText(Date()))")
       notes += earlier.map { "earlier in this session: \($0)" }
+      if let pages = KnownPages.line(for: request) { notes.append(pages) }
       if isOrdered(.send) {
         notes.append(
           "the user's request is the approval for sending it: type the message and send it in the same reply, without request_review"
@@ -315,7 +355,7 @@ extension TaskRunner {
       last.result.content.removeAll { content in
         // A screenshot from the end of the batch, unless it's still the newest.
         if case .image(let image) = content {
-          image.geometry.region == picture.geometry.region
+          image.caption == nil && image.geometry.region == picture.geometry.region
         } else {
           false
         }
@@ -391,6 +431,10 @@ extension TaskRunner {
       hold(.userPaused)
       return
     }
+    guard dependencies.internet.isThere || !needsInternet else {
+      machine.giveUpAssembly(attempt: attempt)
+      return waitForInternet()
+    }
     guard let provider, machine.send(attempt: attempt) else { return }
     let request = makeRequest(next)
     needsThought = false
@@ -402,10 +446,18 @@ extension TaskRunner {
       attempt: attempt, conversation: next, draft: draft, geometry: picture.geometry,
       scene: list?.snapshot, elements: list?.text ?? "", pictureAt: picture.capturedAt,
       readyAt: readyAt, sentAt: now)
+    HearingTrace.shared.note(.request)
     draft = TurnDraft()
     app = list?.snapshot.app ?? app
-    status = "Thinking"
+    // What it's about, or what comes after what was just done. "Thinking" says nothing about whether it has understood.
+    status = StatusWords.next(after: history.last, request: self.request)
     reply = Task { await read(stream, attempt: attempt) }
+    waitingNote?.cancel()
+    waitingNote = Task { [clock, tuning] in
+      do { try await clock.sleep(tuning.slowAnswer) } catch { return }
+      guard sent?.attempt == attempt, sent?.firstEventAt == nil else { return }
+      setStatus("The model takes its time, still waiting")
+    }
     updateExposure()
     environment.overlay.send { $0.setMode(.idle) }
     events.send(.turnStarted(id, turn: turn + 1))
@@ -413,6 +465,48 @@ extension TaskRunner {
     dependencies.log.attach(picture, task: id.description)
     let (screen, task) = (environment.screen, id)
     Task { await screen.setWaiting(true, for: task) }
+  }
+
+  // MARK: Without internet
+
+  /// A model on this Mac, or on one in the same room, needs none.
+  private var needsInternet: Bool {
+    switch engine {
+    case .local: return false
+    case .custom:
+      let host = dependencies.settings.current.customEndpoint?.baseURL.host() ?? ""
+      return
+        !(["localhost", "127.0.0.1", "::1"].contains(host) || host.hasSuffix(".local")
+        || host.hasPrefix("192.168.") || host.hasPrefix("10."))
+    default: return true
+    }
+  }
+
+  private func waitForInternet() {
+    let message = "No internet. I’ll go on as soon as it’s back."
+    events.send(.problem(id, message))
+    pause(.connection(message))
+  }
+
+  /// It goes on where it was, without anybody pressing anything.
+  func internetIsBack() { lift { if case .connection = $0 { true } else { false } } }
+
+  /// The connection broke off. Without internet it waits for that, otherwise it tries again after a moment.
+  func lostConnection() {
+    guard dependencies.internet.isThere || !needsInternet else { return waitForInternet() }
+    let message = ProblemWords.describe(.network(""))
+    guard reconnects < tuning.reconnects else {
+      events.send(.problem(id, message))
+      return pause(.connection(message))
+    }
+    reconnects += 1
+    pause(.connection("The connection broke off. I’m trying again."))
+    let count = reconnects
+    Task { [clock, tuning] in
+      try? await clock.sleep(tuning.reconnect)
+      guard reconnects == count else { return }
+      internetIsBack()
+    }
   }
 
   // MARK: Reading the reply
@@ -434,7 +528,10 @@ extension TaskRunner {
 
   private func receive(_ event: ModelStreamEvent, attempt: Int) {
     guard sent?.attempt == attempt, machine.isStreaming else { return }
-    if sent?.firstEventAt == nil { sent?.firstEventAt = clock.now() }
+    if sent?.firstEventAt == nil {
+      sent?.firstEventAt = clock.now()
+      waitingNote?.cancel()
+    }
     let isIdle = machine.exchange?.runningID == nil && machine.exchange?.end == nil
     switch event {
     case .started(let model): sent?.model = model
@@ -446,11 +543,12 @@ extension TaskRunner {
       if isIdle, let line = StatusWords.upcoming(name) { setStatus(line) }
     case .toolCall(let call):
       if sent?.firstCallAt == nil { sent?.firstCallAt = clock.now() }
+      HearingTrace.shared.note(.tool(call.name))
       apply(machine.received(call, attempt: attempt))
     case .usage(let usage): sent?.usage = usage
     case .finished(let turn):
       sent?.model = turn.model
-      brokenReplies = 0
+      (brokenReplies, reconnects) = (0, 0)
       apply(machine.replyCompleted(turn, attempt: attempt))
     }
   }
@@ -594,6 +692,11 @@ extension TaskRunner {
         messages.append(.init(role: .assistant, text: text))
         lastSaid = text
         events.send(.reply(id, Reply(text: text)))
+        break
+      }
+      if let back = sentBack(text) {
+        draft.needsReply = true
+        draft.note("your last reply wasn't shown. \(back)")
         break
       }
       return finish(text)

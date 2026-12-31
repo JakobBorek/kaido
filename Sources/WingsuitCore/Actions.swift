@@ -251,6 +251,7 @@ public enum AgentAction: Sendable, Hashable {
     case .direct(.change): "mac"
     case .direct(.search): "search"
     case .direct(.go): "go_to"
+    case .direct(.look): "look_at"
     case .direct(.menu): "menu"
     case .direct(.read): "read"
     case .direct(.files): "files"

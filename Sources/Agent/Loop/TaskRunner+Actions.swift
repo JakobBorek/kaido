@@ -80,11 +80,16 @@ extension TaskRunner {
     if case .success(let action) = call.action {
       record.summary = StatusWords.doing(action, label: label(for: action))
     }
-    status = record.summary
-    events.send(.actionStarted(id, record))
-    publish()
+    // It isn't announced before it's done. While they may still go on speaking, nothing is.
+    let isSpoken = await isSpoken()
+    if isSpoken {
+      record.startedAt = clock.now()
+      status = record.summary
+      events.send(.actionStarted(id, record))
+      publish()
+    }
 
-    var outcome = await isSpoken() ? perform(call) : interrupted()
+    var outcome = isSpoken ? await perform(call) : interrupted()
     if outcome.result.isError, outcome.end == nil, isGoingInCircles(call) {
       fail(
         Tongue.isGerman(request)
@@ -145,6 +150,7 @@ extension TaskRunner {
       input = try? action.input(in: geometry)
     }
     return finder.quickLabel(for: action, input: input, scene: sent?.scene)
+      ?? behindTheFront(action).map { ActionTarget(element: $0.0).label } ?? nil
   }
 
   private func perform(_ call: ToolCall) async -> CallOutcome {
@@ -166,6 +172,7 @@ extension TaskRunner {
     {
       action = .quitSelf
     }
+    if let press = seenBehind(action) { action = press }
     guard !isTeaching || Self.isAllowedWhileTeaching(action) else {
       return .failed(
         "Not done: this is a lesson, so clicks, keys and typing are off. Point with annotate and explain with say; the user does each step."
@@ -209,6 +216,7 @@ extension TaskRunner {
       case .say(let text): return await say(text)
       case .askUser(let question): return await askForModel(question)
       case .switchDisplay(let index): return try await switchDisplay(to: index, call)
+      case .direct(.look(let request)): return try await look(at: request)
       case .taskDone(let summary): return try await finishTask(summary)
       default: return try await use(action, call)
       }
@@ -290,7 +298,8 @@ extension TaskRunner {
         throw ActionStop.failed("That area is outside the picture.")
       }
       let encoder = dependencies.encoder
-      let image = try await Task { try encoder.encode(frame, options: .zoom(area)) }.value
+      var image = try await Task { try encoder.encode(frame, options: .zoom(area)) }.value
+      image.caption = "Close-up"
       return CallOutcome(result: .image(image))
     case .cursorPosition:
       guard let point = dependencies.actuator.cursorLocation, let geometry = sent?.geometry else {
@@ -419,6 +428,9 @@ extension TaskRunner {
       suspicions += dependencies.safety.scanForInjection([result.text], task: request)
       return CallOutcome(result: result, record: result.isError ? .failed : .succeeded)
     }
+    if let (element, window) = behindTheFront(action) {
+      return try await reach(element, in: window, action, with: tool, call)
+    }
     let place = try dropPoint(for: action)
     let isBehind = await worksBehindTheFrontApp(action)
     if !isBehind { try await takeInput(for: call) }
@@ -484,6 +496,27 @@ extension TaskRunner {
   /// "Click send": the button is found by its name and pressed at once, through the same safety rules and
   /// approvals as anything the model does. Whatever isn't perfectly clear goes to the model instead.
   func pressDirectly(_ names: [String]) async {
+    await pressDirectly { scene in
+      let buttons = scene.elements.filter { element in
+        element.isPressable && element.isEnabled && !element.isSecure && !element.frame.isEmpty
+      }
+      let exact = buttons.filter { names.contains(Wording.normalized($0.label)) }
+      let matches =
+        exact.isEmpty ? buttons.filter { names.contains(Wording.spokenLabel($0.label)) } : exact
+      return matches.count == 1 ? matches.first : nil
+    }
+  }
+
+  /// "Click on that one": what was under the user's own mouse when they said it. Nothing is guessed: when nothing there can be pressed,
+  /// the model gets to see it.
+  func pressPointed(_ pointed: Task<Pointing?, Never>) async {
+    guard let element = await pointed.value?.element, element.isPressable, element.isEnabled,
+      !element.isSecure
+    else { return }
+    await pressDirectly { scene in scene[element.id] ?? element }
+  }
+
+  private func pressDirectly(find: (AXSnapshot) -> AXElement?) async {
     let start = clock.now()
     var record = ActionRecord(
       id: "direct-1", toolName: "ax_press", summary: "Looking for the button", app: app,
@@ -495,17 +528,11 @@ extension TaskRunner {
       async let screen: Void = environment.screen.prepare()
       let scene = try await dependencies.accessibility.snapshot(
         AXSnapshotOptions(timeLimit: tuning.snapshot))
-      let buttons = scene.elements.filter { element in
-        element.isPressable && element.isEnabled && !element.isSecure && !element.frame.isEmpty
-      }
-      let exact = buttons.filter { names.contains(Wording.normalized($0.label)) }
-      let matches =
-        exact.isEmpty ? buttons.filter { names.contains(Wording.spokenLabel($0.label)) } : exact
-      guard matches.count == 1, let button = matches.first else { return }
+      guard let button = find(scene) else { return }
       try await screen
       app = scene.app
       record.app = scene.app
-      record.summary = "Clicking \(button.label)"
+      record.summary = "Clicking \(button.label.isEmpty ? "it" : button.label)"
       setStatus(record.summary)
       events.send(.actionStarted(id, record))
       let action = AgentAction.axPress(button.id)
@@ -526,7 +553,7 @@ extension TaskRunner {
       } else {
         history.append("pressed \(button.label)")
         environment.latency.record(.instantCommand, from: recognizedAt, to: clock.now())
-        finish("Clicked “\(button.label)”.")
+        finish(button.label.isEmpty ? "Clicked it." : "Clicked “\(button.label)”.")
       }
     } catch {
       if record.finishedAt == nil, record.summary.hasPrefix("Clicking") {
@@ -574,7 +601,7 @@ extension TaskRunner {
     }
   }
 
-  private func run(_ tool: any AgentTool, _ action: AgentAction) async throws -> ActionResult {
+  func run(_ tool: any AgentTool, _ action: AgentAction) async throws -> ActionResult {
     let host = host
     let context = ToolContext(
       taskID: id, geometry: sent?.geometry, app: app, provider: provider, speed: speed,
@@ -886,6 +913,7 @@ extension TaskRunner {
   }
 
   private func noteFirstAction(at time: MonotonicTime) {
+    HearingTrace.shared.note(.action(status), at: time)
     guard var sent, sent.firstActionAt == nil else { return }
     sent.firstActionAt = time
     self.sent = sent

@@ -46,7 +46,9 @@ struct VoicePane: View {
       }
       Toggle(isOn: settings.binding(\.hearsOnlyNearVoice)) {
         Text("Only listen to the closest voice")
-        Text("Leaves out people talking further away. Parakeet only")
+        Text(
+          "Leaves out other voices further away. When it isn’t sure, it keeps the words. Parakeet only"
+        )
       }
     }
     if model.voice.isAvailable { OwnVoiceSection(model: model.voice, settings: settings) }

@@ -101,6 +101,8 @@ struct NamesBenchmark {
     let model = ProcessInfo.processInfo.environment["WINGSUIT_VOICE_MODEL"]
     let own = model.map { OwnVoice(folder: URL(filePath: $0)) }
     try await own?.prepare()
+    // Nobody has taught it anything: it compares with whoever was closest.
+    let knowsNobody = ProcessInfo.processInfo.environment["WINGSUIT_VOICE_TAUGHT"] == "0"
     let learned = [
       "Hey Kaido, open my calendar and show me what is planned for next week.",
       "Scroll down to the bottom of the page and click on send.",
@@ -154,7 +156,7 @@ struct NamesBenchmark {
         for index in samples.indices { samples[index] += Float.random(in: -0.0006...0.0006) }
         for (place, nearOnly) in [false, true].enumerated() {
           engine.hearsOnlyNearVoice = nearOnly
-          engine.ownVoice = nearOnly ? own.map { ($0, profiles[speaker]) } : nil
+          engine.ownVoice = nearOnly ? own.map { ($0, knowsNobody ? nil : profiles[speaker]) } : nil
           // In the past, so nothing waits for real time.
           let start = MonotonicTime.now() + .seconds(-Double(samples.count) / 16000)
           var finals: [TranscriptUpdate] = []

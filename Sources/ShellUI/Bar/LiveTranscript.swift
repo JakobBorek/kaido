@@ -9,11 +9,11 @@ struct TranscriptReveal: Equatable {
     var confirmedAt: TimeInterval?
   }
 
-  static let fade = 0.15
+  static let fade = 0.32
   /// Words that arrive together still appear one after the other, but the last never waits longer
   /// than `longestWait`.
-  static let stagger = 0.04
-  static let longestWait = 0.16
+  static let stagger = 0.06
+  static let longestWait = 0.24
 
   private(set) var words: [Word] = []
   private var utterance: Int?

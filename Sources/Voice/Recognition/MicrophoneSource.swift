@@ -205,7 +205,8 @@ public actor MicrophoneSource: AudioSource {
     opened = .now()
     guard connection != nil || AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     else { throw VoiceError.microphoneDenied }
-    let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingOldest(128))
+    // Enough for a recognizer that has to be loaded first.
+    let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingOldest(2048))
     output = sink
     let token = UUID()
     subscription = token

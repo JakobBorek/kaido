@@ -6,6 +6,56 @@ import WingsuitCore
 /// Labels come from whatever is on screen, so they're shortened and cleaned first. Typed text never
 /// appears here at all, so it can't leak a secret into the log.
 enum StatusWords {
+  /// "Open Safari and look up the weather" is "Opening Safari": the user sees at once whether they were understood.
+  static func understood(_ request: String) -> String {
+    let words = Wording.withoutCourtesy(request)
+    guard let first = words.first else { return "On it" }
+    let rest = words.dropFirst().joined(separator: " ")
+    if let doing = verbs[first.lowercased()] {
+      return short(rest.isEmpty ? doing : doing + " " + rest)
+    }
+    let said = words.joined(separator: " ")
+    return short((Tongue.isGerman(request) ? "Verstanden: " : "On it: ") + said)
+  }
+
+  /// Between two steps. What has just been done stands above it, so this says what's going on now: it looks at what came of it.
+  static func next(after done: String?, request: String) -> String {
+    guard let done, let clean = clean(done) else { return understood(request) }
+    let isReading = ["Reading", "Looking", "Searching"].contains { clean.hasPrefix($0) }
+    return isReading ? "Reading what’s there" : "Checking the screen"
+  }
+
+  /// As much as fits into one line, cut between two words, and no further than the first thing to do.
+  private static func short(_ text: String, _ limit: Int = 54) -> String {
+    var text = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    for link in [" and then ", ", then ", ". ", " und dann "] {
+      if let range = text.range(of: link), range.lowerBound > text.startIndex {
+        text = String(text[..<range.lowerBound])
+      }
+    }
+    guard text.count > limit else { return text }
+    let cut = text.prefix(limit)
+    return (cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut) + "…"
+  }
+
+  private static let verbs = [
+    "open": "Opening", "launch": "Opening", "close": "Closing", "quit": "Quitting",
+    "find": "Finding",
+    "search": "Searching", "look": "Looking", "write": "Writing", "send": "Sending",
+    "reply": "Replying", "answer": "Answering", "click": "Clicking", "press": "Pressing",
+    "go": "Going", "show": "Showing", "read": "Reading", "create": "Creating", "make": "Making",
+    "play": "Playing", "turn": "Turning", "set": "Setting", "rename": "Renaming",
+    "move": "Moving", "delete": "Deleting", "draw": "Drawing", "check": "Checking",
+    "copy": "Copying", "paste": "Pasting", "scroll": "Scrolling", "type": "Typing",
+    "add": "Adding", "remove": "Removing", "change": "Changing", "download": "Downloading",
+    "summarize": "Summing up", "translate": "Translating", "explain": "Explaining",
+    "tell": "Telling", "put": "Putting", "switch": "Switching", "take": "Taking",
+    "start": "Starting", "pause": "Pausing", "call": "Calling", "buy": "Buying",
+    "order": "Ordering", "book": "Booking", "sort": "Sorting", "compare": "Comparing",
+    "fill": "Filling in", "log": "Logging", "schedule": "Scheduling", "remind": "Reminding",
+    "count": "Counting", "fix": "Fixing", "update": "Updating", "install": "Installing",
+  ]
+
   static func doing(_ action: AgentAction, label: String? = nil) -> String {
     let name = label.flatMap(clean)
     func on(_ verb: String, _ link: String = "") -> String {
@@ -77,6 +127,7 @@ enum StatusWords {
     case "find_files": "Searching your files"
     case "search": "Searching"
     case "go_to": "Going there"
+    case "look_at": "Looking at your windows"
     case "read": "Reading"
     case "files": "Working on the files"
     case "calendar": "Looking at your calendar"
@@ -141,6 +192,7 @@ enum StatusWords {
       "Searching for \(clean(words) ?? "it")" + (place.flatMap(clean).map { " in \($0)" } ?? "")
     case .play(let words, _): "Playing \(clean(words) ?? "music")"
     case .go(let name, _): "Going to \(clean(name) ?? "it")"
+    case .look(let request): "Looking at \(request.name.flatMap(clean) ?? "your windows")"
     case .menu(let name, _):
       "Choosing \(name.split(separator: ">").last.flatMap { clean(String($0)) } ?? "a command")"
     case .read(let request): "Reading \(request.file.map(file) ?? "it")"

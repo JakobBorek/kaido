@@ -52,6 +52,7 @@ public final class Reach: DirectMoving {
     case .read(let request): try await read(request)
     case .files(let job): try await work(job)
     case .plan(let request): try await plan(request)
+    case .look(let request): try await look(request)
     }
   }
 
@@ -511,25 +512,30 @@ public final class Reach: DirectMoving {
 
   public func elsewhere() async -> Elsewhere {
     let screens = Desktops.screens()
-    let numbers = Dictionary(
-      screens.flatMap { $0.spaces.map { ($0.id, $0.number) } }, uniquingKeysWith: { a, _ in a })
-    let shown = Set(screens.map(\.current))
-    let apps = Dictionary(
-      NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) },
-      uniquingKeysWith: { a, _ in a })
-    let windows = Desktops.windows { apps[$0]?.activationPolicy == .regular }.filter {
-      !$0.isOnScreen
-    }
     return Elsewhere(
       desktops: screens.flatMap(\.spaces).count { $0.number != nil },
-      current: screens.first.flatMap { numbers[$0.current] ?? nil },
-      windows: windows.compactMap { window in
-        let isHere = window.spaces.contains(where: shown.contains)
-        guard !(isHere && apps[window.pid]?.isHidden == true) else { return nil }
-        return Elsewhere.Window(
-          app: window.app, title: window.title,
-          desktop: window.spaces.lazy.compactMap { numbers[$0] ?? nil }.first, isMinimized: isHere)
-      })
+      current: screens.first.flatMap { screen in
+        screen.spaces.first { $0.id == screen.current }?.number
+      },
+      windows: open().filter { !$0.isInThePicture }.map(\.place))
+  }
+
+  public func app(for move: DirectMove) -> String? {
+    guard case .play(_, let app) = move else { return nil }
+    // "Play … on YouTube" is a page.
+    if let app, SongStarter.Player.named(app) == nil { return nil }
+    return (SongStarter.Player.named(app) ?? SongStarter.Player.usual)?.rawValue
+  }
+
+  public var websites: [String] { Sites.names }
+
+  // For looking at windows, which has a file of its own.
+  var isTrustedToRead: Bool { reader.isTrusted }
+  func snapshot(_ options: AXSnapshotOptions) async throws -> AXSnapshot {
+    try await reader.snapshot(options)
+  }
+  func appID(of name: String) -> String? {
+    apps.resolve(name).flatMap { $0.confidence >= 0.85 ? $0.bundleID : nil }
   }
 
   /// "3", "left", "next": which way and how far.
@@ -673,6 +679,11 @@ public final class Reach: DirectMoving {
         return DirectMoveResult(
           say("Opened \(app.name).", "\(app.name) ist offen."), isOnlyAStep: true)
       }
+    }
+    if kind == nil, let site = Sites.home(name) {
+      try await open(site, with: nil)
+      return DirectMoveResult(
+        say("Opened \(name) in the browser.", "\(name) ist im Browser offen."), isOnlyAStep: true)
     }
     if kind == nil, let entry = settings.find(name, atLeast: 0.86) { return try await open(entry) }
     if kind == .tab || kind == nil && Names.words(name).contains("tab") {

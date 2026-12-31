@@ -42,6 +42,12 @@ public enum AgentEvent: Sendable {
   case quitRequested
   /// The user wants it out of sight, but not gone.
   case hideRequested
+  /// The user wants not to be listened to. What's under way goes on.
+  case muteRequested
+  /// They're saying it right now. The microphone looks muted at once, and is again as it was when they go on: "mute … the music".
+  case muteExpected(Bool)
+  /// The user wants to see a page of the app's own settings.
+  case pageRequested(OwnPage)
   /// The user wants to dictate, and the text field is ready.
   case dictationRequested
 

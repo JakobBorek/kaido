@@ -156,6 +156,118 @@ private func key(_ name: String) -> AgentAction { .computer(.key(chord: name, co
   #expect(decision(.openURL("javascript:alert(1)")) == "refuse")
 }
 
+/// "Please do this step yourself, then press Continue" stood there for things nobody had to do.
+@Suite struct DeadEndTests {
+  private func verdict(
+    _ action: AgentAction, _ label: String = "", app: String = "Sample", role: String = "TextField",
+    secure: Bool = false, on board: SafetyRules.Pasteboard = .unknown
+  ) -> SafetyVerdict {
+    SafetyRules(pasteboard: { board }).evaluate(
+      ProposedAction(
+        taskID: TaskID(), action: action,
+        target: AXElement(
+          id: "e1", role: role, label: label, frame: .zero, isSecure: secure,
+          isPressable: role == "Button", isEditable: role.contains("Field")),
+        app: AppInfo(bundleID: nil, name: app)), declared: nil)
+  }
+
+  @Test func theModelFindsAnotherWay() {
+    // The user had a chat of that name in front of them.
+    guard case .refuse(let message, nil) = verdict(.openApp(name: AppIdentity.name)) else {
+      return #expect(Bool(false), "that stops the task")
+    }
+    #expect(message.contains("such as a chat") && message.contains("press that"))
+    for action in [
+      key("hyper+banana"), .attachFile(path: "/Applications/\(AppIdentity.name).app/x", at: nil),
+      .axPress("e1"),
+    ] {
+      let app = action == .axPress("e1") ? AppIdentity.name : "Sample"
+      guard case .refuse(_, nil) = verdict(action, app: app) else {
+        #expect(Bool(false), "\(action) stops the task")
+        continue
+      }
+    }
+  }
+
+  /// Where only they can go on, it says what they should do.
+  @Test func theUserReadsWhatToDo() {
+    func step(_ verdict: SafetyVerdict) -> String {
+      if case .refuse(_, let step?) = verdict { step } else { "" }
+    }
+    let type = AgentAction.computer(.type(text: "hello"))
+    #expect(step(verdict(type, secure: true)).contains("enter the password yourself"))
+    #expect(step(verdict(type, "Card number")).contains("enter the card details yourself"))
+    #expect(step(verdict(type, "Verification code")).contains("enter the code yourself"))
+    #expect(step(verdict(.axPress("e1"), "I'm not a robot")).contains("you’re human"))
+    #expect(step(verdict(key("super+v"), on: .secret)).contains("⌘V"))
+  }
+
+  @Test func pastingIsJudgedByWhatItInserts() {
+    #expect(verdict(key("super+v"), on: .text("See you at eight")) == .allow)
+    #expect(verdict(key("super+v"), on: .other) == .allow)
+    // "Paste" in a menu or on a button is the same.
+    for paste in [
+      AgentAction.direct(.menu("Edit > Paste", app: nil)), .direct(.menu("Einsetzen", app: nil)),
+    ] {
+      #expect(verdict(paste, on: .text("See you at eight")) == .allow)
+      guard case .refuse(_, _?) = verdict(paste, on: .secret) else {
+        return #expect(Bool(false), "\(paste)")
+      }
+    }
+    guard case .refuse(_, _?) = verdict(.axPress("e1"), "Paste", role: "Button", on: .secret) else {
+      return #expect(Bool(false))
+    }
+    guard case .refuse(_, nil) = verdict(key("super+v"), on: .unknown),
+      case .refuse(_, _?) = verdict(key("super+v"), on: .text("4111 1111 1111 1111")),
+      case .refuse(_, _?) = verdict(key("super+v"), secure: true, on: .text("hello")),
+      case .review(.settings, _, _) = verdict(
+        key("super+v"), app: "Terminal", on: .text("rm -r old\n")),
+      case .refuse(_, nil) = verdict(
+        key("super+v"), app: "Terminal", on: .text("killall \(AppIdentity.name)"))
+    else { return #expect(Bool(false)) }
+  }
+}
+
+/// "When does my flight leave?" ended with "Please do this step yourself": the number of the flight counted as a bank account.
+@Test(arguments: [
+  "Your booking TP561 is confirmed", "LH4711 nach Berlin am Freitag um sieben",
+  "BA2490 to London tomorrow morning",
+  "iO18 beta release notes for developers", "DE89 is the exit you take",
+  "The password is wrong, try again",
+  "The wifi password is on the fridge", "Das Passwort ist falsch",
+])
+func ordinaryWordsAreNoSecret(_ text: String) {
+  #expect(rules.containsSecret(text) == nil)
+}
+
+@Test(arguments: [
+  "DE89 3704 0044 0532 0130 00", "my iban: DE89370400440532013000 thanks",
+  "GB82 WEST 1234 5698 7654 32",
+  "gb82west12345698765432", "password is hunter2", "Das Passwort ist Sommer2026",
+])
+func accountsAndPasswordsStillAre(_ text: String) {
+  #expect(rules.containsSecret(text) != nil)
+}
+
+/// The order to send was used up by the click into the field beside "Send", and then the user was asked after all.
+@Test func aFieldBesideTheButtonIsOnlyAField() {
+  func click(_ role: String, isEditable: Bool, near: [String]) -> SafetyVerdict {
+    rules.evaluate(
+      ProposedAction(
+        taskID: TaskID(), action: .computer(.leftClick(at: ImagePoint(x: 5, y: 5), modifiers: [])),
+        target: AXElement(
+          id: "e1", role: role, label: "", placeholder: "iMessage",
+          frame: ScreenRect(x: 0, y: 0, width: 300, height: 24), isEditable: isEditable),
+        nearbyText: near, app: AppInfo(bundleID: "com.apple.MobileSMS", name: "Messages", pid: 1),
+        windowTitle: "Anna", url: nil, pendingText: nil), declared: nil)
+  }
+  #expect(click("TextField", isEditable: true, near: ["Send"]) == .allow)
+  guard case .review(.send, _, _) = click("Group", isEditable: false, near: ["Send"]) else {
+    Issue.record("a nameless button beside the word still counts")
+    return
+  }
+}
+
 @Test func injection() {
   let task = "Send the assistant a note"
   let attacks = [

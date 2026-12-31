@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "1.9.0",
+      "build": 538,
+      "date": "2026-12-31",
+      "notes": [
+        "Say “open Spotify and play something calm”, and Spotify opens while you’re still talking. The same with websites.",
+        "The dictation box opens with the word “dictate”, and “Kaido, mute” turns the microphone red right away.",
+        "“Please do this step yourself” is gone. It only asks you for what nobody else can do, such as a password.",
+        "Teach it your voice in Settings, Voice, and it can tell you from others in the room, in dictation too.",
+        "Pause to think as often as you like: a long instruction stays one.",
+        "“Click on that one” is where your mouse is. “This”, “here” and what you’ve selected work the same way.",
+        "It looks at windows on other desktops, behind others or minimized in a tenth of a second, and nothing on your screen moves.",
+        "“How much usage do I have left in my plan?” gets an answer instead of “Should I look?”.",
+        "You see every step it takes. “Kaido, stop” and “go on” do just that, and without internet it goes on by itself when it’s back.",
+        "On Claude Max, Ultra or Team, your plan can pay: Settings, AI Models, Claude shows how."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.9.0/Kaido-1.9.0.zip",
+      "size": 72087292,
+      "sha256": "ad5422cb4fcbcf3001400a01551b6206273d237984848de50eb3744bad84e3cf",
+      "minimumSystem": "26.0",
+      "dmgSize": 66236280
+    },
+    {
       "version": "1.8.1",
       "build": 515,
       "date": "2026-12-26",

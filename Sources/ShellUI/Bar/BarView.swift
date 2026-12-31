@@ -98,7 +98,11 @@ private struct BarGroup: View {
     )
     .animation(preferences.transition, value: status.isEmpty)
     .animation(preferences.transition, value: model.speech == nil)
-    .animation(preferences.transition, value: model.userWords == nil)
+    // The box for a dictation is there with the word, not a third of a second behind it.
+    .animation(
+      state.isDictating ? .easeOut(duration: 0.1) : preferences.transition,
+      value: model.userWords == nil
+    )
     .animation(preferences.transition, value: model.showsLine)
     .animation(preferences.transition, value: isCompact)
     .animation(preferences.transition, value: chips.map(\.id))
@@ -324,18 +328,23 @@ struct MicrophoneBadge: View {
   @Environment(\.displayPreferences) private var preferences
 
   static func symbol(_ state: ShellState) -> String {
-    state.isListening && !state.isMuted ? "mic.fill" : "mic.slash.fill"
+    state.isListening && !state.showsMuted ? "mic.fill" : "mic.slash.fill"
   }
 
   var body: some View {
-    let isShown = isHovering || isNews
+    // Muted, it stays red: nobody should talk to a microphone that's off.
+    let isMuted = state.isListening && state.showsMuted
+    let isShown = isHovering || isNews || isMuted
     ZStack {
-      Circle().fill(.black.opacity(0.42)).frame(width: size * 0.82, height: size * 0.82)
+      Circle()
+        .fill(isMuted ? DesignTokens.Palette.recordingRed.color : .black.opacity(0.42))
+        .frame(width: size * 0.82, height: size * 0.82)
       Image(systemName: Self.symbol(state))
         .font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
         .contentTransition(preferences.reduceMotion ? .opacity : .symbolEffect(.replace))
         .symbolEffect(
-          .bounce, options: .nonRepeating, value: preferences.reduceMotion ? false : state.isMuted)
+          .bounce, options: .nonRepeating,
+          value: preferences.reduceMotion ? false : state.showsMuted)
     }
     .scaleEffect(isShown || preferences.reduceMotion ? 1 : 0.6)
     .opacity(isShown ? 1 : 0)
@@ -343,11 +352,11 @@ struct MicrophoneBadge: View {
       preferences.reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.28, bounce: 0.35),
       value: isShown
     )
-    .animation(.easeOut(duration: 0.2), value: state.isMuted)
+    .animation(.easeOut(duration: 0.1), value: state.showsMuted)
     .allowsHitTesting(false)
     .accessibilityHidden(true)
-    .onChange(of: state.isMuted) { isNews = true }
-    .task(id: isNews ? "\(state.isMuted)" : "") {
+    .onChange(of: state.showsMuted) { isNews = true }
+    .task(id: isNews ? "\(state.showsMuted)" : "") {
       guard isNews else { return }
       do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }
       isNews = false
@@ -447,7 +456,7 @@ private struct ListeningOrb: View {
 
   var body: some View {
     OrbView(
-      phase: state.phase, isMuted: state.isListening && state.isMuted,
+      phase: state.phase, isMuted: state.isListening && state.showsMuted,
       level: Double(state.micLevel), pitch: Double(state.micPitch), isActive: state.isVisible,
       size: size)
   }

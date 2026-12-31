@@ -251,7 +251,8 @@ enum SmallModel {
         }
         open = []
         (screen, picture) = (Screen(), nil)
-        for case .image(let image) in turn.results.flatMap(\.result.content) { picture = image }
+        for case .image(let image) in turn.results.flatMap(\.result.content)
+        where image.caption == nil { picture = image }
         for content in turn.content {
           switch content {
           case .instruction(let text): wishes.append(text)

@@ -62,8 +62,10 @@ import WingsuitMocks
     let rig = EngineRig(provider: provider)
     rig.safety.findings.value = findings
     let task = await rig.run(request)
-    for _ in 0..<2 {
+    for round in 0..<2 {
       let turn = await provider.next()
+      // Sending again right away would only be a slip. This is another message.
+      if round == 1 { turn.call(.type("and one more thing")) }
       turn.call(.click("e3"))
       turn.finish()
     }
@@ -104,8 +106,10 @@ import WingsuitMocks
     // Somebody needs a moment to answer. Until then what was said is noted down.
     while await rig.engine.notes().isEmpty { await Task.yield() }
     let task = await rig.run(request)
-    for _ in 0..<2 {
+    for round in 0..<2 {
       let turn = await provider.next()
+      // Sending again right away would only be a slip. This is another message.
+      if round == 1 { turn.call(.type("and one more thing")) }
       turn.call(.click("e3"))
       turn.finish()
     }

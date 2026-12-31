@@ -9,9 +9,13 @@ import WingsuitMocks
 private struct ReadingEngine: SpeechEngine, WordReading {
   let info = SpeechEngineInfo(kind: .parakeet, displayName: "Test", downloadMegabytes: 0)
   let text: String
+  var loading = Duration.zero
   let heard = Locked<[AudioChunk]>([])
   var isInstalled: Bool { true }
-  func prepare(progress: @escaping @Sendable (Double) -> Void) async throws { progress(1) }
+  func prepare(progress: @escaping @Sendable (Double) -> Void) async throws {
+    try await Task.sleep(for: loading)
+    progress(1)
+  }
   func unload() async {}
   func words(in samples: [Float]) async -> String? { text }
   func transcribe(_ audio: AsyncStream<AudioChunk>) -> AsyncThrowingStream<SpeechEvent, any Error> {
@@ -65,6 +69,64 @@ private actor SlowFeed: AudioSource {
     while engine.heard.value.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
     #expect(await source.starts == 1)
     await voice.stopListening()
+  }
+
+  /// The window and the recognizer take their time. Whoever has pressed the shortcut is speaking already.
+  @Test func whatIsSaidWithTheShortcutCounts() async throws {
+    let source = Feed()
+    let engine = ReadingEngine(text: "nothing", loading: .milliseconds(200))
+    let voice = controller(source, engine)
+    voice.willListen(since: .now())
+    while await source.sink == nil { try await Task.sleep(for: .milliseconds(1)) }
+    let sink = try #require(await source.sink)
+    let begin = MonotonicTime.now()
+    for number in 0..<10 {
+      sink.yield(
+        AudioChunk(
+          samples: [Float](repeating: 0.1, count: 320),
+          startedAt: begin + .milliseconds(20 * number)))
+    }
+    try await voice.startListening()
+    while engine.heard.value.count < 10 { try await Task.sleep(for: .milliseconds(1)) }
+    #expect(engine.heard.value.first?.startedAt == begin)
+    #expect(await source.starts == 1, "the same microphone, not another one")
+    await voice.stopListening()
+  }
+
+  /// "Hey Kaido" has the microphone open already. What was said before the key was pressed was for somebody else.
+  @Test func nothingFromBeforeTheShortcut() async throws {
+    let source = Feed()
+    let engine = ReadingEngine(text: "nothing")
+    let voice = controller(source, engine)
+    await voice.listenForName(true)
+    let sink = try #require(await source.sink)
+    let begin = MonotonicTime.now()
+    for number in 0..<50 {
+      sink.yield(
+        AudioChunk(
+          samples: [Float](repeating: 0.0002, count: 320),
+          startedAt: begin + .milliseconds(20 * number)))
+    }
+    try await Task.sleep(for: .milliseconds(50))
+    // It was pressed after the thirtieth.
+    voice.willListen(since: begin + .milliseconds(600))
+    try await voice.startListening()
+    while engine.heard.value.count < 20 { try await Task.sleep(for: .milliseconds(1)) }
+    #expect(engine.heard.value.count == 20)
+    #expect(engine.heard.value.first?.startedAt == begin + .milliseconds(600))
+    await voice.stopListening()
+  }
+
+  @Test func aMicrophoneNobodyAsksForCloses() async throws {
+    let source = Feed()
+    let voice = VoiceController(
+      settings: InMemorySettingsStore(), source: source, echo: nil,
+      parakeet: ReadingEngine(text: ""), synthesizer: MockSpeechSynthesizer(),
+      earlyLimit: .milliseconds(60), notice: { _ in })
+    voice.willListen(since: .now())
+    while await source.starts == 0 { try await Task.sleep(for: .milliseconds(1)) }
+    while await source.stops == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await source.sink == nil && !voice.isListening)
   }
 
   @Test func switchedOffWhileTheMicrophoneStartsItGoesOffAgain() async throws {

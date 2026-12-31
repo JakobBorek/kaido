@@ -26,6 +26,8 @@ actor TaskRunner {
     var earlier: [String] = []
     /// When the request was understood, for measuring.
     var recognizedAt: MonotonicTime
+    /// Where the user's own mouse was when they said "that one".
+    var pointed: Task<Pointing?, Never>?
   }
 
   /// How the task reaches the engine that owns it.
@@ -72,8 +74,15 @@ actor TaskRunner {
   let elementList: ElementList
   let episode: EpisodeWriter
 
-  let request: String
-  let title: String
+  private(set) var request: String
+  private(set) var title: String
+  /// How often it has tried again on its own after the connection broke off.
+  var reconnects = 0
+  var waitingNote: Task<Void, Never>?
+  /// Where the user's own mouse was when they said "that one". The model is told once.
+  var pointed: Task<Pointing?, Never>?
+  /// Counts the instructions of this task. One that's still being spoken keeps its number.
+  var instruction = 0
   let system: SystemPrompt
   private(set) var engine: EngineKind
   /// Whether it counts against the spending limits.
@@ -132,9 +141,13 @@ actor TaskRunner {
   var typed = TypedText()
   var repetition = RepetitionWatch()
   var approval: Approval?
+  /// The window it has looked at last without bringing it to the front.
+  var behind: DirectMoveResult.SeenWindow?
   var declined: [String: Int] = [:]
   /// It gave up, asked back or stopped too early and was sent on. Once is enough: after that it's taken at its word.
   var hasBeenSentBack = false
+  /// It has asked whether it should do what was asked for.
+  var hasOffered = false
   /// The tabs it has opened, and everything it has done. As long as that's the same number it has only looked around.
   var (openedDoors, actionsDone) = (Set<String>(), 0)
   /// The user said no to the last step, and nothing has been done since.
@@ -166,6 +179,8 @@ actor TaskRunner {
   /// What was last drawn, for placing a caption beside it.
   var lastMark: ScreenRect?
   var hasDriven = false
+  /// This task has put something on the clipboard.
+  var hasCopied = false
   var newsWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
   var reportedText: Set<String> = []
   /// Something on the screen has tried to give orders during this task.
@@ -192,6 +207,8 @@ actor TaskRunner {
   var hasTriedButton = false
   /// Messages sent because the user said so.
   var messagesSent = 0
+  /// How much had been done when the last one went out.
+  var sentAt: Int?
 
   // What people see.
   var status = "Thinking"
@@ -218,6 +235,7 @@ actor TaskRunner {
       recorder: environment.dependencies.recorder, encoder: environment.dependencies.encoder)
     let settings = environment.taskSettings
     request = brief.request
+    status = StatusWords.understood(brief.request)
     title = Wording.title(of: brief.request)
     system = SystemPrompt(base: "", customInstructions: settings.standingInstructions)
     engine = settings.engine
@@ -244,8 +262,9 @@ actor TaskRunner {
     commands = brief.commands
     earlier = brief.earlier
     recognizedAt = brief.recognizedAt
+    pointed = brief.pointed
     if let instruction = brief.instruction {
-      draft.messages = [UserMessage(text: instruction, kind: .request)]
+      draft.messages = [UserMessage(text: instruction, kind: .request, instruction: 0)]
       if let note = settings.skillNote(for: instruction) { draft.note(note) }
     }
     messages = [.init(role: .user, text: brief.request)]
@@ -325,6 +344,18 @@ actor TaskRunner {
       hasTriedButton = true
       commandTask = Task {
         await pressDirectly(names)
+        commandTask = nil
+        goOn()
+      }
+      return
+    }
+    // "Click on that one", with the mouse on it.
+    if turn == 0, !hasTriedButton, !isTeaching, !isInputOpen, doneCommands.isEmpty,
+      let pointed, Pointing.asksForAClick(request)
+    {
+      hasTriedButton = true
+      commandTask = Task {
+        await pressPointed(pointed)
         commandTask = nil
         goOn()
       }
@@ -432,15 +463,77 @@ actor TaskRunner {
   }
 
   /// The user has started to say more, so the task doesn't end before they're through.
+  /// They've pointed at something while they said it.
+  func notice(_ pointed: Task<Pointing?, Never>?) {
+    if let pointed { self.pointed = pointed }
+  }
+
   func openInput() {
     guard !machine.isEnded else { return }
     isInputOpen = true
   }
 
+  /// All of an instruction in one piece, as often as more of it comes. They've only paused, and what was understood of its beginning doesn't
+  /// count any more. What has been done of it does. `isAhead`: they may still go on, so the model thinks and does nothing.
+  func hear(whole: String, isAhead: Bool) {
+    let whole = whole.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !machine.isEnded, !whole.isEmpty,
+      let last = messages.lastIndex(where: { $0.role == .user })
+    else { return }
+    // A step may be under way at this very moment. It isn't in the history yet, and all the same it's done.
+    let hasBegun =
+      turn > 0 || !history.isEmpty || !doneCommands.isEmpty
+      || !thinksAhead && sent?.firstCallAt != nil
+    (isInputOpen, thinksAhead) = (isAhead, isAhead)
+    let isSame = Wording.normalized(messages[last].text) == Wording.normalized(whole)
+    messages[last].text = whole
+    if last == messages.firstIndex(where: { $0.role == .user }) {
+      (request, title) = (whole, Wording.title(of: whole))
+      if turn == 0 { chooseModel(for: whole) }
+    }
+    guard !isSame else {
+      tellNews()
+      return goOn()
+    }
+    draft.messages.append(UserMessage(text: whole, kind: .request, instruction: instruction))
+    if hasBegun {
+      draft.note(
+        "they had only paused while speaking. This is their whole instruction now. What you've already done of it stays done: do the rest, and change what doesn't fit any more"
+      )
+    }
+    settle(on: whole)
+    if !hasBegun { status = StatusWords.understood(whole) }
+    tellNews()
+    apply(machine.interrupt(.correction))
+    goOn()
+  }
+
+  /// Most requests are a few plain steps, and there the user is waiting for every reply.
+  private func chooseModel(for text: String) {
+    let settings = environment.taskSettings
+    guard !isPicture, isRoutine, ModelDefaults.isAutomatic(settings), Wording.isComplex(text) else {
+      return
+    }
+    isRoutine = false
+    modelOverride = ModelDefaults.override(settings, isRoutine: false)
+  }
+
   func budgetResolved() { lift { $0 == .budget } }
 
   /// Only thought so far, so it can begin anew without doing anything twice.
-  var hasDoneNothing: Bool { history.isEmpty && doneCommands.isEmpty && commands.isEmpty }
+  var hasDoneNothing: Bool {
+    let isOnlyThought = history.allSatisfy {
+      $0.hasSuffix(": " + ActionRecord.Outcome.notExecuted.rawValue)
+    }
+    return isOnlyThought && doneCommands.isEmpty && commands.isEmpty
+  }
+
+  /// All that was said. What's quick is done without a model, and should one be needed after all, it knows the whole of it.
+  func hears(all text: String) {
+    guard !machine.isEnded, !text.isEmpty else { return }
+    (request, title) = (text, Wording.title(of: text))
+    if let first = messages.firstIndex(where: { $0.role == .user }) { messages[first].text = text }
+  }
 
   func setStatus(_ text: String) {
     status = text

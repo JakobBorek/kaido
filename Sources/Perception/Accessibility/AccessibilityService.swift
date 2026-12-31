@@ -69,7 +69,7 @@ public final class AccessibilityService: AccessibilityReading, AccessibilityActi
     }
   }
 
-  private static func isOwnWindow(at point: ScreenPoint) -> Bool {
+  static func isOwnWindow(at point: ScreenPoint) -> Bool {
     let windows =
       CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
       as? [[String: Any]] ?? []
@@ -210,6 +210,40 @@ public final class AccessibilityService: AccessibilityReading, AccessibilityActi
       else { return nil }
       return self.describe(ElementRef(found))
     }
+  }
+
+  /// What somebody points at with their mouse. The words on a button are an element of their own, and the button is what's meant.
+  func pointedElement(at point: ScreenPoint) async -> AXElement? {
+    try? await run(onMain: false) {
+      let system = AXUIElementCreateSystemWide()
+      AXUIElementSetMessagingTimeout(system, Self.readTimeout)
+      var found: AXUIElement?
+      guard
+        AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found)
+          == .success, let found
+      else { return nil }
+      let deepest = ElementRef(found)
+      var next: ElementRef? = deepest
+      for _ in 0..<5 {
+        guard let one = next, let element = self.describe(one) else { break }
+        if element.isPressable || element.isEditable { return element }
+        next = one.element(kAXParentAttribute)
+      }
+      return self.describe(deepest)
+    }
+  }
+
+  /// The text they've selected. Never from a password field.
+  func selectedText() async -> String? {
+    let text = try? await run(onMain: Self.isOwnAppInFront) { () -> String? in
+      guard let focused = self.focusedRef(),
+        focused.string(kAXSubroleAttribute) != kAXSecureTextFieldSubrole
+      else { return nil }
+      return focused.string(kAXSelectedTextAttribute)
+    }
+    guard let text = text ?? nil else { return nil }
+    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return clean.isEmpty ? nil : String(clean.prefix(4000))
   }
 
   public func focusedElement() async -> AXElement? {

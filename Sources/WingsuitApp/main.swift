@@ -34,6 +34,8 @@ if arguments.first == ModelCommand.flag { ModelCommand.run(arguments.dropFirst()
     HearingTest.run(seconds: arguments.dropFirst().first.flatMap(Double.init) ?? 8)
   }
   if arguments.first == LookAround.flag { LookAround.run(arguments.dropFirst().first) }
+  if arguments.first == VoiceRecorder.flag { VoiceRecorder.run(arguments.dropFirst().first) }
+  if arguments.first == VoiceRecorder.learnFlag { VoiceRecorder.learn(arguments.dropFirst().first) }
   if arguments.first == CrewCommand.flag { CrewCommand.run(Array(arguments.dropFirst())) }
   if arguments.first == LiveTalk.imagineFlag { LiveTalk.imagine(Array(arguments.dropFirst())) }
   if arguments.first == HearingTest.callFlag { HearingTest.duringCall(arguments.dropFirst().first) }

@@ -65,8 +65,8 @@ final class BarModel {
 
   /// The user's own words: live while they speak, then the request that's being answered.
   var userWords: String? {
-    // A text nobody can see growing is a text nobody trusts.
-    if state.isDictating { return state.dictated.isEmpty ? nil : state.dictated }
+    // A text nobody can see growing is a text nobody trusts. The box is there before the first word is.
+    if state.isDictating { return state.dictated }
     guard state.showsOwnWords else { return nil }
     if let live = liveWords { return live }
     guard let said = state.said, !said.isEmpty else { return nil }
@@ -128,6 +128,14 @@ final class BarModel {
   }
 
   func resultWasSeen(_ id: TaskID) { state.readTaskID = id }
+
+  /// The last things that were done, while there's still something to do.
+  var doneSteps: [ShellState.Step] {
+    guard let task = state.focusedTask, !task.state.isTerminal, state.phase != .needsReview else {
+      return []
+    }
+    return Array(state.steps(of: task.id).suffix(3))
+  }
 
   /// One short line under the icon: what's happening.
   var whisper: String {

@@ -34,7 +34,7 @@ final class Takeback: Sendable {
 extension DirectMove {
   fileprivate var onlyLooks: Bool {
     switch self {
-    case .read, .search: true
+    case .read, .search, .look: true
     case .files(let job): job.deed == .list
     case .plan(let request): request.deed == .show
     default: false

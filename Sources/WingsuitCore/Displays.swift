@@ -33,6 +33,17 @@ public struct DisplayInfo: Sendable, Hashable, Codable, Identifiable {
     self.refreshRate = refreshRate
   }
 
+  /// The main display is 0. The rest go left to right, then top to bottom.
+  public static func numbered(_ displays: [DisplayInfo]) -> [DisplayInfo] {
+    displays.sorted {
+      ($0.isMain ? 0 : 1, $0.frame.x, $0.frame.y) < ($1.isMain ? 0 : 1, $1.frame.x, $1.frame.y)
+    }.enumerated().map { index, display in
+      var display = display
+      display.index = index
+      return display
+    }
+  }
+
   /// The display's native resolution.
   public var pixelSize: PixelSize {
     PixelSize(

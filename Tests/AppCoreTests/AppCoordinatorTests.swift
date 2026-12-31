@@ -35,6 +35,8 @@ private final class Windows: AppWindows {
   var settingsOpened = 0
   var logsOpened = 0
   func openSettings() { settingsOpened += 1 }
+  var pages: [OwnPage] = []
+  func openPage(_ page: OwnPage) { pages.append(page) }
   var projectsOpened: [UUID?] = []
   func openProject(_ id: UUID?) { projectsOpened.append(id) }
   var history: [ChatTranscript]?
@@ -587,6 +589,33 @@ private final class Rig {
     await rig.app.shutdown()
   }
 
+  /// The last word is worth waiting for, and when nobody says that it was the last one, it's still part of the text.
+  @Test(arguments: [true, false])
+  func noLastWordIsLost(_ comesLate: Bool) async throws {
+    let rig = Rig()
+    let actuator = try #require(rig.dependencies.actuator as? MockActuator)
+    rig.app.lastWords = comesLate ? .seconds(5) : .milliseconds(400)
+    rig.app.start()
+    rig.keys.press(.toggleDictation)
+    await rig.wait { rig.voice.context.value.isDictating }
+    say(rig, 1, "Dear Anna,")
+    say(rig, 2, "see you on", isFinal: false)
+    await rig.wait { rig.state.transcript != nil }
+    rig.keys.press(.toggleDictation)
+    await rig.wait { rig.voice.finishedSentences.value == 1 }
+    if comesLate {
+      try await Task.sleep(for: .milliseconds(1700))
+      #expect(rig.state.isDictating, "longer than it used to wait")
+      say(rig, 2, "See you on Friday.")
+    }
+    await rig.wait { !rig.state.isDictating }
+    let written = actuator.performed.value.compactMap { action -> String? in
+      if case .type(let text) = action { text } else { nil }
+    }.joined()
+    #expect(written.lowercased().contains(comesLate ? "see you on friday" : "see you on"))
+    await rig.app.shutdown()
+  }
+
   @Test func askingForDictationIsEnough() async throws {
     let rig = Rig()
     let actuator = try #require(rig.dependencies.actuator as? MockActuator)
@@ -596,9 +625,9 @@ private final class Rig {
     rig.app.openBar()
     await rig.wait { rig.voice.isListening }
     say(rig, 1, "Hey Kaido, I want to dictate the following", isFinal: false)
-    #expect(!rig.state.isDictating, "the sentence isn't over")
-    say(rig, 1, "Hey Kaido, I want to dictate the following.")
     await rig.wait { rig.state.isDictating }
+    #expect(rig.state.dictated.isEmpty, "the order is no part of the text")
+    say(rig, 1, "Hey Kaido, I want to dictate the following.")
     say(rig, 2, "Where is the video from yesterday?")
     say(rig, 3, "Kaido, stop dictating", isFinal: false)
     await rig.wait { rig.state.transcript?.text.contains("stop") == true }
@@ -633,6 +662,97 @@ private final class Rig {
       ])
     await rig.wait { rig.agent.calls.value.contains { "\($0)".contains("open Safari.") } }
     #expect(rig.agent.calls.value.count == 1)
+    await rig.app.shutdown()
+  }
+
+  /// "Go to the prompt box and start dictating": the box is there at once, and the cursor gets there meanwhile.
+  @Test func dictatingWhileTheFieldIsBeingFound() async throws {
+    let rig = Rig()
+    let actuator = try #require(rig.dependencies.actuator as? MockActuator)
+    let front = try #require(rig.dependencies.accessibility as? MockAccessibility)
+    front.tree.update { $0?.app.bundleID = "net.whatsapp.WhatsApp" }
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    say(rig, 1, "Hey Kaido, go to the prompt box and start dictating", isFinal: false)
+    await rig.wait { rig.state.isDictating }
+    #expect(rig.state.dictationPlace == "prompt box" && rig.state.dictated.isEmpty)
+    await rig.wait { rig.state.isPlaceReady }
+    #expect(rig.agent.calls.value.isEmpty, "the field at the bottom needs no model")
+    say(rig, 1, "Hey Kaido, go to the prompt box and start dictating. Make it blue.")
+    await rig.wait { rig.state.dictated == "Make it blue." }
+    say(rig, 2, "Catastrop dictating and send.")
+    await rig.wait { !rig.state.isDictating }
+    #expect(
+      actuator.performed.value == [.type("Make it blue."), .key(chord: "Return", count: 1)])
+
+    // Somewhere else needs somebody to go there, and they don't wait for that.
+    say(rig, 3, "Dictate the following into my shopping list: Milk.")
+    await rig.wait { rig.state.isDictating && rig.agent.calls.value.count == 1 }
+    #expect("\(rig.agent.calls.value)".contains("Put the text cursor into shopping list"))
+    #expect(
+      rig.state.dictated == "Milk." && rig.state.statusLine.contains("I’m opening shopping list"))
+    await rig.app.shutdown()
+  }
+
+  /// The box is there with the word "dictate", and nobody has to wait for the end of a sentence to see that they've been understood.
+  @Test func theBoxOpensWithTheWord() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    say(rig, 1, "Kaido, dictate", isFinal: false)
+    await rig.wait { rig.state.isDictating }
+    #expect(rig.state.dictated.isEmpty && rig.state.dictationPlace == nil)
+    say(rig, 1, "Kaido, dictate the following. Dear Anna, see you tomorrow.")
+    await rig.wait { rig.state.dictated == "Dear Anna, see you tomorrow." }
+    say(rig, 2, "Kaido, cancel that")
+    await rig.wait { !rig.state.isDictating }
+
+    // It turned out to be something else: the box goes, and the sentence is heard like any other.
+    say(rig, 3, "Dictate a message", isFinal: false)
+    await rig.wait { rig.state.isDictating }
+    say(rig, 3, "Dictate a message to", isFinal: false)
+    say(rig, 3, "Dictate a message to Anna", isFinal: false)
+    await rig.wait { !rig.state.isDictating }
+    #expect(rig.state.dictated.isEmpty)
+    await rig.app.shutdown()
+  }
+
+  /// "Kaido, mute": the microphone is red with the word, and as before when it was "mute the music".
+  @Test func theMicrophoneIsRedWithTheWord() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    rig.dependencies.events.send(.muteExpected(true))
+    await rig.wait { rig.state.showsMuted }
+    #expect(!rig.state.isMuted && !rig.voice.isMuted)
+    rig.dependencies.events.send(.muteExpected(false))
+    await rig.wait { !rig.state.showsMuted }
+
+    // In the middle of a dictation as well.
+    say(rig, 1, "Kaido, dictate the following. Hello.")
+    await rig.wait { rig.state.dictated == "Hello." }
+    say(rig, 2, "Kaido, please mute", isFinal: false)
+    await rig.wait { rig.state.showsMuted }
+    #expect(!rig.voice.isMuted)
+    say(rig, 2, "Kaido, please mute")
+    await rig.wait { rig.voice.isMuted }
+    #expect(rig.state.isMuted && rig.state.dictated == "Hello." && rig.state.isDictating)
+    await rig.app.shutdown()
+  }
+
+  @Test func mutedByVoice() async {
+    let rig = Rig()
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    rig.dependencies.events.send(.muteRequested)
+    await rig.wait { rig.voice.isMuted }
+    #expect(rig.state.isMuted && rig.state.isVisible)
+    rig.dependencies.events.send(.pageRequested(.voice))
+    await rig.wait { rig.windows.pages == [.voice] }
     await rig.app.shutdown()
   }
 

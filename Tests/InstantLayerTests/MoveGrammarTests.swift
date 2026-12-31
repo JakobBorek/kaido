@@ -24,6 +24,7 @@ private func describe(_ move: DirectMove?) -> String {
   case .play(let words, let app): "play \(words) @ \(app ?? "-")"
   case .go(let name, let kind): "go \(name) (\(kind?.rawValue ?? "-"))"
   case .menu(let name, _): "menu \(name)"
+  case .look(let request): "look \(request.name ?? "")"
   case .plan(let request): "plan \(request.deed.rawValue) \(request.title ?? "-")"
   case .read: "read"
   case .files(let job): "files \(job.deed.rawValue)"

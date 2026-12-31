@@ -18,6 +18,12 @@ enum SetupLinks {
   static let keys = URL(string: "https://platform.claude.com/settings/keys")
   static let billing = URL(string: "https://platform.claude.com/settings/billing")
   static let privacy = URL(string: "https://platform.claude.com/settings/privacy")
+  /// Where the owner of a Claude plan links the credit that comes with it.
+  static let planCredit = URL(string: "https://claude.ai/settings/billing")
+  static let planCreditHelp = URL(
+    string:
+      "https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans"
+  )
 
   static func link(_ title: String, _ url: URL?) -> SetupProblem.Link? {
     url.map { SetupProblem.Link(title: title, url: $0) }

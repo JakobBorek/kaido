@@ -356,6 +356,7 @@ public enum ToolCodec {
         .go(
           try fields.string("name"),
           kind: try fields.optionalString("kind").flatMap { PlaceKind(rawValue: $0.lowercased()) }))
+    case "look_at": return .direct(.look(LookRequest(try fields.optionalString("name"))))
     case "menu":
       return .direct(
         .menu(try fields.string("command"), app: try fields.optionalString("app")))
@@ -626,6 +627,7 @@ public enum ToolCodec {
       case .go(let name, let kind):
         object["name"] = .string(name)
         if let kind { object["kind"] = .string(kind.rawValue) }
+      case .look(let request): if let name = request.name { object["name"] = .string(name) }
       case .menu(let command, let app):
         object["command"] = .string(command)
         if let app { object["app"] = .string(app) }

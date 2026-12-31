@@ -153,6 +153,27 @@ enum SettingsGallery {
         "says     Sent to Anna.",
       ] { model.developer.add(line) }
     },
+    scene(
+      "settings-developer-hearing", .developer, size: CGSize(width: 720, height: 1100),
+      services: GallerySamples.services { $0.isDeveloperMode = true }
+    ) { model in
+      model.developer.traceHearing(true)
+      let trace = HearingTrace.shared
+      let start = MonotonicTime.now()
+      func at(_ seconds: Double) -> MonotonicTime { start + .seconds(seconds) }
+      trace.note(.onset, at: start)
+      trace.note(.kept, at: at(-0.6))
+      trace.note(.confirmed, at: at(0.26))
+      trace.note(.words("Can you please"), at: at(0.7))
+      trace.note(.words("Can you please click on that one"), at: at(1.6))
+      trace.note(.silenced(.furtherAway, seconds: 0.4), at: at(1.6))
+      trace.note(.over(pause: 0.65, why: "a question"), at: at(2.4))
+      trace.note(.final("Can you please click on that one?"), at: at(2.41))
+      trace.note(.request, at: at(2.42))
+      trace.note(.tool("ax_press"), at: at(3.31))
+      trace.note(.action("Clicking Save"), at: at(3.35))
+      try? await Task.sleep(for: .milliseconds(100))
+    },
     scene("settings-search", .usage) { $0.search = "budget" },
   ]
 

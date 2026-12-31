@@ -64,7 +64,9 @@ struct FailureEngine: SpeechEngine {
     await #expect(throws: VoiceError.modelNotInstalled) { try await voice.startListening() }
     #expect(await events.next() == .failed(.modelNotInstalled))
     #expect(!voice.isListening)
-    #expect(await source.starts == 0)
+    // It opens first, because loading a recognizer takes its time, and it's closed again.
+    #expect(await source.starts == 1)
+    #expect(await source.sink == nil)
     #expect(notices.value == 0)
   }
 

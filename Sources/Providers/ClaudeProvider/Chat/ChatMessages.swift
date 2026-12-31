@@ -115,8 +115,8 @@ enum ChatMessages {
     var parts = examples
     if !facts.isEmpty { parts.append(part(ScreenData.wrap(facts.joined(separator: "\n\n")))) }
     // Coordinates refer to the largest picture; the smaller ones show what happened on the way.
-    let widest = pictures.map(\.0.size.width).max()
-    let now = pictures.lastIndex { $0.0.size.width == widest }
+    let widest = pictures.filter { $0.0.caption == nil }.map(\.0.size.width).max()
+    let now = pictures.lastIndex { $0.0.caption == nil && $0.0.size.width == widest }
     let order = pictures.indices.filter { $0 != now } + [now].compactMap(\.self)
     var seen: Set<UInt64> = []
     for index in order {
@@ -126,7 +126,9 @@ enum ChatMessages {
       // The answer to a screenshot and the picture of the turn are often the same frame.
       if !isNow, let now, pictures[now].0.frameSequence == image.frameSequence { continue }
       guard seen.insert(image.frameSequence).inserted || isNow else { continue }
-      let title = isNow ? "Screen now, \(image.size.width)x\(image.size.height)" : "On the way"
+      let title =
+        image.caption
+        ?? (isNow ? "Screen now, \(image.size.width)x\(image.size.height)" : "On the way")
       let label = [title, note.map(ScreenData.neutralized)].compactMap(\.self)
       parts.append(part(label.joined(separator: ": ")))
       parts.append(

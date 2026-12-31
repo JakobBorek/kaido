@@ -55,6 +55,8 @@ public final class MacWindows: AppWindows {
   public var isBarInSight: Bool { bar?.isInSight ?? false }
   public func showOnboarding() { onboarding() }
   public func openSettings() { settings() }
+  public var page: (OwnPage) -> Void = { _ in }
+  public func openPage(_ page: OwnPage) { self.page(page) }
   public func openProject(_ id: UUID?) { projects(id) }
   public func openHistory(_ recent: [ChatTranscript]) { history(recent) }
   public func openLogFolder() { NSWorkspace.shared.open(AppPaths.logs) }

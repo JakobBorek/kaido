@@ -35,6 +35,9 @@ struct SpeechPill: View {
         }
         .transition(.asymmetric(insertion: .opacity, removal: .identity))
       }
+      if !isLive, text == nil || model.showsLine, !model.doneSteps.isEmpty {
+        DoneSteps(steps: model.doneSteps)
+      }
       // Also under something it says on the way: the work goes on, and so does this line.
       if !isLive || isDictating, !status.isEmpty, text == nil || model.showsLine {
         HStack(spacing: DesignTokens.Space.s + 2) {
@@ -104,11 +107,19 @@ struct SpeechPill: View {
   private func userWords(_ words: String, isLive: Bool) -> some View {
     let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
     let accent = DesignTokens.Palette.skySignal.color
-    return FlowingWords(
-      text: words,
-      // A dictation is one text, however many pauses it has.
-      utterance: model.state.isDictating ? -1 : model.state.steadyWords.utterance ?? 0
-    )
+    return Group {
+      if words.isEmpty {
+        HStack(spacing: 5) {
+          TypingCursor()
+          Text("Speak, I’m writing").foregroundStyle(.white.opacity(0.5))
+        }
+      } else {
+        FlowingWords(
+          text: words,
+          // A dictation is one text, however many pauses it has.
+          utterance: model.state.isDictating ? -1 : model.state.steadyWords.utterance ?? 0)
+      }
+    }
     .lineLimit(isLive ? 9 : 4)
     .fixedSize(horizontal: false, vertical: true)
     // Words are simply there. Letters that glide into place are what made it look like water.
@@ -134,6 +145,49 @@ struct SpeechPill: View {
 
   private var needsSettings: Bool {
     model.state.question == nil && model.state.problem?.contains("Settings") == true
+  }
+}
+
+/// Where the first word will be.
+private struct TypingCursor: View {
+  @State private var isLit = true
+  @Environment(\.displayPreferences) private var preferences
+
+  var body: some View {
+    RoundedRectangle(cornerRadius: 1).fill(DesignTokens.Palette.skySignal.color)
+      .frame(width: 2, height: 15).opacity(isLit ? 1 : 0.15)
+      .onAppear {
+        guard !preferences.reduceMotion else { return }
+        withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
+          isLit = false
+        }
+      }
+      .accessibilityHidden(true)
+  }
+}
+
+/// What has been done so far, the last three things. The one that's under way stands below in its own line.
+private struct DoneSteps: View {
+  var steps: [ShellState.Step]
+  @Environment(\.displayPreferences) private var preferences
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      ForEach(steps) { step in
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+          Image(systemName: step.isDone ? "checkmark" : "arrow.trianglehead.counterclockwise")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(
+              step.isDone ? DesignTokens.Palette.skySignal.color : .white.opacity(0.5))
+          Text(step.text).lineLimit(1).truncationMode(.tail)
+        }
+        .font(.callout).foregroundStyle(.white.opacity(preferences.increaseContrast ? 0.9 : 0.62))
+        .transition(preferences.reduceMotion ? .identity : .opacity.combined(with: .offset(y: 6)))
+      }
+    }
+    .animation(preferences.reduceMotion ? nil : .smooth(duration: 0.24), value: steps)
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel("Done so far")
   }
 }
 

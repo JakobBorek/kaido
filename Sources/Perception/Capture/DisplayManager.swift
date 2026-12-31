@@ -50,18 +50,7 @@ public final class DisplayManager: DisplayManaging {
         visibleFrame: known[id]?.visibleFrame, scale: scale, isMain: id == mainID,
         refreshRate: known[id]?.refreshRate ?? 60)
     }
-    return Self.numbered(unnumbered)
-  }
-
-  /// The main display is 0. The rest go left to right, then top to bottom.
-  static func numbered(_ displays: [DisplayInfo]) -> [DisplayInfo] {
-    displays.sorted {
-      ($0.isMain ? 0 : 1, $0.frame.x, $0.frame.y) < ($1.isMain ? 0 : 1, $1.frame.x, $1.frame.y)
-    }.enumerated().map { index, display in
-      var display = display
-      display.index = index
-      return display
-    }
+    return DisplayInfo.numbered(unnumbered)
   }
 
   public func activeDisplay() async -> DisplayInfo? {

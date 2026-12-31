@@ -51,7 +51,9 @@ let modules: [Module] = [
   Module(name: "Actuation", path: "Sources/Actuation"),
   Module(name: "OverlayA", path: "Sources/OverlayA", testUses: ["SnapshotKit"]),
   Module(name: "OverlayB", path: "Sources/OverlayB", testUses: ["SnapshotKit"]),
-  Module(name: "Voice", path: "Sources/Voice", products: [fluidAudio], isOptimized: true),
+  Module(
+    name: "Voice", path: "Sources/Voice", products: [fluidAudio],
+    testUses: ["Agent", "InstantLayer", "SpeculationA"], isOptimized: true),
   Module(name: "SpeculationA", path: "Sources/SpeculationA"),
   Module(name: "SpeculationB", path: "Sources/SpeculationB"),
   Module(name: "InstantLayer", path: "Sources/InstantLayer"),

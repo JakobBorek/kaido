@@ -44,12 +44,15 @@ public struct TranscriptUpdate: Sendable, Hashable {
   public var at: MonotonicTime
   /// When the user stopped talking. Set on the final update, for measuring latency.
   public var speechEndedAt: MonotonicTime?
+  /// Somebody else was talking as well, and isn't in it.
+  public var leavesOut = false
 
   public init(
     utterance: Int, stableText: String, volatileText: String = "", isFinal: Bool = false,
-    at: MonotonicTime = .now(), speechEndedAt: MonotonicTime? = nil
+    at: MonotonicTime = .now(), speechEndedAt: MonotonicTime? = nil, leavesOut: Bool = false
   ) {
     self.utterance = utterance
+    self.leavesOut = leavesOut
     self.stableText = stableText
     self.volatileText = volatileText
     self.isFinal = isFinal
@@ -165,6 +168,10 @@ public protocol VoiceControlling: Sendable {
   func startListening() async throws
   func stopListening() async
 
+  /// The shortcut was pressed at that moment, and `startListening` follows. Whoever presses it may be speaking already, so the
+  /// microphone opens now, beside everything else that has to happen first, and what's said from that moment on counts.
+  func willListen(since time: MonotonicTime)
+
   /// Waits for "Hey Kaido" while nothing else is listened to. Everything heard meanwhile stays in memory for a few seconds.
   func listenForName(_ isOn: Bool) async
 
@@ -193,6 +200,7 @@ public protocol VoiceControlling: Sendable {
 }
 
 extension VoiceControlling {
+  public func willListen(since time: MonotonicTime) {}
   public func listenForName(_ isOn: Bool) async {}
   public func listenClosely() async {}
   public func answered() async {}

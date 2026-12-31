@@ -123,7 +123,7 @@ struct AttachmentTests {
         ToolCatalog.openApp, ToolCatalog.openURL, ToolCatalog.axPress, ToolCatalog.axSetValue,
         ToolCatalog.findFiles, ToolCatalog.revealInFinder, ToolCatalog.attachFile,
         ToolCatalog.askModel, ToolCatalog.setVolume, ToolCatalog.quitApp, ToolCatalog.media,
-        ToolCatalog.mac, ToolCatalog.search, ToolCatalog.goTo, ToolCatalog.menu,
+        ToolCatalog.mac, ToolCatalog.search, ToolCatalog.goTo, ToolCatalog.lookAt, ToolCatalog.menu,
         ToolCatalog.read, ToolCatalog.files, ToolCatalog.calendar, ToolCatalog.codingProject,
       ])
   }

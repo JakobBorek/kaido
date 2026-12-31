@@ -85,14 +85,27 @@ extension AppCoordinator {
           return
         }
         if dependencies.session.route(update) == .coordinator {
+          if hearsMute(update) { return }
           if !state.reviews.isEmpty {
             state.apply(event)
             if update.isFinal { decide(update.text) }
           } else if state.isDictating {
             state.apply(event)
             dictate(update)
-          } else if update.isFinal, !demonstrating, let words = Dictation.start(update.text) {
-            beginDictation(with: words)
+          } else if !demonstrating, let opening = Dictation.opening(update.text) {
+            if update.isFinal {
+              beginDictation(opening)
+            } else {
+              // The box is there with the word itself. What they say behind the order in the same breath is the beginning of the text, and the
+              // place, if they name one, is known when they pause.
+              let isKnown = update.isLikelyOver || Dictation.isAnnounced(update.text)
+              beginDictation(
+                Dictation.Opening(
+                  place: isKnown ? opening.place : nil, words: "", isPolished: opening.isPolished))
+              (openingUtterance, misreadings) = (update.utterance, 0)
+              state.apply(event)
+              dictate(update)
+            }
           } else if update.isFinal {
             demonstrationCommand(update.text)
           }
@@ -172,6 +185,8 @@ extension AppCoordinator {
       if canWork, !state.isVisible { windows.showBar() }
     case .quitRequested: quit()
     case .hideRequested: sendAway()
+    case .muteRequested: muteByVoice()
+    case .pageRequested(let page): windows.openPage(page)
     case .dictationRequested: beginDictation()
     default: break
     }

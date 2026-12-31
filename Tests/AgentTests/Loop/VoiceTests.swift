@@ -12,12 +12,13 @@ import WingsuitMocks
       url: URL(filePath: "/Applications/Safari.app")))
 
   private func say(
-    _ rig: EngineRig, _ text: String, _ utterance: Int = 1, isFinal: Bool = false
+    _ rig: EngineRig, _ text: String, _ utterance: Int = 1, isFinal: Bool = false,
+    isLikelyOver: Bool = false
   ) {
-    rig.voice.send(
-      .transcript(
-        TranscriptUpdate(
-          utterance: utterance, stableText: text, isFinal: isFinal, at: rig.clock.now())))
+    var update = TranscriptUpdate(
+      utterance: utterance, stableText: text, isFinal: isFinal, at: rig.clock.now())
+    update.isLikelyOver = isLikelyOver
+    rig.voice.send(.transcript(update))
   }
 
   private func instructions(_ provider: StagedProvider) -> [String] {
@@ -31,8 +32,7 @@ import WingsuitMocks
       "open safari and search": InstantParse(command: safari, remainder: "search")
     ]
     rig.speculation.decisions.value = [
-      .wait, .start(.instant(safari)), .wait, .append("search for flights"),
-      .finish(remainder: nil),
+      .wait, .start(.instant(safari)), .append("search for"),
     ]
     say(rig, "open")
     say(rig, "open Safari and search")
@@ -40,9 +40,10 @@ import WingsuitMocks
     let task = try #require(await rig.engine.tasks().first).id
     #expect(await rig.state(of: task)?.isTerminal == false, "there may be more to come")
     say(rig, "open Safari and search for")
-    say(rig, "open Safari and search for flights")
+    #expect(provider.requests.value.isEmpty, "half a sentence is no order")
+    say(rig, "open Safari and search for flights", isLikelyOver: true)
     let first = await provider.next()
-    #expect(first.request.instructions == ["search for flights"])
+    #expect(first.request.instructions == ["open Safari and search for flights"], "all of it")
     #expect(first.request.context.contains("Opened Safari"))
     say(rig, "open Safari and search for flights", isFinal: true)
     first.call(.done)
@@ -119,7 +120,7 @@ import WingsuitMocks
     let first = await provider.next()
     first.call(.type("a"))
     await rig.wait("typing") { rig.actuator.performed.value.count == 1 }
-    rig.speculation.decisions.value = [.detail("the blue one"), .finish(remainder: nil)]
+    rig.speculation.decisions.value = [.detail("the blue"), .detail("the blue one")]
     say(rig, "the blue one")
     say(rig, "the blue one", isFinal: true)
     await rig.wait("the old reply to end") { first.isCancelled.value }
@@ -128,7 +129,7 @@ import WingsuitMocks
     #expect(second.request.instructions == ["the blue one"])
     second.call(.type("b"))
     await rig.wait("typing to go on") { rig.actuator.performed.value.count == 2 }
-    rig.speculation.decisions.value = [.correct("no the red one"), .finish(remainder: nil)]
+    rig.speculation.decisions.value = [.wait, .correct("no the red one")]
     say(rig, "no the red one", 2)
     say(rig, "no the red one", 2, isFinal: true)
     let third = await provider.next()
@@ -512,8 +513,7 @@ import WingsuitMocks
   @Test func aTaskAndABetterModelInOneSentence() async throws {
     let provider = StagedProvider()
     let rig = EngineRig(provider: provider)
-    rig.speculation.decisions.value = [.start(.model("compare these hotels"))]
-    say(rig, "compare these hotels")
+    say(rig, "compare these hotels", isLikelyOver: true)
     let first = await provider.next()
     say(rig, "compare these hotels, switch to the best model", isFinal: true)
     let second = await provider.next()
@@ -529,8 +529,7 @@ import WingsuitMocks
   @Test func silenceClosesTheTask() async throws {
     let provider = StagedProvider()
     let rig = EngineRig(provider: provider)
-    rig.speculation.decisions.value = [.start(.model("write hello"))]
-    say(rig, "write hello")
+    say(rig, "write hello", isLikelyOver: true)
     let first = await provider.next()
     first.call(.done)
     first.finish()

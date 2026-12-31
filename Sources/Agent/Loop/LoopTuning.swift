@@ -19,6 +19,8 @@ struct LoopTuning: Sendable {
   var loading = Duration.milliseconds(2500)
   /// So long after an order for software what's said can still belong to it.
   var orderPause = Duration.seconds(12)
+  /// Whoever goes on within this time after a sentence had only paused.
+  var thinkingPause = Duration.seconds(6)
   var typedOrderPause = Duration.seconds(90)
   /// An instant command's window gets this long to appear in the first picture.
   var instantResult = Duration.milliseconds(500)
@@ -47,6 +49,16 @@ struct LoopTuning: Sendable {
 
   /// Windows may appear this long after an action without counting as a surprise.
   var ownEffect = Duration.milliseconds(900)
+
+  /// The user's own mouse has long been asked by the time a request goes out.
+  var pointing = Duration.milliseconds(300)
+  /// After that it says that the model hasn't answered yet.
+  var slowAnswer = Duration.seconds(4)
+  /// When a connection broke off although there's internet, it's tried again by itself, a few times.
+  var reconnect = Duration.seconds(6)
+  var reconnects = 3
+  /// Until a window nobody sees shows what a press in it has done.
+  var behind = Duration.milliseconds(350)
 
   var elementTokens = 1500
   var keyframes = 3

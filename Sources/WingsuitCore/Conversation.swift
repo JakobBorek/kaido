@@ -133,6 +133,7 @@ public struct Conversation: Sendable, Hashable {
         for case .image(let image) in result.result.content { images.append(image) }
       }
       for case .image(let image, _) in turn.content { images.append(image) }
+      images.removeAll { $0.caption != nil }
       for image in images.reversed() {
         if let display = displays.display(id: image.geometry.displayID),
           display.frame == image.geometry.region

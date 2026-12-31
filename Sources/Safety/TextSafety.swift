@@ -42,7 +42,7 @@ public struct Redactor: Redacting {
     (.apiKey, #"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{6,}"#),
     (
       .password,
-      #"\b(?:password|passwort|passphrase|mot de passe|contraseña|password di accesso|senha|pwd)\s*["']?\s*(?::|=|is\b|ist\b|es\b|est\b)\s*\S+"#
+      #"\b(?:password|passwort|passphrase|mot de passe|contraseña|password di accesso|senha|pwd)\s*["']?\s*(?::|=|(?:is|ist|es|est)\b(?!\s+(?:not|wrong|incorrect|invalid|required|expired|too|on|in|the|a|still|also|falsch|nicht|ungültig|abgelaufen|zu|auf|im|noch|incorrecta|incorrect|faux)\b))\s*\S+"#
     ),
     (.password, #"://[^/\s:]+:[^/\s@]+@"#),
     (
@@ -50,12 +50,12 @@ public struct Redactor: Redacting {
       #"^\s*\d{6}\s*$|\b(?:otp|pin|one.time (?:password|code)|security code|verification code|bestätigungscode|codigo de verificacion|code de verification|codice di verifica)\D{0,14}\d(?:[ -]?\d){3,7}\b"#
     ),
     (.governmentID, #"\b\d{3}-\d{2}-\d{4}\b"#),
-    (.bankAccount, #"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b"#),
   ].map { ($0, try! NSRegularExpression(pattern: $1, options: .caseInsensitive)) }
 
   static func secret(in original: String) -> SecretKind? {
     let text = RuleText.visible(original).precomposedStringWithCompatibilityMapping
     for (kind, expression) in patterns where RuleText.matches(expression, text) { return kind }
+    if hasAccountNumber(text) { return .bankAccount }
     var digits: [Int] = []
     for c in text {
       if let digit = c.wholeNumberValue, digit < 10 {
@@ -66,6 +66,36 @@ public struct Redactor: Redacting {
       }
     }
     return luhn(digits) ? .cardNumber : nil
+  }
+
+  private static let accountStart = try! NSRegularExpression(
+    pattern: #"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,40}"#, options: .caseInsensitive)
+  /// How long an account number is in each country. "TP561 is confirmed" begins like one, too.
+  private static let accountLengths: [String: Int] = [
+    "AD": 24, "AE": 23, "AT": 20, "BE": 16, "BG": 22, "BR": 29, "CH": 21, "CY": 28, "CZ": 24,
+    "DE": 22, "DK": 18, "EE": 20, "ES": 24, "FI": 18, "FR": 27, "GB": 22, "GR": 27, "HR": 21,
+    "HU": 28, "IE": 22, "IL": 23, "IS": 26, "IT": 27, "KW": 30, "LB": 28, "LI": 21, "LT": 20,
+    "LU": 20, "LV": 21, "MC": 27, "MT": 31, "NL": 18, "NO": 15, "PL": 28, "PT": 25, "QA": 29,
+    "RO": 24, "RS": 22, "SA": 24, "SE": 24, "SI": 19, "SK": 24, "SM": 27, "TR": 26, "UA": 29,
+  ]
+
+  /// The check digits have to fit, as at every bank.
+  private static func hasAccountNumber(_ text: String) -> Bool {
+    let range = NSRange(text.startIndex..., in: text)
+    return accountStart.matches(in: text, range: range).contains { match in
+      guard let found = Range(match.range, in: text) else { return false }
+      let all = text[found].uppercased().filter { $0 != " " }
+      guard let length = accountLengths[String(all.prefix(2))], all.count >= length else {
+        return false
+      }
+      let number = all.prefix(length)
+      var rest = 0
+      for character in number.dropFirst(4) + number.prefix(4) {
+        guard let value = Int(String(character), radix: 36) else { return false }
+        rest = (rest * (value > 9 ? 100 : 10) + value) % 97
+      }
+      return rest == 1
+    }
   }
 
   private static func luhn(_ digits: [Int]) -> Bool {

@@ -9,6 +9,8 @@ final class NameWatch: Sendable {
     var kept: [AudioChunk] = []
     /// Where the sound goes once the app listens itself.
     var sink: AsyncStream<AudioChunk>.Continuation?
+    /// When the shortcut was pressed. Sound from before that may still be on its way.
+    var pressed: MonotonicTime?
     var isCalled = false
   }
 
@@ -61,12 +63,17 @@ final class NameWatch: Sendable {
     work.withLock { $0 = task }
   }
 
-  /// Everything from now on, and after a call the sentence it came with. What was said before a shortcut opened the app was for
+  /// Everything since the shortcut was pressed, and after a call the sentence it came with. What was said before the shortcut was for
   /// somebody else.
-  func handOver() -> AsyncStream<AudioChunk> {
-    let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingOldest(512))
+  func handOver(since pressed: MonotonicTime? = nil) -> AsyncStream<AudioChunk> {
+    let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingOldest(2048))
     state.withLock { state in
-      if state.isCalled { for chunk in state.kept { sink.yield(chunk) } }
+      if state.isCalled {
+        for chunk in state.kept { sink.yield(chunk) }
+      } else if let pressed {
+        for chunk in state.kept where chunk.startedAt >= pressed { sink.yield(chunk) }
+      }
+      state.pressed = state.isCalled ? nil : pressed
       state.kept = []
       state.sink = sink
     }
@@ -85,6 +92,7 @@ final class NameWatch: Sendable {
   private func keep(_ chunk: AudioChunk) -> Bool {
     state.withLock { state in
       if let sink = state.sink {
+        if let pressed = state.pressed, chunk.startedAt < pressed { return false }
         sink.yield(chunk)
         return false
       }

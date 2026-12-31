@@ -3,47 +3,62 @@ import Testing
 
 @testable import Voice
 
+/// Being quieter removes nothing by itself. It only says where to look closer.
 @Suite struct NearVoiceTests {
-  /// Syllables: 120 ms of tone, 60 ms of quiet, at a level in decibels.
+  /// Syllables of 120 ms with short gaps, so loud and quiet, as in speech.
   private func speech(_ seconds: Double, _ decibels: Float) -> [Float] {
-    let peak = pow(10, decibels / 20) * 1.414
-    return (0..<Int(seconds * 16000)).map { index in
-      index % 2880 < 1920 ? peak * sin(Float(index) * 0.08) : 0
+    let level = pow(10, decibels / 20) * 1.6
+    return (0..<Int(seconds * 16_000)).map { index in
+      index % 2560 < 1920 ? level * sin(Float(index) * 0.2) : 0.0004 * sin(Float(index) * 0.05)
     }
   }
-  private func only(_ audio: [Float]) throws -> [Float] {
+  private func silence(_ seconds: Double) -> [Float] {
+    (0..<Int(seconds * 16_000)).map { 0.0004 * sin(Float($0) * 0.05) }
+  }
+
+  private func quieter(_ audio: [Float]) throws -> [NearVoice.Quieter] {
     let levels = NearVoice.levels(of: audio)
-    return NearVoice.only(
-      audio, levels, reference: try #require(NearVoice.reference(levels)))
-  }
-  private func energy(_ audio: ArraySlice<Float>) -> Float { audio.reduce(0) { $0 + $1 * $1 } }
-
-  @Test func whoIsFurtherAwayIsSilenced() throws {
-    let near = speech(2, -20)
-    let far = speech(2, -36)
-    let heard = try only(far + near + far)
-    #expect(heard[32000..<64000].elementsEqual(near), "the user's words stay exactly as they were")
-    // Just around the user's words a little of the other voice remains.
-    #expect(energy(heard[0..<27000]) == 0 && energy(heard[69000...]) == 0)
+    return NearVoice.quieter(
+      levels, reference: try #require(NearVoice.reference(levels)))
   }
 
-  @Test func aVoiceOnItsOwnStaysWhole() throws {
-    let loudAndQuiet =
-      speech(1, -20) + speech(0.3, -29) + speech(1, -24) + speech(0.2, -34) + speech(1, -21)
-    #expect(try only(loudAndQuiet) == loudAndQuiet)
-    // Quiet as a whole is fine too. Only the difference counts.
-    let whisper = speech(2, -48)
-    #expect(try only(whisper) == whisper)
+  @Test func somebodyAcrossTheRoomIsFound() throws {
+    let found = try quieter(speech(1.5, -20) + silence(0.4) + speech(2, -36) + silence(0.5))
+    #expect(found.count == 1)
+    let one = try #require(found.first)
+    #expect(abs(one.seconds - 2) < 0.2 && !one.isLast && !one.isBeside)
+    #expect(one.level > -40 && one.level < -30)
   }
 
-  @Test func aClapDoesNotCount() throws {
-    var audio = speech(2, -30)
-    for index in 16000..<17600 { audio[index] = index.isMultiple(of: 2) ? 0.9 : -0.9 }
-    #expect(try only(audio) == audio)
+  @Test func aVoiceOnItsOwnHasNothingBesideIt() throws {
+    #expect(try quieter(speech(2, -20)).isEmpty)
+    // Syllables that are quieter lie right beside loud ones.
+    #expect(try quieter(speech(1, -20) + speech(1, -28) + silence(0.5)).isEmpty)
+  }
+
+  @Test func aClickIsNobody() throws {
+    let click = [Float](repeating: 0.02, count: 640)
+    #expect(try quieter(speech(1.5, -20) + silence(0.6) + click + silence(0.6)).isEmpty)
+  }
+
+  @Test func whatIsStillBeingSaidIsTheLast() throws {
+    let found = try quieter(speech(1.5, -20) + silence(0.4) + speech(1, -36))
+    #expect(found.last?.isLast == true)
   }
 
   @Test func tooLittleSoundSaysNothing() {
-    #expect(NearVoice.reference(NearVoice.levels(of: speech(0.4, -20))) == nil)
-    #expect(NearVoice.levels(of: []).isEmpty)
+    #expect(NearVoice.reference(NearVoice.levels(of: speech(0.3, -20))) == nil)
+  }
+
+  @Test func aSoftBeginningGoesBackToTheQuietBeforeIt() {
+    // It was loud enough only at the end, and it began 1.2 seconds before that.
+    let sound = silence(0.7) + speech(1.2, -52)
+    let start = NearVoice.beginning(of: sound, lead: 9600)
+    #expect(
+      start < 11_200 && start > 4_000, "from just before the first word on, not from \(start)")
+    // Nothing but quiet: the usual bit.
+    #expect(NearVoice.beginning(of: silence(2), lead: 9600) == 32_000 - 9600)
+    // Somebody has been talking all the time: all there is.
+    #expect(NearVoice.beginning(of: speech(2, -40), lead: 9600) == 0)
   }
 }

@@ -25,12 +25,15 @@ public actor ParakeetEngine: SpeechEngine, WordReading {
     set { nearOnly.withLock { $0 = newValue } }
   }
 
-  private nonisolated let owner = Mutex<(OwnVoice, [Float])?>(nil)
-  /// Listens only to this voice. Counts from the next start of listening.
-  public nonisolated var ownVoice: (OwnVoice, [Float])? {
+  private nonisolated let owner = Mutex<(OwnVoice, [Float]?)?>(nil)
+  /// Compares voices, and listens only to the one the user has taught it, if they have. Counts from the next start of listening.
+  public nonisolated var ownVoice: (OwnVoice, [Float]?)? {
     get { owner.withLock { $0 } }
     set { owner.withLock { $0 = newValue } }
   }
+
+  private let nearest = NearestVoice()
+  private let sense: TurnSense
 
   private nonisolated let noise = Mutex<@Sendable () -> Bool>({ false })
   /// Whether the Mac plays something in the room. Then loudness says nothing about who is speaking: a line of a song that
@@ -39,13 +42,38 @@ public actor ParakeetEngine: SpeechEngine, WordReading {
     noise.withLock { $0 = isPlaying }
   }
 
+  private nonisolated let parts = Mutex(HearingTuning())
+  /// Only the voice test changes this.
+  nonisolated var tuning: HearingTuning {
+    get { parts.withLock { $0 } }
+    set { parts.withLock { $0 = newValue } }
+  }
+
   private nonisolated let dictating = Mutex(false)
   /// A text is being dictated: pauses are for thinking.
   nonisolated func setDictating(_ isDictating: Bool) { dictating.withLock { $0 = isDictating } }
 
+  private nonisolated let quick = Mutex<@Sendable (String) -> Bool>({ _ in false })
+  /// Says whether a text is all of a quick command that does no harm. Such a sentence is over after a much shorter pause.
+  public nonisolated func endEarly(after isCommand: @escaping @Sendable (String) -> Bool) {
+    quick.withLock { $0 = isCommand }
+  }
+
   private nonisolated let isFinishing = Mutex(false)
+  /// How often a sentence was ended from outside and read to its end.
+  private nonisolated let finished = Mutex(0)
   /// Ends the sentence that's being spoken with the next bit of sound.
   nonisolated func finishSentence() { isFinishing.withLock { $0 = true } }
+  /// The same, and comes back when it has read everything up to here. Without sound it gives up after a moment.
+  nonisolated func finishSentence(within limit: Duration) async {
+    let before = finished.withLock { $0 }
+    finishSentence()
+    let end = ContinuousClock.now + limit
+    while finished.withLock({ $0 }) == before, ContinuousClock.now < end, !Task.isCancelled {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+  }
+  fileprivate nonisolated func hasFinished() { finished.withLock { $0 += 1 } }
   fileprivate nonisolated func takeFinishing() -> Bool {
     isFinishing.withLock { isFinishing in
       defer { isFinishing = false }
@@ -54,7 +82,12 @@ public actor ParakeetEngine: SpeechEngine, WordReading {
   }
 
   public init(folder: URL = AppPaths.models.appending(path: "parakeet-v3")) {
+    self.init(folder: folder, sense: .shared)
+  }
+
+  init(folder: URL = AppPaths.models.appending(path: "parakeet-v3"), sense: TurnSense) {
     assets = SpeechAssets(folder: folder)
+    self.sense = sense
   }
 
   public var isInstalled: Bool {
@@ -71,6 +104,8 @@ public actor ParakeetEngine: SpeechEngine, WordReading {
 
   private func load(install: Bool, progress: @escaping @Sendable (Double) -> Void) async throws {
     if models != nil { return progress(1) }
+    // Nobody waits for it. Until it's there, the words alone say when a sentence is over.
+    Task(priority: .utility) { [sense] in await sense.prepare() }
     let ticket = generation
     if let loading {
       let local = try await loading.value
@@ -129,18 +164,33 @@ public actor ParakeetEngine: SpeechEngine, WordReading {
       guard let models = await self.models else { throw VoiceError.modelNotInstalled }
       var session = ParakeetSession(
         models: models, output: output, nearOnly: self.hearsOnlyNearVoice, owner: self.ownVoice,
-        isNoisy: self.noise.withLock { $0 })
+        nearest: self.nearest, isNoisy: self.noise.withLock { $0 }, sense: self.sense,
+        isCommand: self.quick.withLock { $0 }, tuning: self.tuning)
       for await input in audio {
         for frame in input.frames(of: 320) where !frame.samples.isEmpty {
           try Task.checkCancellation()
           try await session.accept(frame, isDictating: self.dictating.withLock { $0 })
-          if self.takeFinishing() { try await session.flush() }
+          if self.takeFinishing() {
+            try await session.flush()
+            self.hasFinished()
+          }
         }
       }
       try Task.checkCancellation()
       try await session.flush()
     }
   }
+}
+
+/// The numbers of the listening in one place, so the voice test can try each of them by itself.
+struct HearingTuning: Sendable, Hashable {
+  /// At least this much sound from before the first loud moment belongs to the sentence, in samples. A soft beginning goes back
+  /// further, to the quiet before it.
+  var lead = 9600
+  /// Results carry the time of the sound they belong to instead of the clock's, for sound that comes faster than it was spoken.
+  var usesSoundTime = false
+  /// Whether the melody has a say in when a sentence is over.
+  var usesMelody = true
 }
 
 private struct Recognizers: Sendable {
@@ -225,10 +275,14 @@ private struct ParakeetSession {
   let output: SpeechOutput
   private var detector = VadStreamState.initial()
   private var pending: [Float] = []
+  /// The last two seconds before somebody was loud enough to notice.
   private var leading: [Float] = []
+  private static let longestLead = 32_000
   private var audio: [Float] = []
   private var endpoint = Endpoint()
   private var confirmed = false
+  /// How often it could have been a voice.
+  private var doubtful = 0
   private var id = 0
   private var words = WordCommitment()
   private var prefix = ""
@@ -240,85 +294,146 @@ private struct ParakeetSession {
   private var hasReadEnding = false
   /// How loud the user is, once enough was said.
   private var near: Float?
-  /// The same from the last sentence: somebody else may be the first to speak this time.
+  /// The same from the last sentence.
   private var usual: (level: Float, at: MonotonicTime)?
+  /// How loud somebody else is, once one has been told apart. The television goes on at that level, in the shortest gaps as well.
+  private var stranger: (level: Float, at: MonotonicTime)?
 
-  private let owner: (OwnVoice, [Float])?
+  private let owner: (OwnVoice, [Float]?)?
+  private let nearest: NearestVoice
   private let judge: VoiceJudge?
   private let isNoisy: @Sendable () -> Bool
+  private let sense: TurnSense?
+  private let isCommand: @Sendable (String) -> Bool
+  /// Whether the words at the last pause were a quick command.
+  private var command: (text: String, isOne: Bool)?
+  /// How sure the melody was at the last pause that they were through, and where that pause began.
+  private var turn: (sure: Float?, at: MonotonicTime)?
+  /// What the recognizer has read last: the sentence with only the user in it.
+  private var lastSound: [Float] = []
+  private let tuning: HearingTuning
+  private var trace: HearingTrace { .shared }
+  private var heardAt: MonotonicTime?
+  private var soundEnd = MonotonicTime.now()
+  private var now: MonotonicTime { heardAt ?? .now() }
   /// How many samples of this sentence have been cut off at the front.
   private var trimmed = 0
   /// Whose stretches were left out of the last reading.
   private var leftOut: Set<VoiceJudge.Stretch> = []
+  /// The quieter ones that turned out to be somebody else.
+  private var farther: Set<VoiceJudge.Stretch> = []
+  /// When somebody else was last left out. For a while after that nobody new is shown before it's clear who they are.
+  private var othersAt: MonotonicTime?
+  /// Something was left out of the last reading.
+  private var leavesOut = false
+  /// How loud it is here when nobody speaks.
+  private var room: Float?
+  /// How loud a sound has to be to be somebody.
+  private var something: Float?
+  /// Somebody else, further away, is speaking at the moment.
+  private var isOtherSpeaking = false
 
   init(
-    models: Recognizers, output: SpeechOutput, nearOnly: Bool, owner: (OwnVoice, [Float])? = nil,
-    followsOther: Bool = false, isNoisy: @escaping @Sendable () -> Bool = { false }
+    models: Recognizers, output: SpeechOutput, nearOnly: Bool, owner: (OwnVoice, [Float]?)? = nil,
+    nearest: NearestVoice, followsOther: Bool = false,
+    isNoisy: @escaping @Sendable () -> Bool = { false }, sense: TurnSense? = nil,
+    isCommand: @escaping @Sendable (String) -> Bool, tuning: HearingTuning
   ) {
+    self.isCommand = isCommand
+    self.sense = tuning.usesMelody ? sense : nil
     self.isNoisy = isNoisy
+    self.tuning = tuning
     self.models = models
     self.output = output
     self.nearOnly = nearOnly
     self.owner = owner
+    self.nearest = nearest
     judge = owner.map {
-      VoiceJudge(own: $0.0, profile: $0.1, followsOther: followsOther, isLenient: isNoisy())
+      VoiceJudge(
+        own: $0.0, profile: $0.1, nearest: nearest, followsOther: followsOther, isLenient: isNoisy()
+      )
     }
   }
 
   mutating func accept(_ frame: AudioChunk, isDictating: Bool = false) async throws {
+    soundEnd = frame.end
+    if tuning.usesSoundTime { heardAt = frame.end }
     let wasSilent = endpoint.started == nil
     // Others who go on talking must not keep the sentence open.
-    if let judge, !wasSilent, await judge.isOtherSpeaking {
+    if !wasSilent, await isOtherSpeaking(in: frame) {
       endpoint.feed(frame, speech: false)
     } else {
-      endpoint.feed(frame, minimum: minimum(at: frame.end))
+      endpoint.feed(frame, near: looksCloser ? near : nil, minimum: minimum(at: frame.end))
     }
     if wasSilent {
       leading += frame.samples
-      if leading.count > 3840 { leading.removeFirst(leading.count - 3840) }
-      guard endpoint.started != nil else { return }
-      audio = leading
+      if leading.count > Self.longestLead { leading.removeFirst(leading.count - Self.longestLead) }
+      guard let started = endpoint.started else { return }
+      // Most people begin more softly than they go on. What was said before it got loud enough belongs to it.
+      audio = Array(leading.dropFirst(NearVoice.beginning(of: leading, lead: tuning.lead)))
+      trace.note(.onset, at: started)
+      trace.note(.kept, at: frame.end + .seconds(-Double(audio.count) / AudioChunk.sampleRate))
       leading.removeAll(keepingCapacity: true)
       pending = audio
     } else {
       audio += frame.samples
       pending += frame.samples
     }
-    if pending.count >= VadManager.chunkSize {
-      try await classify()
-      if !confirmed, audio.count > 16000 {
-        reset()
-        return
-      }
+    while pending.count >= VadManager.chunkSize { try await classify(at: frame.end) }
+    if !confirmed, audio.count > 48_000 {
+      // Three seconds of something, and nobody so far. Whoever begins now is in the last two, so nothing is thrown away with the rest.
+      let extra = audio.count - 32_000
+      audio.removeFirst(extra)
+      endpoint.moveStart(to: frame.end + .seconds(-2))
     }
     guard let last = endpoint.lastVoice else { return }
     let quiet = frame.end - last
     if confirmed, audio.count >= 4800, decodedEnd != last,
       audio.count - decoded >= 3200 || quiet >= .milliseconds(60)
     {
-      try await decode(isPause: quiet >= .milliseconds(60))
+      try await decode(isPause: quiet >= .milliseconds(60), isDictating: isDictating)
     }
-    // The "x" of "checkbox" is too quiet to count as the near voice, so it's read once more with it.
+    // The "x" of "checkbox" is too quiet to count as a voice, so it's read once more with it.
     if confirmed, near != nil, decodedEnd == last, !hasReadEnding,
       quiet >= .milliseconds(20 * NearVoice.after)
     {
-      try await decode(isPause: true)
+      try await decode(isPause: true, isDictating: isDictating)
       hasReadEnding = true
     }
+    if confirmed, !isDictating, quiet >= .milliseconds(200), turn?.at != last {
+      // The pause itself belongs to it, but not what others say in it.
+      let pause = [Float](repeating: 0, count: 3200)
+      turn = (await sense?.finished(lastSound.suffix(128_000 - pause.count) + pause), last)
+    }
+    let sure = turn?.at == last ? turn?.sure : nil
     if confirmed, quiet >= Endpoint.thinkingPause, announced != last,
-      Endpoint.isLikelyOver(words.final)
+      Endpoint.isLikelyOver(words.final),
+      words.final.hasSuffix("?") || (sure ?? 1) >= Endpoint.unfinished
     {
       announced = last
-      var update = TranscriptUpdate(utterance: id, stableText: join(prefix, words.final))
+      var update = TranscriptUpdate(
+        utterance: id, stableText: join(prefix, words.final), at: now)
       update.isLikelyOver = true
       output.yield(.transcript(update))
     }
-    if endpoint.isComplete(at: frame.end, text: words.text, isDictating: isDictating) {
-      try await flush()
+    if confirmed, !isDictating, quiet >= .milliseconds(200), command?.text != words.text {
+      command = (words.text, isCommand(join(prefix, words.text)))
+    }
+    if endpoint.isComplete(
+      at: frame.end, text: words.text, isDictating: isDictating, turn: sure,
+      isCommand: command?.text == words.text && command?.isOne == true)
+    {
+      let melody = sure.map { String(format: ", melody %.2f", $0) } ?? ""
+      trace.note(
+        .over(
+          pause: quiet.seconds,
+          why: Endpoint.reason(for: words.text, isDictating: isDictating) + melody),
+        at: frame.end)
+      try await flush(isDictating: isDictating)
     }
   }
 
-  private mutating func classify() async throws {
+  private mutating func classify(at time: MonotonicTime) async throws {
     let count = min(pending.count, VadManager.chunkSize)
     guard count > 0 else { return }
     var window = Array(pending.prefix(count))
@@ -326,32 +441,43 @@ private struct ParakeetSession {
     window += Array(repeating: 0, count: VadManager.chunkSize - count)
     let result = try await models.vad.processStreamingChunk(window, state: detector)
     detector = result.state
-    if !confirmed, result.probability >= 0.45, let start = endpoint.started {
+    // Softly spoken, but spoken: the sentence isn't over yet.
+    if result.probability >= 0.4 { endpoint.softWasVoice() }
+    if !confirmed, result.probability >= 0.45 { doubtful += 1 }
+    // Whoever speaks reaches 1.0, however softly. A key or a chair came to 0.48 once, and the recognizer made three words of it. Nothing
+    // is lost by waiting for the next quarter of a second.
+    if !confirmed, result.probability >= 0.7 || doubtful > 1, let start = endpoint.started {
       confirmed = true
       id += 1
+      trace.note(.confirmed, at: time)
       output.yield(.speechStarted(at: start))
     }
   }
 
-  private mutating func decode(isPause: Bool) async throws {
-    guard let sound = await userVoice(isPause: isPause) else {
+  private mutating func decode(isPause: Bool, isDictating: Bool = false, isEnd: Bool = false)
+    async throws
+  {
+    if tuning.usesSoundTime { await judge?.catchUp() }
+    guard let sound = await userVoice(isPause: isPause, holdsBack: isDictating && !isEnd) else {
       words = WordCommitment()
       (decoded, decodedEnd, hasReadEnding) = (audio.count, endpoint.lastVoice, true)
       return
     }
     let result = try await models.decode(sound)
     try Task.checkCancellation()
+    lastSound = sound
     decoded = audio.count
     decodedEnd = endpoint.lastVoice
     hasReadEnding = false
     words.update(result.text, isPause: isPause)
     if !words.text.isEmpty {
+      trace.note(.words(join(prefix, words.text)))
       output.yield(
         .transcript(
           .init(
             utterance: id,
             stableText: join(prefix, words.stable.joined(separator: " ")),
-            volatileText: words.draft.joined(separator: " "))))
+            volatileText: words.draft.joined(separator: " "), at: now, leavesOut: leavesOut)))
     }
     // Roll the acoustic window only at an agreed word boundary, leaving context for
     // the still-changing tail. Long dictation stays one utterance.
@@ -370,34 +496,176 @@ private struct ParakeetSession {
     }
   }
 
-  /// The recording without the others. Nil when nobody near said anything.
-  private mutating func nearVoice() -> [Float]? {
-    let levels = NearVoice.levels(of: audio)
-    guard let level = NearVoice.reference(levels) else { return audio }
-    if let expected = expectedLevel, level < expected - NearVoice.change { return nil }
-    if let near, level > near + NearVoice.margin {
-      // What came before was somebody else. Nothing of it may stay.
-      words = WordCommitment()
+  // MARK: Who is it?
+
+  /// Loudness says something about who is speaking. Over music it doesn't.
+  private var looksCloser: Bool { nearOnly && !isNoisy() }
+
+  /// The recording with only the user in it, as far as that's known by now. Nil when it's all somebody else. What nobody can tell apart
+  /// stays: a word of the user's that gets lost is worse than one of somebody else's that gets in.
+  ///
+  /// `holdsBack`: with somebody else in the room, whoever begins to speak isn't shown before it's clear that it's the user. In a dictation
+  /// words that come and go are worse than words that come a little later. At the end everything counts that nobody could tell.
+  private mutating func userVoice(isPause: Bool, holdsBack: Bool) async -> [Float]? {
+    leavesOut = false
+    var levels = NearVoice.levels(of: audio)
+    var sound = audio
+    // Whoever has taught it their voice is known however loud somebody else is. That comes first, or one loud "oh no" from beside the
+    // microphone would make the user the quiet one.
+    if owner?.1 != nil, let judge {
+      // The same for the whole sentence, or the stretches would move a little with every reading.
+      // Low enough for every word, and high enough that the echo of one doesn't reach the next speaker.
+      let loud = usual?.level ?? NearVoice.reference(levels)
+      // The hum of the room is the same as in the last sentence. One that begins without any quiet before it says nothing about it.
+      let hum = min(NearVoice.hum(levels), (room ?? 0) + 0.2)
+      room = hum
+      var something = something ?? max(hum + 12, (loud ?? -36) - 23)
+      // A television that fills every pause would make one long stretch of two people.
+      if let stranger { something = max(something, min(stranger.level + 6, (loud ?? -24) - 12)) }
+      // Half a word doesn't say yet how loud the user is.
+      if usual != nil || audio.count > 24_000 { self.something = something }
+      let stretches = VoiceJudge.stretches(
+        levels, above: something, offset: trimmed, isOver: isPause, pause: 10)
+      await judge.look(at: stretches, in: audio, offset: trimmed)
+      let others = await judge.others(among: stretches, in: audio, offset: trimmed)
+      if !others.subtracting(leftOut).isEmpty {
+        // Words of somebody else may already count as certain. They go.
+        words = WordCommitment()
+      }
+      leftOut = others
+      if !others.isEmpty {
+        noticeOther()
+        trace.note(.silenced(.otherVoice, seconds: others.reduce(0) { $0 + $1.seconds }))
+        guard let rest = Self.without(others, sound, stretches, trimmed) else { return nil }
+        sound = rest
+        levels = NearVoice.levels(of: sound)
+        // If they were the last to speak, the user has been silent since then.
+        let trailing = stretches.reversed().prefix { others.contains($0) }
+        if let first = trailing.last, let last = trailing.first,
+          last.end - trimmed + 14 * NearVoice.frame >= audio.count
+        {
+          let ago = Double(audio.count - (first.start - trimmed)) / AudioChunk.sampleRate
+          endpoint.takeBack(to: soundEnd + .seconds(-ago))
+        }
+      }
     }
+    if holdsBack, let othersAt, now - othersAt < .seconds(45) {
+      sound = await withoutNewcomer(sound, levels)
+    }
+    guard let level = NearVoice.reference(levels) else { return sound }
     near = level
-    return NearVoice.only(audio, levels, reference: level)
+    guard looksCloser else { return sound }
+    let all = VoiceJudge.stretches(
+      levels, above: level - NearVoice.margin, offset: trimmed, isOver: isPause)
+    if await isFurtherAway(level, all) {
+      trace.note(
+        .silenced(.quieterThanBefore, seconds: Double(audio.count) / AudioChunk.sampleRate))
+      isOtherSpeaking = true
+      noticeOther()
+      return nil
+    }
+    if !isStranger(level) { await judge?.learn(from: all, at: level, in: audio, offset: trimmed) }
+    sound = await withoutFarther(sound, levels, level)
+    if !farther.isEmpty { noticeOther() }
+    return sound
   }
 
-  /// The recording with only the user in it, as far as that's known by now. Nil when they said nothing.
-  private mutating func userVoice(isPause: Bool) async -> [Float]? {
-    guard let sound = nearOnly && !isNoisy() ? nearVoice() : audio else { return nil }
-    guard let judge else { return sound }
-    let levels = NearVoice.levels(of: sound)
-    let loud = (NearVoice.reference(levels) ?? -40) - NearVoice.margin
-    let stretches = VoiceJudge.stretches(levels, above: loud, offset: trimmed, isOver: isPause)
-    await judge.look(at: stretches, in: audio, offset: trimmed)
-    let others = await judge.others(in: audio, offset: trimmed)
-    if !others.subtracting(leftOut).isEmpty {
-      // Words of somebody else may already count as certain. They go.
+  private mutating func noticeOther() { (othersAt, leavesOut) = (now, true) }
+
+  /// The last stretch of speech as long as nobody knows whose it is.
+  private func withoutNewcomer(_ sound: [Float], _ levels: [Float]) async -> [Float] {
+    let least = max(NearVoice.hum(levels) + 9, -62)
+    let runs = VoiceJudge.stretches(levels, above: least, offset: 0, isOver: false, whole: true)
+    guard let judge, let last = runs.last, last.seconds < 1.4,
+      last.end + 14 * NearVoice.frame >= levels.count * NearVoice.frame,
+      await judge.isUser(from: trimmed + last.start, in: audio, offset: trimmed) != true
+    else { return sound }
+    return Self.without([last], sound, [], 0) ?? sound
+  }
+
+  /// About as loud as somebody who has been told apart from the user lately.
+  private func isStranger(_ level: Float) -> Bool {
+    guard let stranger, let now = endpoint.lastVoice, now - stranger.at < NearVoice.memory else {
+      return false
+    }
+    return level < stranger.level + 4
+  }
+
+  /// A whole sentence that's much quieter than the last one, and in another voice.
+  private func isFurtherAway(_ level: Float, _ stretches: [VoiceJudge.Stretch]) async -> Bool {
+    guard let usual, level < usual.level - NearVoice.margin else { return false }
+    let canCompare = await judge?.canCompare(at: usual.level) ?? false
+    if canCompare, let judge,
+      let verdict = await judge.isSomebodyElse(
+        stretches.filter { $0.seconds >= 0.8 }, in: audio, offset: trimmed)
+    {
+      return verdict
+    }
+    if isStranger(level) { return true }
+    if canCompare { return false }
+    // Nobody can compare the voices. Only what's clearly across the room counts as that.
+    guard let now = endpoint.lastVoice, now - usual.at < NearVoice.memory else { return false }
+    return level < usual.level - NearVoice.far - 2
+  }
+
+  /// Takes out what's quieter than the near voice and somebody else.
+  private mutating func withoutFarther(
+    _ sound: [Float], _ levels: [Float], _ level: Float
+  ) async -> [Float] {
+    var others: Set<VoiceJudge.Stretch> = []
+    var isLast = false
+    let canCompare = await judge?.canCompare(at: level) ?? false
+    for run in NearVoice.quieter(levels, reference: level) {
+      let stretch = VoiceJudge.Stretch(
+        start: trimmed + run.start * NearVoice.frame, end: trimmed + run.end * NearVoice.frame)
+      let isFar = run.level < level - NearVoice.far && run.seconds >= 0.6
+      var verdict: Bool?
+      if canCompare, let judge {
+        verdict = await judge.isSomebodyElse(
+          VoiceJudge.pieces(of: stretch, isComplete: !run.isLast), in: audio, offset: trimmed,
+          isFar: isFar)
+      }
+      // The voices don't settle it. Across the room, or as loud as somebody who has been told apart already: then it's not the user. The
+      // end of a word right behind their others is theirs, however quiet.
+      if verdict == nil {
+        let mayBeWord = run.level > level - NearVoice.far && run.seconds < 0.5 && run.isBeside
+        verdict = isFar || !mayBeWord && isStranger(run.level)
+      }
+      if verdict == true {
+        others.insert(stretch)
+        if run.seconds >= 0.6, let now = endpoint.lastVoice { stranger = (run.level, now) }
+        if run.isLast {
+          isLast = true
+          let ago = Double(audio.count - run.start * NearVoice.frame) / AudioChunk.sampleRate
+          endpoint.takeBack(to: soundEnd + .seconds(-ago))
+        }
+      } else {
+        isLast = false
+      }
+    }
+    isOtherSpeaking = isLast
+    // One that has only become longer isn't new.
+    let isNew = others.contains { one in
+      !farther.contains { $0.start < one.end && one.start < $0.end }
+    }
+    if isNew {
+      if !words.text.isEmpty { trace.note(.lost(.furtherAway, seconds: 0, words: words.text)) }
+      // Their words may already count as certain. They go.
       words = WordCommitment()
     }
-    leftOut = others
-    return Self.without(others, sound, stretches, trimmed)
+    farther = others
+    guard !others.isEmpty else { return sound }
+    trace.note(.silenced(.furtherAway, seconds: others.reduce(0) { $0 + $1.seconds }))
+    return Self.without(others, sound, [], trimmed) ?? sound
+  }
+
+  private func isOtherSpeaking(in frame: AudioChunk) async -> Bool {
+    if isOtherSpeaking {
+      // Until the near voice is back.
+      guard let near else { return true }
+      return NearVoice.level(ofPower: frame.rms * frame.rms) < near - NearVoice.margin
+    }
+    return await judge?.isOtherSpeaking ?? false
   }
 
   private static func without(
@@ -415,36 +683,27 @@ private struct ParakeetSession {
     return result
   }
 
-  private var expectedLevel: Float? {
-    guard nearOnly, !isNoisy(), let usual, let now = endpoint.lastVoice,
-      now - usual.at < NearVoice.memory
-    else {
-      return nil
-    }
-    return usual.level
-  }
-
-  /// How loud a sound has to be to count, when others are talking further away.
+  /// How loud a sound has to be to begin a sentence. Only when nobody can compare voices, and then only what's across the room is too quiet.
   private func minimum(at time: MonotonicTime) -> Float {
-    guard nearOnly, !isNoisy() else { return 0 }
-    var level = near.map { $0 - NearVoice.margin }
-    if level == nil, let usual, time - usual.at < NearVoice.memory {
-      level = usual.level - NearVoice.change
-    }
-    return level.map { pow(10, $0 / 20) } ?? 0
+    guard looksCloser, near == nil, owner == nil, let usual, time - usual.at < NearVoice.memory
+    else { return 0 }
+    return pow(10, (usual.level - NearVoice.far - 2) / 20)
   }
 
-  mutating func flush() async throws {
+  mutating func flush(isDictating: Bool = false) async throws {
     guard let last = endpoint.lastVoice, endpoint.started != nil else { return }
-    if !confirmed { try await classify() }
+    while !confirmed, !pending.isEmpty { try await classify(at: last) }
     if confirmed {
-      if decodedEnd != last { try await decode(isPause: true) }
+      if decodedEnd != last || isDictating {
+        try await decode(isPause: true, isDictating: isDictating, isEnd: true)
+      }
       if let judge {
         // Mostly it has long been decided: the pause before this was longer.
         await judge.finish(within: .milliseconds(200))
-        if await judge.others(in: audio, offset: trimmed) != leftOut {
-          await judge.finish(within: .milliseconds(200))
-          try await decode(isPause: true)
+        let before = (leftOut, farther)
+        if await judge.hasNews {
+          try await decode(isPause: true, isEnd: true)
+          if before != (leftOut, farther) { await judge.finish(within: .milliseconds(200)) }
         }
       }
       output.yield(.speechEnded(at: last))
@@ -452,7 +711,7 @@ private struct ParakeetSession {
         .transcript(
           .init(
             utterance: id, stableText: join(prefix, words.final),
-            isFinal: true, speechEndedAt: last)))
+            isFinal: true, at: now, speechEndedAt: last, leavesOut: leavesOut)))
     }
     let isOther = await judge?.isOtherSpeaking ?? false
     reset(followsOther: isOther)
@@ -464,12 +723,17 @@ private struct ParakeetSession {
 
   private mutating func reset(followsOther: Bool = false) {
     let previous = id
+    let (othersAt, room) = (othersAt, room)
     var usual = usual
+    let stranger = stranger
     if let near, let last = endpoint.lastVoice, !words.final.isEmpty { usual = (near, last) }
     self = ParakeetSession(
-      models: models, output: output, nearOnly: nearOnly, owner: owner, followsOther: followsOther,
-      isNoisy: isNoisy)
+      models: models, output: output, nearOnly: nearOnly, owner: owner, nearest: nearest,
+      followsOther: followsOther, isNoisy: isNoisy, sense: sense, isCommand: isCommand,
+      tuning: tuning)
     id = previous
     self.usual = usual
+    self.stranger = stranger
+    (self.othersAt, self.room) = (othersAt, room)
   }
 }

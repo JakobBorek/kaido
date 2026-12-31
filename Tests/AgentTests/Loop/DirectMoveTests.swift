@@ -297,6 +297,8 @@ import WingsuitMocks
     ("Ich konnte Brazilian Funk nicht abspielen.", true), ("Playing Brazilian funk.", false),
     ("There are no unread mails.", false), ("It's not raining tomorrow.", false),
     ("Done, and I didn't change anything else.", false),
+    ("88% is left, it resets on Friday. I can't tell which other plan you mean.", false),
+    ("I can't see it here. The page has 3 tabs.", true),
   ])
   func anExcuseIsToldFromAnAnswer(said: String, isExcuse: Bool) {
     #expect(Wording.givesUp(said) == isExcuse)

@@ -54,6 +54,23 @@ enum BarGallery {
       state.isListening = true
       state.isMuted = true
     },
+    bar("bar-steps") { state in
+      let item = task("Look up my usage", .acting, status: "Reading the page", step: 4)
+      state.isListening = true
+      state.tasks = [item]
+      for (index, words) in ["Opening Claude", "Clicking Settings", "Clicking Usage"].enumerated() {
+        var record = ActionRecord(
+          id: "\(index)", toolName: "ax_press", summary: words, startedAt: .now())
+        record.outcome = .succeeded
+        state.apply(.actionFinished(item.id, record))
+      }
+    },
+    bar("bar-dictating-place") { state in
+      state.isListening = true
+      state.isDictating = true
+      state.dictationPlace = "the prompt box"
+      state.dictated = "Make the button blue and move it"
+    },
     bar("bar-recording") { state in
       state.isRecording = true
       state.tasks = [task("Sort the photos", .acting, status: "Moving photos", step: 12)]

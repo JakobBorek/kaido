@@ -108,6 +108,14 @@ enum Desktops {
     String(name.unicodeScalars.filter { $0.properties.generalCategory != .format })
   }
 
+  /// Puts a window of this app on a desktop that isn't shown. macOS allows it for one's own.
+  static func move(_ window: CGWindowID, to space: UInt64) {
+    guard let connection else { return }
+    SystemLibrary.skyLight.function(
+      "CGSMoveWindowsToManagedSpace", as: (@convention(c) (Int32, CFArray, UInt64) -> Void).self)?(
+        connection, [NSNumber(value: window)] as CFArray, space)
+  }
+
   // MARK: The shortcuts for moving between them
 
   /// The numbers macOS has for its own shortcuts.

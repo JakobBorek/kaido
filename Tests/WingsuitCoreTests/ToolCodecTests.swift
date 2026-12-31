@@ -101,6 +101,7 @@ struct ToolCodecTests {
     .direct(.plan(PlanRequest(.show, start: PlanTime(written: "2026-12-28")))),
     .direct(.plan(PlanRequest(.change, id: "r3", isDone: true))),
     .direct(.plan(PlanRequest(.remove, title: "Dentist"))),
+    .direct(.look(LookRequest("Claude"))), .direct(.look(LookRequest())),
     .changeVolume(.to(40)), .changeVolume(.by(-10)), .changeVolume(.muted(true)),
     .switchDisplay(index: 1), .taskDone(summary: "Done"),
     .findFiles(FileQuery(text: "invoice", kind: .pdf, withinDays: 7, folder: "Downloads")),

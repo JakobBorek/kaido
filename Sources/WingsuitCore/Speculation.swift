@@ -129,6 +129,21 @@ public enum InstantCommand: Sendable, Hashable {
 
   /// Arbitrary keys and text can have consequences even when no review was declared. And after "volume up" there
   /// may still come "to forty percent".
+  /// Complete the moment it's said, and nothing is lost if they go on after all. "Close all apps" isn't: "except Safari" may follow.
+  public var isQuick: Bool {
+    switch self {
+    case .quitApp, .quitAll, .type, .find, .press, .sketch: false
+    case .direct(.change(let change, _, _)):
+      [
+        .darkMode, .nightShift, .trueTone, .brightness, .keyboardLight, .wifi, .bluetooth,
+        .stayAwake, .hideDock, .stageManager, .missionControl, .showDesktop, .appWindows,
+        .screenSaver,
+      ].contains(change)
+    case .direct: false
+    default: true
+    }
+  }
+
   package var requiresFinalSpeech: Bool {
     switch self {
     case .press, .type, .find, .quitApp, .quitAll, .volumeUp, .volumeDown, .setVolume,

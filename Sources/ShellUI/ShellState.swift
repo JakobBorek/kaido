@@ -48,10 +48,21 @@ public final class ShellState {
   public var draft = ""
   public var isListening = false
   public var isMuted = false
+  /// "Kaido, mute" is being said.
+  public var mayMute = false
+  /// What the microphone looks like.
+  public var showsMuted: Bool { isMuted || mayMute }
   /// What's said is written into the app in front instead of starting a task.
   public var isDictating = false
   /// The end of what was dictated so far. It's written down when the user says so.
   public var dictated = ""
+  /// Where it will be written, if they've said that, and whether the cursor is there by now.
+  public var dictationPlace: String?
+  public var isPlaceReady = false
+  /// The model is making a better text of it.
+  public var isPolishing = false
+  /// Somebody else is talking in the room and isn't written down.
+  public var leavesOthersOut = false
   /// Microphone level, 0 to 1.
   public var micLevel: Float = 0
   /// How high the voice is, 0 to 1. Keeps the last tone while there's none.
@@ -60,6 +71,10 @@ public final class ShellState {
   public var transcript: TranscriptUpdate?
   /// The same, but calm enough to read along.
   var steadyWords = SteadyWords()
+  /// The steps of the last task, so the user sees what it has understood and done.
+  public private(set) var steps: [Step] = []
+  private var stepsTask: TaskID?
+  public func steps(of task: TaskID) -> [Step] { stepsTask == task ? steps : [] }
   /// What the box shows of it at this moment.
   public var liveText: String { steadyWords.text }
   /// The last whole sentence that was heard, to click on and correct.
@@ -148,8 +163,16 @@ public final class ShellState {
   public var statusLine: String {
     if isRecording { return "Watching you. Say “done” at the end" }
     if isDictating {
-      return isMuted
-        ? "Muted. ⌥M goes on" : "Take your time. Say “\(AppIdentity.name), stop dictating”"
+      if isPolishing { return "Polishing your text" }
+      if isMuted { return "Muted. ⌥M goes on" }
+      if let place = dictationPlace, !isPlaceReady { return "Keep talking, I’m opening \(place)" }
+      if leavesOthersOut {
+        return "I only write what you say. “\(AppIdentity.name), stop dictating” ends it"
+      }
+      if let place = dictationPlace {
+        return "Goes into \(place). Say “\(AppIdentity.name), stop dictating”"
+      }
+      return "Take your time. Say “\(AppIdentity.name), stop dictating”"
     }
     guard let task = focusedTask, !(task.state.isTerminal && task.id == readTaskID) else {
       guard isListening, !isMuted else { return "" }
@@ -164,7 +187,7 @@ public final class ShellState {
     case .needsReview:
       return isListening && !isMuted ? "Say “approve” or “cancel”" : "Waiting for your approval"
     case .finished(let summary): return summary
-    case .stopped: return "Stopped"
+    case .stopped: return "Stopped. Say “go on” to pick it up again"
     case .failed(let message): return message
     }
   }
@@ -233,11 +256,39 @@ public final class ShellState {
     case .budgetNotice(let notice): budgetNotice = notice
     case .voice(let event): apply(event)
     case .problem(_, let message): problem = message
-    case .turnStarted, .turnFinished, .actionStarted, .actionFinished, .batchAborted, .paused,
+    case .actionFinished(let id, let action): noteStep(id, action)
+    case .turnStarted, .turnFinished, .actionStarted, .batchAborted, .paused,
       .injectionSuspected, .speculation, .instantCommand,
-      .quitRequested, .hideRequested, .dictationRequested:
+      .quitRequested, .hideRequested, .muteRequested, .pageRequested, .dictationRequested:
       break
+    case .muteExpected(let isExpected): mayMute = isExpected
     }
+  }
+
+  /// What has been done in the task that's under way, newest last.
+  public struct Step: Identifiable, Equatable, Sendable {
+    public var id: String
+    public var text: String
+    public var isDone: Bool
+  }
+
+  /// Looking and waiting isn't something that was done. Neither is what it says, which stands there anyway.
+  private static let noSteps: Set = [
+    "task_done", "say", "ask_user", "request_review", "screenshot", "zoom", "wait",
+    "cursor_position", "mouse_move",
+  ]
+
+  private func noteStep(_ id: TaskID, _ action: ActionRecord) {
+    guard !action.summary.isEmpty, !Self.noSteps.contains(action.toolName),
+      action.outcome != .notExecuted
+    else { return }
+    if stepsTask != id { (steps, stepsTask) = ([], id) }
+    // Ten clicks on the same thing are one line.
+    if steps.last?.text == action.summary { steps.removeLast() }
+    steps.append(
+      Step(
+        id: "\(id)-\(action.id)", text: action.summary, isDone: action.outcome == .succeeded))
+    if steps.count > 20 { steps.removeFirst() }
   }
 
   /// Something new from the user, spoken or typed.
@@ -261,7 +312,7 @@ public final class ShellState {
         transcript = nil
       }
     case .muted(let isMuted):
-      self.isMuted = isMuted
+      (self.isMuted, mayMute) = (isMuted, false)
       if isMuted { micLevel = 0 }
     case .level(let level): micLevel = isMuted ? 0 : level
     case .pitch(let pitch): micPitch = pitch

@@ -109,15 +109,19 @@ enum SearchRoute: Hashable, Sendable {
     var allowed = CharacterSet.alphanumerics
     allowed.insert(charactersIn: "-._~")
     guard let text = words.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+    let language = language ?? Locale.current.language.languageCode?.identifier ?? "en"
+    return URL(
+      string: template.replacing("@", with: shopEnding(in: region)).replacing("#", with: language)
+        .replacing("%", with: text))
+  }
+
+  /// How a shop's address ends where the user lives.
+  static func shopEnding(in region: String? = nil) -> String {
     let shops = [
       "DE": "de", "AT": "de", "GB": "co.uk", "FR": "fr", "IT": "it", "ES": "es", "NL": "nl",
       "PL": "pl", "CA": "ca", "JP": "co.jp", "BR": "com.br", "AU": "com.au", "IN": "in", "SE": "se",
     ]
-    let region = region ?? Locale.current.region?.identifier ?? "US"
-    let language = language ?? Locale.current.language.languageCode?.identifier ?? "en"
-    return URL(
-      string: template.replacing("@", with: shops[region] ?? "com").replacing("#", with: language)
-        .replacing("%", with: text))
+    return shops[region ?? Locale.current.region?.identifier ?? "US"] ?? "com"
   }
 
   // MARK: Apps

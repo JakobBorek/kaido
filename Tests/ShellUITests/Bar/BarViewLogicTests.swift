@@ -40,7 +40,7 @@ struct TranscriptRevealTests {
     #expect(
       reveal.opacity(of: 0, at: 10.05, quiet: 0.6) > reveal.opacity(of: 1, at: 10.05, quiet: 0.6))
     #expect(reveal.opacity(of: 1, at: reveal.settledAt, quiet: 0.6) == 0.6)
-    #expect(reveal.settledAt < 10.32)
+    #expect(reveal.settledAt < 10.5)
   }
 
   @Test func wordsAlreadyShownDoNotFadeAgain() {
@@ -66,10 +66,10 @@ struct TranscriptRevealTests {
     reveal.update(to: update("", "open safari"), at: 10)
     reveal.update(to: update("open", "safari"), at: 11)
     #expect(reveal.opacity(of: 0, at: 11, quiet: 0.6) == 0.6)
-    #expect(reveal.opacity(of: 0, at: 11.2, quiet: 0.6) == 1)
-    #expect(reveal.opacity(of: 1, at: 11.2, quiet: 0.6) == 0.6)
+    #expect(reveal.opacity(of: 0, at: 11.4, quiet: 0.6) == 1)
+    #expect(reveal.opacity(of: 1, at: 11.4, quiet: 0.6) == 0.6)
     reveal.update(to: update("open safari", isFinal: true), at: 12)
-    #expect(reveal.opacity(of: 1, at: 12.2, quiet: 0.6) == 1)
+    #expect(reveal.opacity(of: 1, at: 12.4, quiet: 0.6) == 1)
   }
 
   @Test func theNextUtteranceStartsAfresh() {

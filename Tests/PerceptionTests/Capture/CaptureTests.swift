@@ -121,7 +121,7 @@ struct DisplayTests {
   @Test func theMainDisplayIsZeroAndTheRestGoLeftToRight() {
     var shuffled = [layouts[1], layouts[3], layouts[2], layouts[0]]
     shuffled[3].isMain = true
-    let numbered = DisplayManager.numbered(shuffled)
+    let numbered = DisplayInfo.numbered(shuffled)
     #expect(numbered.map(\.id) == [1, 3, 4, 2] && numbered.map(\.index) == [0, 1, 2, 3])
   }
 

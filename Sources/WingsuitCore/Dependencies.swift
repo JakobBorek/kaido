@@ -40,6 +40,9 @@ public struct AgentDependencies: Sendable {
   public var moves: any DirectMoving = NoDirectMoves()
   public var coding: any CodingLeading = NoCoding()
   public var countdowns: any CountdownKeeping = NoCountdowns()
+  public var internet: any InternetWatching = AlwaysOnline()
+  /// Where the user's own mouse is, and what's there.
+  public var pointer: any PointerReading = NoPointer()
   /// Nil when there's no way to the user's phone.
   public var phone: (any PhoneTalking)?
 

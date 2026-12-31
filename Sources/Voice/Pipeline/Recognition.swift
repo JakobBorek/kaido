@@ -47,10 +47,22 @@ struct Endpoint {
   private(set) var started: MonotonicTime?
   private(set) var lastVoice: MonotonicTime?
 
-  /// `minimum` is how loud it has to be to count, when others are talking further away.
-  mutating func feed(_ chunk: AudioChunk, speech: Bool? = nil, minimum: Float = 0) {
+  /// The end of the last sound that's much quieter than the near voice. It only counts once it has turned out to be a voice, or
+  /// typing would keep the sentence open.
+  private var soft: MonotonicTime?
+
+  /// `near` is how loud the user is, in decibels. `minimum` is how loud it has to be to begin.
+  mutating func feed(
+    _ chunk: AudioChunk, speech: Bool? = nil, near: Float? = nil, minimum: Float = 0
+  ) {
     let level = chunk.rms
     let active = speech ?? (level > max(0.003, minimum, floor * (started == nil ? 3.5 : 2)))
+    if active, started != nil, let near,
+      NearVoice.level(ofPower: level * level) < near - NearVoice.margin
+    {
+      soft = chunk.end
+      return
+    }
     if active {
       onset += chunk.samples.count
       if started == nil, onset >= 320 {
@@ -63,18 +75,37 @@ struct Endpoint {
     }
   }
 
+  /// The quiet sound was somebody speaking softly.
+  mutating func softWasVoice() {
+    guard let soft, let last = lastVoice, soft > last else { return }
+    lastVoice = soft
+  }
+
+  /// What came after that turned out to be somebody else, so the user has been silent since then.
+  mutating func takeBack(to time: MonotonicTime) {
+    soft = nil
+    if let last = lastVoice, last > time { lastVoice = time }
+  }
+
+  /// What came before turned out to be nobody.
+  mutating func moveStart(to time: MonotonicTime) {
+    if let started { self.started = max(started, time) }
+  }
+
   /// Ready for the next sentence, with the noise of the room as it is.
-  mutating func rest() { (started, lastVoice, onset) = (nil, nil, 0) }
+  mutating func rest() { (started, lastVoice, onset, soft) = (nil, nil, 0, nil) }
 
   /// Whether the user has said what they wanted to say. Text is recognized at once either way. This
   /// only decides when Wingsuit may start.
   func isComplete(
-    at now: MonotonicTime, text: String, trailsOff: Bool = false, isDictating: Bool = false
+    at now: MonotonicTime, text: String, trailsOff: Bool = false, isDictating: Bool = false,
+    turn: Float? = nil, isCommand: Bool = false
   ) -> Bool {
     guard started != nil, let lastVoice else { return false }
     let patience =
       isDictating
-      ? Self.dictationPatience(after: text) : Self.patience(after: text, trailsOff: trailsOff)
+      ? Self.dictationPatience(after: text)
+      : Self.patience(after: text, trailsOff: trailsOff, turn: turn, isCommand: isCommand)
     return now - lastVoice >= patience
   }
 
@@ -85,6 +116,47 @@ struct Endpoint {
       ? .milliseconds(Dictation.isSending(text) ? 250 : 450) : .milliseconds(2000)
   }
 
+  /// Why the wait is as long as it is, for whoever wants to know why a sentence ended.
+  static func reason(for text: String, isDictating: Bool = false) -> String {
+    if isDictating { return "dictation" }
+    let count = words(in: text).count
+    let patience = patience(after: text)
+    return switch patience {
+    case .milliseconds(250), .milliseconds(300), .milliseconds(350): "said at once"
+    case .milliseconds(650): "a question"
+    case .milliseconds(850): "a full stop"
+    case .milliseconds(700): "short and finished"
+    case .milliseconds(2500): "the last word calls for more"
+    case .milliseconds(2000): "a skill is explained"
+    default: count < 3 ? "a word or two" : "no full stop"
+    }
+  }
+
+  /// Below that the melody says that more is coming.
+  static let unfinished: Float = 0.3
+  /// Below that it can't tell.
+  static let unsure: Float = 0.7
+
+  /// What the words say and how the voice ended, together. `turn` is how sure the melody is that they're through; nil when nobody has listened
+  /// to it. Clearly in the middle of a thought, a full stop means nothing. It never makes the wait shorter.
+  ///
+  /// `isCommand`: it's all there is to a quick command that does no harm, such as "open Safari" or "next song". Nobody waits for more, and if
+  /// more comes after all, it's heard as part of the same instruction.
+  static func patience(
+    after text: String, trailsOff: Bool = false, turn: Float?, isCommand: Bool = false
+  ) -> Duration {
+    let words = patience(after: text, trailsOff: trailsOff)
+    guard words > .milliseconds(350) else { return words }
+    if isCommand, (turn ?? 1) >= unfinished { return .milliseconds(300) }
+    guard let turn else { return words }
+    // The recognizer hears a question by its words. Nobody pauses to think behind the question mark.
+    if text.hasSuffix("?"), words <= .milliseconds(1200) {
+      return turn < unsure ? .milliseconds(1200) : words
+    }
+    if turn < unfinished { return max(words, .milliseconds(2000)) }
+    return turn < unsure ? max(words, .milliseconds(1500)) : words
+  }
+
   /// How long to wait for more. People stop to think in the middle of a sentence, and being cut off is
   /// worse than waiting a second: the first version waited 0.2 s, and its user complained at once.
   static func patience(after text: String, trailsOff: Bool = false) -> Duration {
@@ -92,6 +164,7 @@ struct Endpoint {
     if !words.isEmpty, words.allSatisfy(emergencies.contains) { return .milliseconds(350) }
     // There's nothing to add to "quit Kaido".
     if QuitWish.isMeant(by: text) { return .milliseconds(300) }
+    if MuteWish.isMeant(by: text) { return .milliseconds(300) }
     // Nor to "click send".
     if Dictation.isSending(text) { return .milliseconds(250) }
     if trailsOff || Self.trailsOff(text) { return .milliseconds(2500) }
@@ -122,7 +195,7 @@ struct Endpoint {
   .union(AppIdentity.spokenNames)
 
   /// How long a pause has to be before the model may start thinking about a sentence.
-  static let thinkingPause = Duration.milliseconds(300)
+  static let thinkingPause = Duration.milliseconds(200)
 
   /// Whether the pause comes after a whole sentence, so it's worth thinking ahead.
   static func isLikelyOver(_ text: String) -> Bool {

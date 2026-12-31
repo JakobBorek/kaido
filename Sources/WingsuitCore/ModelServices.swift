@@ -7,10 +7,18 @@ public struct ModelService: Sendable, Hashable, Identifiable {
   public var baseURL: URL
   public var keyPage: URL
   public var pricePage: URL
+  /// What's special about the key, for the list.
+  public var offer: String?
+  /// What somebody should know before they use it.
+  public var note: String?
 
-  private init(_ id: String, _ name: String, _ base: String, _ keys: String, _ prices: String) {
+  private init(
+    _ id: String, _ name: String, _ base: String, _ keys: String, _ prices: String,
+    offer: String? = nil, note: String? = nil
+  ) {
     self.id = id
     self.name = name
+    (self.offer, self.note) = (offer, note)
     baseURL = URL(string: base)!
     keyPage = URL(string: keys)!
     pricePage = URL(string: prices)!
@@ -22,7 +30,12 @@ public struct ModelService: Sendable, Hashable, Identifiable {
       "https://openai.com/api/pricing/"),
     ModelService(
       "google", "Google", "https://generativelanguage.googleapis.com/v1beta/openai",
-      "https://aistudio.google.com/apikey", "https://ai.google.dev/gemini-api/docs/pricing"),
+      "https://aistudio.google.com/apikey", "https://ai.google.dev/gemini-api/docs/pricing",
+      offer:
+        "Gemini. The key comes with your Google account, and quick models are free up to a limit",
+      note:
+        "Without billing, Google’s quick models cost nothing up to a daily limit, and Google may use what’s sent to improve its products. Google doesn’t let other apps sign in with a Gemini plan."
+    ),
     ModelService(
       "openrouter", "OpenRouter", "https://openrouter.ai/api/v1",
       "https://openrouter.ai/settings/keys", "https://openrouter.ai/models"),

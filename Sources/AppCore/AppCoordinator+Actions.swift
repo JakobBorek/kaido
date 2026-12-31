@@ -74,7 +74,7 @@ extension AppCoordinator {
       return
     }
     if demonstrationCommand(text) { return }
-    if let words = Dictation.start(text) { return beginDictation(with: words) }
+    if let opening = Dictation.opening(text) { return beginDictation(opening) }
     guard dependencies.safety.containsSecret(text) == nil else {
       state.problem =
         "This looks like private information. Enter it yourself in the destination app."

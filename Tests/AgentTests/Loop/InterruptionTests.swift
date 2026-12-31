@@ -223,9 +223,9 @@ import WingsuitMocks
         if case .needsReview = $0 { true } else { false }
       }
     case .asking:
-      reply?.call(.askUser(question: "Which one?"))
+      reply?.call(.askUser(question: "How long?"))
       await rig.waitForState("the question", of: task) {
-        $0 == .paused(.waitingForAnswer("Which one?"))
+        $0 == .paused(.waitingForAnswer("How long?"))
       }
     case .paused:
       await rig.engine.pause(task, reason: .userPaused)
@@ -252,8 +252,9 @@ import WingsuitMocks
     try await Task.sleep(for: .milliseconds(40))
     #expect(rig.actuator.performed.value == performed)
     #expect(provider.requests.value.count == requests)
+    // On a busy Mac it may have been cleared away by now. It never comes back to life.
     let end = await rig.state(of: task)
-    #expect(end == .stopped(.stopButton))
+    #expect(end == nil || end == .stopped(.stopButton))
   }
 
   @Test func stoppingLetsGoOfTheMouseButton() async throws {

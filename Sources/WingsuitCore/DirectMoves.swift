@@ -19,6 +19,20 @@ public enum DirectMove: Sendable, Hashable {
   case files(FileJob)
   /// Calendar, reminders and timers.
   case plan(PlanRequest)
+  /// A window or a display that isn't in the picture. Nothing moves for it.
+  case look(LookRequest)
+}
+
+/// Which window or display to look at.
+public struct LookRequest: Sendable, Hashable {
+  /// An app, the title of a window, or "display 1". Nil lists every window there is.
+  public var name: String?
+  /// Exactly this window, whatever it's called by now.
+  public var window: UInt32?
+
+  public init(_ name: String? = nil, window: UInt32? = nil) {
+    (self.name, self.window) = (name, window)
+  }
 }
 
 public enum PlaceKind: String, Sendable, Hashable, Codable, CaseIterable {
@@ -221,11 +235,26 @@ public struct DirectMoveResult: Sendable, Hashable {
   public var data: String?
   /// What was found in a sentence, for when no model is there to put it into words.
   public var answer: String?
+  /// What a window looks like that isn't on the screen.
+  public var picture: EncodedImage?
+  /// That window, with whatever can be pressed in it from here.
+  public var window: SeenWindow?
+
+  public struct SeenWindow: Sendable, Hashable {
+    public var id: UInt32
+    public var controls: AXSnapshot?
+
+    public init(id: UInt32, controls: AXSnapshot? = nil) {
+      (self.id, self.controls) = (id, controls)
+    }
+  }
 
   public init(
-    _ said: String, isOnlyAStep: Bool = false, data: String? = nil, answer: String? = nil
+    _ said: String, isOnlyAStep: Bool = false, data: String? = nil, answer: String? = nil,
+    picture: EncodedImage? = nil, window: SeenWindow? = nil
   ) {
     (self.said, self.isOnlyAStep, self.data, self.answer) = (said, isOnlyAStep, data, answer)
+    (self.picture, self.window) = (picture, window)
   }
 }
 
@@ -237,9 +266,25 @@ public struct Elsewhere: Sendable, Hashable {
     /// Which desktop it's on, counted from 1. Nil when it's in full screen or minimized.
     public var desktop: Int?
     public var isMinimized: Bool
+    /// On this desktop, but others are in front of it.
+    public var isBehind: Bool
+    /// Another display shows it. The number is the one for `switch_display`.
+    public var display: Int?
 
-    public init(app: String, title: String, desktop: Int? = nil, isMinimized: Bool = false) {
+    public init(
+      app: String, title: String, desktop: Int? = nil, isMinimized: Bool = false,
+      isBehind: Bool = false, display: Int? = nil
+    ) {
       (self.app, self.title, self.desktop, self.isMinimized) = (app, title, desktop, isMinimized)
+      (self.isBehind, self.display) = (isBehind, display)
+    }
+
+    /// Where it is, in a word or two.
+    public var place: String {
+      if isMinimized { return "minimized" }
+      if let display { return "display \(display)" }
+      if isBehind { return "behind others" }
+      return desktop.map { "desktop \($0)" } ?? "full screen"
     }
   }
 
@@ -262,13 +307,11 @@ public struct Elsewhere: Sendable, Hashable {
     }
     var seen: Set<String> = []
     let places = windows.compactMap { window -> String? in
-      let place =
-        window.isMinimized ? "minimized" : window.desktop.map { "desktop \($0)" } ?? "full screen"
-      let words = "\(window.app) (\(place))"
+      let words = "\(window.app) (\(window.place))"
       return seen.insert(words).inserted ? words : nil
     }
     if !places.isEmpty {
-      parts.append("open elsewhere: " + places.prefix(12).joined(separator: ", "))
+      parts.append("open elsewhere: " + places.prefix(14).joined(separator: ", "))
     }
     return parts.isEmpty ? nil : parts.joined(separator: "; ")
   }
@@ -288,10 +331,17 @@ public protocol DirectMoving: Sendable {
 
   /// Somebody has started to speak: whatever takes a moment to look up is looked up now.
   func prepare() async
+
+  /// The app a move will bring up, by its bundle ID, so it can come up before the sentence is over. Nil when it needs none.
+  func app(for move: DirectMove) -> String?
+  /// The websites that open by their name, in lower case.
+  var websites: [String] { get }
 }
 
 extension DirectMoving {
   public func prepare() async {}
+  public func app(for move: DirectMove) -> String? { nil }
+  public var websites: [String] { [] }
   public func describe(_ move: DirectMove) async -> String? { nil }
 }
 

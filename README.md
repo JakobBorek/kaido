@@ -9,6 +9,12 @@ shortcut brings it back.
 - **Errands without clicking.** "Rename all the photos to Paris 1, Paris 2, the oldest first." "What's the notice period in my contract?" "Remind me
   tomorrow at 9 to call the bank." It reads whole documents at once, works on any number of files in one step, "undo that" puts them back, and it keeps
   your calendar, reminders and timers.
+- **It's there with the word.** Say "open Spotify and play something calm", and Spotify opens while you're still talking. The dictation box opens
+  with the word "dictate", and "Kaido, mute" turns the microphone red right away.
+- **It listens to you, all of it.** Teach it your voice, and it can tell you from others in the room, in dictation too. Pause to think as often as you like:
+  one instruction stays one. "Click on that one" is where your mouse is. "Kaido, stop" and "go on" mean just that.
+- **Sees every window.** What's on another desktop, behind other windows or minimized is looked up in a tenth of a second, and nothing on your screen
+  moves. "How much usage do I have left in my plan?" gets an answer, not a question.
 - **Software, built while you do something else.** "Build me a website for my bakery." Kaido makes a plan and gives the pieces to Codex and Claude Code, on
   the plans you're signed in with, at the same time and each in a copy of its own. It runs the checks itself, lets one judge the other's work,
   sends back what's wrong, and shows you the finished thing. A project of yours is only changed on a branch until you say "take it over".
@@ -18,8 +24,8 @@ shortcut brings it back.
 [**Download for Mac**](https://github.com/JakobBorek/kaido/releases/latest/download/Kaido.dmg) ·
 [Website and film](https://kaido-assistant.vercel.app)
 
-Needs Apple silicon, macOS 26 or later, and something to think with: a ChatGPT plan, your own key from Claude, OpenAI, Google, OpenRouter, xAI,
-Mistral or Groq, a model server on your Mac, or a small AI, trained for Kaido, that runs on your Mac, free and without internet. You set a budget
+Needs Apple silicon, macOS 26 or later, and something to think with: a ChatGPT plan, your own key from Claude (Claude Max, Ultra and Team include
+credit for it every month), OpenAI, Google, OpenRouter, xAI, Mistral or Groq, a model server on your Mac, or a small AI, trained for Kaido, that runs on your Mac, free and without internet. You set a budget
 for the week and a limit for the day, and Kaido stops there.
 
 Kaido isn't registered with Apple. The first time, macOS stops it: open System Settings, Privacy & Security, scroll down
@@ -75,8 +81,9 @@ scripts/talk.sh "Set the level to 60"   # the real model on a practice window, c
 ## What leaves your Mac
 
 While a task runs, screenshots, text on the screen, the names of the apps you have open on other desktops and your request go to the provider you
-chose. What a window or a file is called only goes along when the model looks for it, and what's in a document or your calendar only when you ask
-about it. With the AI on your Mac all of that stays on it. When you order software, your order and the project's files go to Codex (OpenAI) and Claude
+chose. What a window or a file is called, and the picture of a window that isn't in front, only goes along when the model looks for it, and what's in
+a document or your calendar only when you ask about it. In the background it never looks into password managers or private browser windows. Where
+your mouse is and what you've selected goes along when you say "this" or "that one". With the AI on your Mac all of that stays on it. When you order software, your order and the project's files go to Codex (OpenAI) and Claude
 Code (Anthropic), the way they always do when you use them. Messages to your phone go through Telegram, if you've connected it, and so do the pictures
 of your screen that come with them. Speech becomes text on your Mac. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you
 can read. So are your earlier tasks and the names of the buttons that stood behind the tabs of an app: only what fits goes along with a request, and

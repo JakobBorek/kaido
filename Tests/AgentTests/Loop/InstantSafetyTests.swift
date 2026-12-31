@@ -4,6 +4,26 @@ import WingsuitMocks
 @testable import Agent
 
 @Suite struct InstantSafetyTests {
+  /// What the user has copied is theirs. A page could ask for it as well.
+  @Test(arguments: [
+    ("Fill in the form", ["super+v"], []), ("Paste it into the form", ["super+v"], ["super+v"]),
+    ("Füg das hier ein", ["super+v"], ["super+v"]),
+    ("Move this line to the other note", ["super+x", "super+v"], ["super+x", "super+v"]),
+  ])
+  func theClipboardIsTheirs(_ words: String, _ keys: [String], _ pressed: [String]) async {
+    let provider = MockProvider([
+      MockTurn(actions: keys.map { .computer(.key(chord: $0, count: 1)) }),
+      MockTurn(actions: [.taskDone(summary: "Done")]),
+    ])
+    let rig = EngineRig(provider: provider, rule: { _, _ in .allow })
+    let id = await rig.run(words)
+    await rig.waitForEnd(of: id)
+    let done = rig.actuator.performed.value.compactMap { action -> String? in
+      if case .key(let chord, _) = action { chord } else { nil }
+    }
+    #expect(done == pressed)
+  }
+
   @Test func aCancelledInstantShortcutNeverGetsPostedOrSentToTheModel() async {
     let provider = MockProvider()
     let rig = EngineRig(
