@@ -30,6 +30,25 @@ public protocol AudioSource: Sendable {
   func stop() async
 }
 
+/// Words the recognizer didn't know and wrote down the way they sound: "Maskinada" for "Mas Que Nada".
+public struct WordsByEar: Sendable, Hashable {
+  /// As they stand in the text.
+  public var heard: String
+  /// What it made of the same sound without the sentence around it.
+  public var again: [String]
+
+  public init(_ heard: String, again: [String] = []) {
+    (self.heard, self.again) = (heard, again)
+  }
+
+  /// For a model that knows more names than the recognizer.
+  public var description: String {
+    "“\(heard)”"
+      + (again.isEmpty
+        ? "" : " (by itself: " + again.map { "“\($0)”" }.joined(separator: ", ") + ")")
+  }
+}
+
 /// The text of one utterance so far.
 public struct TranscriptUpdate: Sendable, Hashable {
   /// Counts up with each stretch of speech between pauses.
@@ -46,6 +65,21 @@ public struct TranscriptUpdate: Sendable, Hashable {
   public var speechEndedAt: MonotonicTime?
   /// Somebody else was talking as well, and isn't in it.
   public var leavesOut = false
+  /// Whether it's the user, as far as their voice says.
+  public enum Speaker: Sendable, Hashable {
+    /// Nobody has taught the app a voice.
+    case unknown
+    case user
+    /// It sounds like them, though not beyond doubt: over a loud song one in seven sentences of theirs does.
+    case likely
+    /// There's too little of it to tell.
+    case unsure
+
+    public var isInDoubt: Bool { self == .likely || self == .unsure }
+  }
+  public var speaker = Speaker.unknown
+  /// What the recognizer has only written down by ear. Mostly names, and words of another language.
+  public var byEar: [WordsByEar] = []
 
   public init(
     utterance: Int, stableText: String, volatileText: String = "", isFinal: Bool = false,
@@ -89,6 +123,8 @@ public enum SpeechEvent: Sendable, Hashable {
   case speechStarted(at: MonotonicTime)
   case transcript(TranscriptUpdate)
   case speechEnded(at: MonotonicTime)
+  /// "Kaido, stop!" in a voice that didn't sound like the user's. Whoever shouts sounds like somebody else.
+  case stopOverheard
 }
 
 /// Streaming speech recognition on this Mac. Implemented in `Voice`, twice: Parakeet and Apple's.
@@ -127,6 +163,8 @@ public enum VoiceEvent: Sendable, Hashable {
   case speechStarted(at: MonotonicTime)
   case transcript(TranscriptUpdate)
   case speechEnded(at: MonotonicTime)
+  /// "Kaido, stop!" in a voice that didn't sound like the user's.
+  case stopOverheard
   case speaking(Bool)
   /// The user talked over a spoken reply, which has been stopped.
   case bargeIn

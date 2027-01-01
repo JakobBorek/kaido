@@ -52,6 +52,14 @@ struct VoicePane: View {
       }
     }
     if model.voice.isAvailable { OwnVoiceSection(model: model.voice, settings: settings) }
+    Section {
+      Toggle(isOn: settings.binding(\.checksNames)) {
+        Text("Look up names and foreign words")
+        Text(
+          "In a dictation, a sentence with a word \(AppIdentity.name) doesn’t know goes to your AI, which spells it: “Mas Que Nada” instead of “Maskinada”. Everything else you dictate stays on this Mac"
+        )
+      }
+    }
     VocabularySection(settings: settings)
     Section {
       PermissionRow(kind: .microphone, model: model.permissions)

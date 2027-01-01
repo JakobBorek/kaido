@@ -1,6 +1,26 @@
 {
   "releases": [
     {
+      "version": "1.9.1",
+      "build": 542,
+      "date": "2027-01-01",
+      "notes": [
+        "“Stop” works in the middle of other words and while others are talking. What you say behind it is done instead.",
+        "Teach it your voice in Settings, Voice: then it hears you over music without “Kaido” in front, and other people and videos stay out of what you say far better.",
+        "People talking in the background no longer interrupt what it’s doing.",
+        "Creators, songs and names are searched for. No more “What do you mean by that?”",
+        "“Play Bésame mucho” finds the song, whatever language the title is in.",
+        "For dictation there’s a new switch in Settings, Voice: “Look up names and foreign words”. Sentences with a word it doesn’t know then go to your AI. Without it, what you dictate stays on your Mac.",
+        "“No, I meant …” puts the last thing right instead of beginning something new.",
+        "It says so when your internet is slow, and it knows every browser."
+      ],
+      "url": "https://github.com/JakobBorek/kaido/releases/download/v1.9.1/Kaido-1.9.1.zip",
+      "size": 72172968,
+      "sha256": "6e534cd826817344a6b5e45084f36a274cdc48c8ec69a638bb6dd7e1cfcd35ee",
+      "minimumSystem": "26.0",
+      "dmgSize": 66340184
+    },
+    {
       "version": "1.9.0",
       "build": 538,
       "date": "2026-12-31",

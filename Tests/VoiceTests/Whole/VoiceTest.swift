@@ -16,6 +16,7 @@ struct VoiceTest {
     await Spoken.sense.prepare()
     engine.hearsOnlyNearVoice = !Spoken.off.contains("near")
     engine.tuning = Spoken.tuning
+    if Spoken.setting("MUSIC") == "1" { engine.listenThroughMusic(when: { true }) }
     HearingTrace.shared.isOn = Spoken.setting("TRACE") == "1"
     // Without the file, or with it switched off, voices aren't compared.
     let own = OwnVoice()
@@ -28,6 +29,8 @@ struct VoiceTest {
       // As if they had read their sentences in Settings. Never from the recording that's being tested.
       if Spoken.setting("TAUGHT") == "1", spoken.isOwn {
         engine.ownVoice = (own, try await Spoken.taught(own, without: spoken.sources))
+      } else if Spoken.setting("TAUGHT") == "1", let voice = spoken.voice {
+        engine.ownVoice = (own, try await Spoken.taught(own, voice))
       } else if !Spoken.off.contains("voices"), await own.isInstalled {
         engine.ownVoice = (own, nil)
       }
@@ -64,6 +67,7 @@ struct VoiceTest {
       let at =
         switch event {
         case .speechStarted(let time), .speechEnded(let time): time
+        case .stopOverheard: MonotonicTime.now()
         case .transcript(let update): update.at
         }
       events.append(((at - start).seconds, event))
@@ -97,6 +101,8 @@ struct Spoken: Sendable {
   var isOwn = false
   /// The recordings it's made of.
   var sources: Set<String> = []
+  /// Which computer voice it is.
+  var voice: String?
 
   static func setting(_ name: String) -> String? {
     ProcessInfo.processInfo.environment["WINGSUIT_VOICE_" + name]
@@ -181,9 +187,15 @@ struct Spoken: Sendable {
     let kind = Kind(rawValue: line[4]) ?? .command
     // Whoever dictates presses the shortcut right behind the last word.
     sound += silence(kind == .dictation ? 0.15 : 3.4)
-    return Spoken(
+    let spoken = Spoken(
       name: name, kind: kind, text: text,
-      samples: withNoise(sound, at: shapes.contains("noisy") ? -50 : -67), end: end)
+      samples: withNoise(sound, at: shapes.contains("noisy") ? -50 : -67), end: end, voice: voice)
+    // Others who say something whenever there's a pause, so many decibels quieter.
+    guard let others = shapes.first(where: { $0.hasPrefix("remarks-") }),
+      let quieter = Float(others.dropFirst(8))
+    else { return spoken }
+    let (mixed, last) = try interrupted(spoken, quieter: quieter)
+    return Spoken(name: name, kind: kind, text: text, samples: mixed, end: last, voice: voice)
   }
 
   /// Somebody else in the room, right after the user or all the time. Before that the user has said two other things, as they have in
@@ -212,7 +224,19 @@ struct Spoken: Sendable {
     for shape in shapes { mix(talk, into: &sound, shape, after: end, near: -24) }
     return Spoken(
       name: line[0], kind: .room, text: (before + [line[5]]).joined(separator: " "),
-      samples: withNoise(sound, at: -67), end: Double(end) / 16_000)
+      samples: withNoise(sound, at: -67), end: Double(end) / 16_000, voice: voice)
+  }
+
+  /// A computer voice, as if it had read the sentences in Settings.
+  static func taught(_ own: OwnVoice, _ name: String) async throws -> [Float]? {
+    let language = ["Anna", "Markus", "Petra"].contains(name) ? "de" : "en"
+    let lines = VoiceLab.lines[language] ?? []
+    var prints: [[Float]] = []
+    for line in lines {
+      prints.append(
+        try await own.print(of: VoiceTeacher.voiced(try voice(line, voice: name, speed: 175))))
+    }
+    return prints.isEmpty ? nil : OwnVoice.mean(prints)
   }
 
   private static func stranger(_ voice: String) throws -> [Float] {
@@ -384,7 +408,7 @@ struct Spoken: Sendable {
   }
 
   /// What others say in a room where somebody dictates.
-  private static let remarks = [
+  static let remarks = [
     ("Moira", "Oh no"), ("Daniel", "Dinner is ready"), ("Karen", "Get out of the room please"),
     ("Rishi", "Why are you still here"), ("Tessa", "Okay we have to leave as well"),
     ("Moira", "Can somebody close the door"), ("Daniel", "No no no"),
@@ -404,7 +428,7 @@ struct Spoken: Sendable {
       gaps[$0]
     }
     var (sound, from) = ([Float](), 0)
-    for (gap, remark) in zip(some, remarks) {
+    for (gap, remark) in zip(some, remarks.filter { $0.0 != spoken.voice }) {
       let place = gap * NearVoice.frame
       guard place > from else { continue }
       let words = leveled(

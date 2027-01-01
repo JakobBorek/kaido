@@ -171,6 +171,7 @@ enum LiveTalk {
           return (voice, { source.began.value })
         },
         speculation: { LiveSpeculation(catalog: $0) },
+        ask: { try await NameChecker($0).answer(to: $1, about: $2) },
         tools: { parts, files in
           AgentTools.all(parts, search: files).filter { useful.contains($0.definition.name) }
         })

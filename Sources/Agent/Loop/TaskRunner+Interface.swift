@@ -212,18 +212,79 @@ extension TaskRunner {
   /// "Should I open it?" isn't an answer, and "which one do you mean?" isn't one before anybody has looked. The user has asked, so it's done, and
   /// only then something is said. Once in a task, so a real question gets through.
   func notHeard(_ said: String) -> String? {
+    if misunderstandings < 2, !isTeaching, engine != .local, Wording.doesNotUnderstand(said),
+      whatTheyLookFor() != nil
+    {
+      misunderstandings += 1
+      return misunderstandings == 1 ? Self.itsAName : Self.searchForIt
+    }
     guard !hasOffered, !isTeaching, !asksNothing, engine != .local else { return nil }
     if Wording.onlyOffers(said) {
       hasOffered = true
       return
         "Don't ask whether you should. The user has asked for it, so do it now, without a word about what you can't see. Open the app or the web page that knows, or look at a window on another desktop, and come back with the answer."
     }
-    if turn <= 1, actionsDone == 0, history.isEmpty, Wording.asksWhich(said) {
+    if turn <= 1 && actionsDone == 0 && history.isEmpty && Wording.asksWhich(said)
+      || Wording.doesNotUnderstand(said) && !Wording.asksWhich(said) && unseenDoors() == nil
+    {
       hasOffered = true
       return
         "Don't ask before you've looked. Take what they most likely mean, beginning with what's in front of them and what they've talked about, and do it now. In the answer, say which one you took. Ask only if a wrong guess would be hard to undo."
     }
     return nil
+  }
+
+  private static let itsAName =
+    "They're heard by a speech recognizer that writes down names by ear, swear words included. What makes no sense to you is a name it doesn't know: a creator, a song, a shop, a person. Don't explain and don't ask. Search for it now, every word exactly as it's written, where such things are found: creators and videos on YouTube, songs in the music app, everything else on the web or in the app in front. Then take the closest result and do with it what they wanted. If they began with “no”, your last try was wrong: do that again with what they've just said."
+  private static let searchForIt =
+    "Still no question back. Call `search` with their words and the place now, look at the results, and take the closest one."
+
+  /// The name of a video, a song or a page in what they've said, the last one first.
+  private func whatTheyLookFor() -> Lookup? {
+    let page = sent?.scene?.url
+    return messages.reversed().lazy.filter { $0.role == .user && !$0.text.isEmpty }
+      .compactMap { Lookup($0.text, page: page) }.first
+  }
+
+  /// "Search for garden": the model has left out half of "garden shit", because that looks like swearing. Once it's searched for as a whole. What it
+  /// tries after that is its own business.
+  func withWholeName(_ action: AgentAction) -> AgentAction {
+    guard let wish = whatTheyLookFor(), wish.isAName, !searchedFor.contains(wish.words) else {
+      return action
+    }
+    let (asked, whole): (String, AgentAction)
+    switch action {
+    case .direct(.search(let words, let place)):
+      (asked, whole) = (words, .direct(.search(wish.words, place: place)))
+    case .direct(.play(let words, let app)):
+      (asked, whole) = (words, .direct(.play(wish.words, app: app)))
+    default: return action
+    }
+    searchedFor.insert(wish.words)
+    return wish.isMore(than: asked) ? whole : action
+  }
+
+  /// Asked twice, and it still doesn't know what they mean. Then the app looks for it itself, with their own words, and shows what's there.
+  private func looksItUp(insteadOf said: String) async -> CallOutcome? {
+    guard misunderstandings == 2, !hasLookedItUp, engine != .local, !isTeaching,
+      Wording.doesNotUnderstand(said)
+    else { return nil }
+    hasLookedItUp = true
+    guard let wish = whatTheyLookFor() else { return nil }
+    do {
+      let move = DirectMove.search(wish.words, place: wish.place)
+      try await takeInput(for: nil)
+      _ = try await clear(.direct(move), input: nil, target: ActionTarget(app: app), nil)
+      setStatus(StatusWords.doing(move))
+      let result = try await inTheirTongue { try await dependencies.moves.run(move) }
+      history.append(result.said)
+      draft.changesSince = draft.changesSince ?? clock.now()
+      lastAction = SurpriseRules.LastAction(endedAt: clock.now(), effect: .anything)
+      return CallOutcome(
+        result: .text(
+          "Not said. \(AppIdentity.name) has searched for it: \(result.said) Take the closest result now, and do with it what they wanted."
+        ), end: .question)
+    } catch { return nil }
   }
 
   private func onlyOffered(_ said: String) -> CallOutcome? {
@@ -242,6 +303,7 @@ extension TaskRunner {
   }
 
   func say(_ text: String) async -> CallOutcome {
+    if let back = await looksItUp(insteadOf: text) { return back }
     if let back = onlyOffered(text) { return back }
     if let back = sentBackToLook(text) { return back }
     if let back = await tryDirectly(insteadOf: text) { return back }
@@ -268,6 +330,7 @@ extension TaskRunner {
         "Not asked: you've just said yourself what they mean, and that's reason enough to do it. Do it now. Whatever needs a yes is asked about by itself."
       )
     }
+    if let back = await looksItUp(insteadOf: question) { return back }
     if let back = onlyOffered(question) { return back }
     if engine != .local, let back = await tryDirectly(insteadOf: question) { return back }
     if !hasBeenSentBack, let doors = unseenDoors() {
@@ -382,6 +445,7 @@ extension TaskRunner {
         result: .text("Not finished yet: the user has added something. It follows below."),
         end: .correction)
     }
+    if let back = await looksItUp(insteadOf: summary) { return back }
     if let back = onlyOffered(summary) { return back }
     if lastSaid == nil, !hasOffered, engine != .local, !isTeaching,
       Wording.asksForAnAnswer(request), Wording.onlyReports(summary)

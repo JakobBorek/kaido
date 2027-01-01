@@ -505,9 +505,8 @@ extension SafetyRules {
     guard case .computer(.key) = proposal.action, let element = proposal.target else {
       return false
     }
-    let bundle = proposal.app?.bundleID?.lowercased() ?? ""
     let host = proposal.url.flatMap { URLComponents(string: $0)?.host }?.lowercased() ?? ""
-    let isBrowser = browsers.contains(where: bundle.hasPrefix) || proposal.url != nil
+    let isBrowser = Browsers.isOne(proposal.app?.bundleID) || proposal.url != nil
     guard isBrowser, element.isEditable, !messengers.contains(where: host.contains) else {
       return false
     }
@@ -524,12 +523,6 @@ extension SafetyRules {
         "barra degli indirizzi",
       ].contains(where: field.contains)
   }
-
-  private static let browsers = [
-    "com.apple.safari", "com.google.chrome", "org.mozilla.", "com.microsoft.edgemac", "com.brave.",
-    "company.thebrowser.", "com.operasoftware.", "com.vivaldi.", "org.chromium.", "com.kagi.",
-    "app.zen-browser", "com.duckduckgo.",
-  ]
 
   private static let messengers = [
     "whatsapp.", "messenger.", "slack.", "discord.", "telegram.", "teams.", "instagram.",

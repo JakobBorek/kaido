@@ -307,6 +307,10 @@ public actor VoiceController: VoiceControlling {
   private func receive(_ event: SpeechEvent, _ ticket: Int) async {
     guard generation == ticket, !isMuted else { return }
     switch event {
+    case .stopOverheard:
+      lookAround()
+      // On the phone "stop" is for whoever is at the other end, unless it's called by its name.
+      if !wasOnCall { feed.send(.stopOverheard) }
     case .speechStarted(let time):
       // Over loud music it's the singer. Nothing stops for them.
       beganDrowned = echo?.isDeaf ?? false
@@ -385,7 +389,11 @@ public actor VoiceController: VoiceControlling {
     guard wasOnCall || isDrowned || sung == update.utterance, !context.isDictating,
       addressed != update.utterance
     else { return true }
-    guard WakePhrase.addresses(update.text) else {
+    // Over a song their own voice is enough, however loud it is. Without a voice it knows, it takes the app's name. On the phone it always does.
+    let isTheirs =
+      !wasOnCall
+      && (update.speaker == .user || update.speaker == .likely && OrderWords.isOne(update.text))
+    guard isTheirs || WakePhrase.addresses(update.text) else {
       if isDrowned { sung = update.utterance }
       return false
     }

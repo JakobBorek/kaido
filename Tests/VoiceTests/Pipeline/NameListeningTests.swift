@@ -143,9 +143,12 @@ private actor SlowFeed: AudioSource {
 
 /// On the phone in another app.
 @Suite(.timeLimit(.minutes(1))) struct CallTests {
+  /// The app knows their voice. On the phone that says nothing about whom they're talking to.
   private func update(_ utterance: Int, _ text: String, isFinal: Bool = true) -> SpeechEvent {
-    .transcript(
-      .init(utterance: utterance, stableText: text, isFinal: isFinal, speechEndedAt: .now()))
+    var update = TranscriptUpdate(
+      utterance: utterance, stableText: text, isFinal: isFinal, speechEndedAt: .now())
+    update.speaker = .user
+    return .transcript(update)
   }
 
   private func heard(isOnCall: Bool) async throws -> (texts: [String], calls: [Bool]) {

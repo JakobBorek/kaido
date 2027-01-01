@@ -37,6 +37,10 @@ final class ImaginedMac: AccessibilityReading, AccessibilityActing, Actuating, D
     var spokenEnd: Double?
     /// Apps it has besides the usual ones.
     var apps: [String]?
+    /// What they say next, once it has answered.
+    var then: [String]?
+    /// Only a question to the model about the request, without a Mac or a task.
+    var question: String?
   }
 
   private let base: URL
@@ -469,11 +473,26 @@ public enum ImaginedRun {
       )
     )? = nil,
     speculation: ((any AppCataloging) -> any SpeculativeStarting)? = nil,
+    ask: ((AgentDependencies, String, String) async throws -> String)? = nil,
     tools: (AgentDependencies, any FileSearching) -> [any AgentTool]
   ) async {
     while let next = try? await ImaginedMac(at: base).ask("next") as ImaginedMac.Next,
       let request = next.request
     {
+      if let question = next.question, let ask {
+        let parts = AgentDependencies.mock(provider: provider, settings: settings)
+        let start = MonotonicTime.now()
+        let said = (try? await ask(parts, question, request)) ?? ""
+        let _: ImaginedMac.Answer? = try? await ImaginedMac(at: base).ask(
+          "answered",
+          [
+            "said": said,
+            "seconds": String(
+              format: "%.2f", MonotonicTime.now().milliseconds(since: start) / 1000),
+            "dollars": String(format: "%.6f", await parts.usage.snapshot().sessionUSD),
+          ])
+        continue
+      }
       // A new one for each task, so nothing said before is in the request.
       let mac = ImaginedMac(at: base)
       var parts = AgentDependencies.mock(provider: provider, settings: settings)
@@ -506,6 +525,7 @@ public enum ImaginedRun {
         Locked(""), Locked<[String]>([]), Locked(0), Locked<[String]>([])
       )
       let (began, asked) = (Locked<MonotonicTime?>(nil), Locked(false))
+      let stopped = Locked<MonotonicTime?>(nil)
       let isLoud = ProcessInfo.processInfo.environment["IMAGINED_LOUD"] == "1"
       let opened = MonotonicTime.now()
       let log = Task.detached { [events = parts.events.subscribe()] in
@@ -522,6 +542,8 @@ public enum ImaginedRun {
                 "\(action.summary) \(action.outcome == .succeeded ? "" : "(\(action.outcome.rawValue): \(action.detail ?? ""))")"
               )
             }
+          case .taskChanged(let task):
+            if case .stopped = task.state { stopped.update { $0 = $0 ?? .now() } }
           case .turnFinished: turns.update { $0 += 1 }
           case .reply(_, let reply): said.value = reply.text
           case .question(_, let text): (said.value, asked.value) = (text, true)
@@ -553,6 +575,18 @@ public enum ImaginedRun {
         }
         if !isBusy, heard == nil || !tasks.isEmpty { break }
       }
+      for more in next.then ?? [] {
+        await engine.submit(TaskRequest(text: more, origin: .voice))
+        let limit = ContinuousClock.now + .seconds(45)
+        while ContinuousClock.now < limit {
+          try? await Task.sleep(for: .milliseconds(30))
+          let isBusy = await engine.tasks().contains { task in
+            if case .paused(.waitingForAnswer) = task.state { return false }
+            return !task.state.isTerminal
+          }
+          if !isBusy { break }
+        }
+      }
       await heard?.voice.stopListening()
       let seconds = MonotonicTime.now().milliseconds(since: start) / 1000
       // The last words may still be on their way.
@@ -570,6 +604,9 @@ public enum ImaginedRun {
             String(format: "%.2f", $0.milliseconds(since: start) / 1000)
           } ?? "",
           "asked": asked.value ? "yes" : "",
+          "stopped": stopped.value.map {
+            String(format: "%.2f", $0.milliseconds(since: start) / 1000)
+          } ?? "",
           "dollars": String(format: "%.5f", await parts.usage.snapshot().sessionUSD),
         ])
     }

@@ -36,6 +36,8 @@ extension AppCoordinator {
     }
     wasHiddenBeforeDictation = !state.isVisible
     dictation = Dictation()
+    names.forEach { $0.cancel() }
+    names = []
     if !words.isEmpty { _ = dictation.hear(words, isCommon: isCommon) }
     state.dictated = dictation.ending()
     state.isDictating = true
@@ -157,6 +159,8 @@ extension AppCoordinator {
         return endDictation()
       }
     }
+    text = await withNames(text)
+    guard !Task.isCancelled else { return }
     if isPolished, !text.isEmpty, let polish {
       state.dictationPlace = nil
       state.isPolishing = true
@@ -174,6 +178,52 @@ extension AppCoordinator {
     if isWritten, !text.isEmpty { play(.success) }
     if hiding, isWritten, next.isEmpty { return minimize() }
     if isWritten, !next.isEmpty { submit(next) }
+  }
+
+  /// "Maskinada" is "Mas Que Nada". Asked as soon as the sentence is over, so nobody waits for it at the end. Only for those who want it, because the
+  /// sentence goes to the model.
+  private func askForNames(_ words: [WordsByEar], in sentence: String) {
+    guard dependencies.settings.current.checksNames, let lookUp, names.count < 24 else { return }
+    // Mumbled, and all the same the same word each time.
+    let unknown = words.filter { part in
+      !part.again.isEmpty || !part.heard.split(separator: " ").allSatisfy { isCommon(String($0)) }
+    }
+    guard !unknown.isEmpty else { return }
+    let about = String(sentence.suffix(1200))
+    names.append(Task { (try? await lookUp(unknown, about)) ?? [:] })
+  }
+
+  /// What was found once is known from then on, without asking anybody.
+  private func withNames(_ text: String) async -> String {
+    let asked = names
+    names = []
+    guard !asked.isEmpty else { return text }
+    state.isPolishing = true
+    defer { state.isPolishing = false }
+    let found = await withTaskGroup(of: [String: String]?.self) { group in
+      for one in asked { group.addTask { await one.value } }
+      group.addTask {
+        try? await Task.sleep(for: .seconds(5))
+        return nil
+      }
+      var (all, open): ([String: String], Int) = ([:], asked.count)
+      while open > 0, let next = await group.next() {
+        guard let next else { break }
+        all.merge(next) { first, _ in first }
+        open -= 1
+      }
+      group.cancelAll()
+      return all
+    }
+    asked.forEach { $0.cancel() }
+    guard !found.isEmpty else { return text }
+    dependencies.settings.update { settings in
+      for (heard, name) in found where settings.vocabulary.count < 300 {
+        settings.vocabulary.append(VocabularyWord(text: name, heardAs: [heard.lowercased()]))
+      }
+    }
+    return Vocabulary(found.map { VocabularyWord(text: $0.value, heardAs: [$0.key.lowercased()]) })
+      .corrected(text)
   }
 
   /// "… and click send."
@@ -304,6 +354,7 @@ extension AppCoordinator {
         return submit(update.text)
       }
     }
+    askForNames(update.byEar, in: words)
     let step = dictation.hear(words, isCommon: isCommon)
     state.dictated = dictation.ending()
     guard dictationEnd == nil else { return }

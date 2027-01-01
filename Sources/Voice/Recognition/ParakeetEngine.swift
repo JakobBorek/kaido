@@ -29,10 +29,15 @@ public actor ParakeetEngine: SpeechEngine, WordReading {
   /// Compares voices, and listens only to the one the user has taught it, if they have. Counts from the next start of listening.
   public nonisolated var ownVoice: (OwnVoice, [Float]?)? {
     get { owner.withLock { $0 } }
-    set { owner.withLock { $0 = newValue } }
+    set {
+      if owner.withLock({ $0?.1 }) != newValue?.1 { voices.forget() }
+      owner.withLock { $0 = newValue }
+    }
   }
 
   private let nearest = NearestVoice()
+  /// Who else is here, and how the user sounds in this room.
+  private let voices = RoomVoices()
   private let sense: TurnSense
 
   private nonisolated let noise = Mutex<@Sendable () -> Bool>({ false })
@@ -164,15 +169,22 @@ public actor ParakeetEngine: SpeechEngine, WordReading {
       guard let models = await self.models else { throw VoiceError.modelNotInstalled }
       var session = ParakeetSession(
         models: models, output: output, nearOnly: self.hearsOnlyNearVoice, owner: self.ownVoice,
-        nearest: self.nearest, isNoisy: self.noise.withLock { $0 }, sense: self.sense,
+        nearest: self.nearest, voices: self.voices, isNoisy: self.noise.withLock { $0 },
+        sense: self.sense,
         isCommand: self.quick.withLock { $0 }, tuning: self.tuning)
+      var failures = Failures()
       for await input in audio {
         for frame in input.frames(of: 320) where !frame.samples.isEmpty {
           try Task.checkCancellation()
-          try await session.accept(frame, isDictating: self.dictating.withLock { $0 })
-          if self.takeFinishing() {
-            try await session.flush()
-            self.hasFinished()
+          do {
+            try await session.accept(frame, isDictating: self.dictating.withLock { $0 })
+            if self.takeFinishing() {
+              try await session.flush()
+              self.hasFinished()
+            }
+          } catch let error where !(error is CancellationError) {
+            // The next reading has everything that this one would have had.
+            guard failures.mayGoOn(at: .now()) else { throw error }
           }
         }
       }
@@ -193,7 +205,18 @@ struct HearingTuning: Sendable, Hashable {
   var usesMelody = true
 }
 
-private struct Recognizers: Sendable {
+/// The chip all programs share says no now and then. That's no reason to stop listening, unless it goes on like that.
+struct Failures {
+  private var times: [MonotonicTime] = []
+
+  mutating func mayGoOn(at now: MonotonicTime) -> Bool {
+    times.removeAll { now - $0 > .seconds(30) }
+    times.append(now)
+    return times.count < 12
+  }
+}
+
+struct Recognizers: Sendable {
   let manager: AsrManager
   let vad: VadManager
 
@@ -214,11 +237,19 @@ private struct Recognizers: Sendable {
     vad = VadManager(vadModel: detector)
   }
 
-  func decode(_ samples: [Float]) async throws -> ASRResult {
+  /// `language`: which script it may write in. A short piece by itself comes out in Cyrillic now and then.
+  func decode(_ samples: [Float], language: Language? = nil) async throws -> ASRResult {
     var state = try TdtDecoderState(decoderLayers: 2)
     var padded = samples
     if padded.count < 4800 { padded += Array(repeating: 0, count: 4800 - padded.count) }
-    return try await manager.transcribe(padded, decoderState: &state)
+    do {
+      return try await manager.transcribe(padded, decoderState: &state, language: language)
+    } catch let error where !(error is CancellationError) {
+      // Other programs use the same chip, and now and then it has no room for one more. Nobody should have to begin again because of that.
+      try await Task.sleep(for: .milliseconds(60))
+      state = try TdtDecoderState(decoderLayers: 2)
+      return try await manager.transcribe(padded, decoderState: &state, language: language)
+    }
   }
 }
 
@@ -270,7 +301,7 @@ struct WordCommitment {
   }
 }
 
-private struct ParakeetSession {
+struct ParakeetSession {
   let models: Recognizers
   let output: SpeechOutput
   private var detector = VadStreamState.initial()
@@ -301,6 +332,11 @@ private struct ParakeetSession {
 
   private let owner: (OwnVoice, [Float]?)?
   private let nearest: NearestVoice
+  private let voices: RoomVoices
+  /// How loud it was while the user was certainly speaking, over music.
+  private var userLevels: [Float] = []
+  /// When somebody else has stopped speaking, if they were the last.
+  private var otherEnded: MonotonicTime?
   private let judge: VoiceJudge?
   private let isNoisy: @Sendable () -> Bool
   private let sense: TurnSense?
@@ -326,6 +362,16 @@ private struct ParakeetSession {
   private var othersAt: MonotonicTime?
   /// Something was left out of the last reading.
   private var leavesOut = false
+  /// Whether what's left of it is the user.
+  private var speaker = TranscriptUpdate.Speaker.unknown
+  /// Words of this sentence that were only written down by ear.
+  private var byEar: [WordsByEar] = []
+  /// What was read a second time and came out the same.
+  private var readTwice: Set<String> = []
+  /// The words of the last reading, with where they are in `lastSound`.
+  private var lastWords: [SecondHearing.Word] = []
+  /// How much of the sentence was read again for a "stop" in what was left out.
+  private var searched = 0
   /// How loud it is here when nobody speaks.
   private var room: Float?
   /// How loud a sound has to be to be somebody.
@@ -335,7 +381,7 @@ private struct ParakeetSession {
 
   init(
     models: Recognizers, output: SpeechOutput, nearOnly: Bool, owner: (OwnVoice, [Float]?)? = nil,
-    nearest: NearestVoice, followsOther: Bool = false,
+    nearest: NearestVoice, voices: RoomVoices = RoomVoices(), followsOther: Bool = false,
     isNoisy: @escaping @Sendable () -> Bool = { false }, sense: TurnSense? = nil,
     isCommand: @escaping @Sendable (String) -> Bool, tuning: HearingTuning
   ) {
@@ -348,10 +394,11 @@ private struct ParakeetSession {
     self.nearOnly = nearOnly
     self.owner = owner
     self.nearest = nearest
+    self.voices = voices
     judge = owner.map {
       VoiceJudge(
-        own: $0.0, profile: $0.1, nearest: nearest, followsOther: followsOther, isLenient: isNoisy()
-      )
+        own: $0.0, profile: $0.1, nearest: nearest, room: voices, followsOther: followsOther,
+        isLenient: isNoisy())
     }
   }
 
@@ -411,9 +458,11 @@ private struct ParakeetSession {
       words.final.hasSuffix("?") || (sure ?? 1) >= Endpoint.unfinished
     {
       announced = last
+      try await hearAgain(isEnd: true)
       var update = TranscriptUpdate(
         utterance: id, stableText: join(prefix, words.final), at: now)
       update.isLikelyOver = true
+      (update.speaker, update.byEar) = (speaker, byEar)
       output.yield(.transcript(update))
     }
     if confirmed, !isDictating, quiet >= .milliseconds(200), command?.text != words.text {
@@ -458,7 +507,10 @@ private struct ParakeetSession {
     async throws
   {
     if tuning.usesSoundTime { await judge?.catchUp() }
-    guard let sound = await userVoice(isPause: isPause, holdsBack: isDictating && !isEnd) else {
+    let heard = await userVoice(
+      isPause: isPause, holdsBack: isDictating && !isEnd, isEnd: isEnd)
+    if leavesOut { try await searchForStop(isPause: isPause) }
+    guard let sound = heard else {
       words = WordCommitment()
       (decoded, decodedEnd, hasReadEnding) = (audio.count, endpoint.lastVoice, true)
       return
@@ -470,14 +522,16 @@ private struct ParakeetSession {
     decodedEnd = endpoint.lastVoice
     hasReadEnding = false
     words.update(result.text, isPause: isPause)
+    lastWords = SecondHearing.words(of: result.tokenTimings ?? [])
+    // A long dictation forgets the sound of its beginning, so there it's done on the way. The last word may not be over yet.
+    if isPause, isDictating { try await hearAgain(isEnd: isEnd) }
     if !words.text.isEmpty {
       trace.note(.words(join(prefix, words.text)))
-      output.yield(
-        .transcript(
-          .init(
-            utterance: id,
-            stableText: join(prefix, words.stable.joined(separator: " ")),
-            volatileText: words.draft.joined(separator: " "), at: now, leavesOut: leavesOut)))
+      var update = TranscriptUpdate(
+        utterance: id, stableText: join(prefix, words.stable.joined(separator: " ")),
+        volatileText: words.draft.joined(separator: " "), at: now, leavesOut: leavesOut)
+      update.speaker = speaker
+      output.yield(.transcript(update))
     }
     // Roll the acoustic window only at an agreed word boundary, leaving context for
     // the still-changing tail. Long dictation stays one utterance.
@@ -496,6 +550,40 @@ private struct ParakeetSession {
     }
   }
 
+  /// Reads the pieces it wasn't sure of once more, each by itself. A few at most: whoever mumbles would wait for it otherwise.
+  private mutating func hearAgain(isEnd: Bool) async throws {
+    // "Open Safari" is clear, however softly it was said.
+    guard command?.isOne != true || command?.text != words.text else { return }
+    let parts = SecondHearing.parts(of: lastWords, length: Double(lastSound.count) / 16_000)
+      .filter { part in
+        let heard = SecondHearing.text(of: lastWords[part.words])
+        return (isEnd || part.words.upperBound < lastWords.count)
+          && !readTwice.contains(heard) && !byEar.contains { $0.heard == heard }
+      }
+    for part in parts.suffix(3) {
+      if let words = try await SecondHearing.read(part, of: lastWords, in: lastSound, models) {
+        byEar.append(words)
+      } else {
+        readTwice.insert(SecondHearing.text(of: lastWords[part.words]))
+      }
+    }
+  }
+
+  /// "KAIDO, STOP!" Whoever shouts sounds like somebody else, and then the one word that matters most would be left out. So what's left out is read
+  /// once more, for this word only.
+  private mutating func searchForStop(isPause: Bool) async throws {
+    guard isPause || audio.count - searched >= 8000, audio.count > searched else { return }
+    searched = audio.count
+    let text = try await models.decode(Array(audio.suffix(64_000))).text
+    guard StopWish.find(in: text) != nil else { return }
+    let isCalled = text.split { !$0.isLetter }.contains { QuitWish.isTheApp(String($0)) }
+    // Without a voice to compare with it could be a film. Then it takes the name.
+    let mayBeUser = await judge?.mayBeUser ?? false
+    guard isCalled || mayBeUser else { return }
+    trace.note(.words("(overheard) " + text))
+    output.yield(.stopOverheard)
+  }
+
   // MARK: Who is it?
 
   /// Loudness says something about who is speaking. Over music it doesn't.
@@ -506,7 +594,7 @@ private struct ParakeetSession {
   ///
   /// `holdsBack`: with somebody else in the room, whoever begins to speak isn't shown before it's clear that it's the user. In a dictation
   /// words that come and go are worse than words that come a little later. At the end everything counts that nobody could tell.
-  private mutating func userVoice(isPause: Bool, holdsBack: Bool) async -> [Float]? {
+  private mutating func userVoice(isPause: Bool, holdsBack: Bool, isEnd: Bool) async -> [Float]? {
     leavesOut = false
     var levels = NearVoice.levels(of: audio)
     var sound = audio
@@ -515,7 +603,10 @@ private struct ParakeetSession {
     if owner?.1 != nil, let judge {
       // The same for the whole sentence, or the stretches would move a little with every reading.
       // Low enough for every word, and high enough that the echo of one doesn't reach the next speaker.
-      let loud = usual?.level ?? NearVoice.reference(levels)
+      let own = NearVoice.reference(levels)
+      // Somebody across the room is quiet from beginning to end. Measured by the user's own voice there'd be nothing to look at.
+      let isSoft = usual.map { usual in own.map { $0 < usual.level - 14 } ?? false } ?? false
+      let loud = isSoft ? own : usual?.level ?? own
       // The hum of the room is the same as in the last sentence. One that begins without any quiet before it says nothing about it.
       let hum = min(NearVoice.hum(levels), (room ?? 0) + 0.2)
       room = hum
@@ -523,11 +614,28 @@ private struct ParakeetSession {
       // A television that fills every pause would make one long stretch of two people.
       if let stranger { something = max(something, min(stranger.level + 6, (loud ?? -24) - 12)) }
       // Half a word doesn't say yet how loud the user is.
-      if usual != nil || audio.count > 24_000 { self.something = something }
+      if usual != nil && own != nil && !isSoft || audio.count > 24_000 {
+        self.something = something
+      }
       let stretches = VoiceJudge.stretches(
         levels, above: something, offset: trimmed, isOver: isPause, pause: 10)
+      let beginning =
+        trimmed == 0 ? VoiceJudge.beginning(levels, above: something, offset: trimmed) : nil
       await judge.look(at: stretches, in: audio, offset: trimmed)
-      let others = await judge.others(among: stretches, in: audio, offset: trimmed)
+      if let beginning, stretches.isEmpty {
+        await judge.look(at: [beginning], in: audio, offset: trimmed)
+      }
+      let others = await judge.others(
+        among: stretches, in: audio, offset: trimmed, isOver: isEnd)
+      speaker = await judge.speaker(among: stretches, without: others, beginning: beginning)
+      userLevels =
+        looksCloser
+        ? []
+        : await judge.theirs(among: stretches, without: others).flatMap { stretch in
+          levels[
+            clamped: (stretch.start - trimmed) / NearVoice.frame..<(stretch.end - trimmed)
+              / NearVoice.frame]
+        }
       if !others.subtracting(leftOut).isEmpty {
         // Words of somebody else may already count as certain. They go.
         words = WordCommitment()
@@ -554,10 +662,19 @@ private struct ParakeetSession {
     }
     guard let level = NearVoice.reference(levels) else { return sound }
     near = level
-    guard looksCloser else { return sound }
+    guard looksCloser else {
+      // Over music only what's certainly the user says how loud they are. What's much quieter is the video that's playing, or somebody else.
+      guard nearOnly, speaker == .user, let theirs = NearVoice.reference(userLevels) else {
+        return sound
+      }
+      near = theirs
+      sound = await withoutFarther(sound, levels, theirs)
+      if !farther.isEmpty { noticeOther() }
+      return sound
+    }
     let all = VoiceJudge.stretches(
       levels, above: level - NearVoice.margin, offset: trimmed, isOver: isPause)
-    if await isFurtherAway(level, all) {
+    if await isFurtherAway(NearVoice.ofOneWord(levels) ?? level, all) {
       trace.note(
         .silenced(.quieterThanBefore, seconds: Double(audio.count) / AudioChunk.sampleRate))
       isOtherSpeaking = true
@@ -698,23 +815,40 @@ private struct ParakeetSession {
         try await decode(isPause: true, isDictating: isDictating, isEnd: true)
       }
       if let judge {
-        // Mostly it has long been decided: the pause before this was longer.
+        // Mostly it has long been decided: the pause before this was longer. What others said in that pause is new.
         await judge.finish(within: .milliseconds(200))
-        let before = (leftOut, farther)
-        if await judge.hasNews {
+        var tries = 0
+        while await judge.hasNews, tries < 3 {
+          let before = (leftOut, farther)
           try await decode(isPause: true, isEnd: true)
-          if before != (leftOut, farther) { await judge.finish(within: .milliseconds(200)) }
+          tries += 1
+          guard await judge.isOpen || before != (leftOut, farther) else { break }
+          await judge.finish(within: .milliseconds(350))
+          guard owner?.1 != nil else { break }
         }
       }
+      // The end of what somebody else said, too short to tell whose it is. Whatever sounds like an order still counts.
+      if let otherEnded, let started = endpoint.started, started - otherEnded < .seconds(2),
+        await judge?.hasLooked == false,
+        !OrderWords.isOne(words.final), !OrderWords.isAnswer(words.final),
+        StopWish.find(in: words.final) == nil
+      {
+        trace.note(.lost(.otherVoice, seconds: 0, words: words.final))
+        (words, leavesOut) = (WordCommitment(), true)
+      }
+      try await hearAgain(isEnd: true)
       output.yield(.speechEnded(at: last))
-      output.yield(
-        .transcript(
-          .init(
-            utterance: id, stableText: join(prefix, words.final),
-            isFinal: true, at: now, speechEndedAt: last, leavesOut: leavesOut)))
+      var update = TranscriptUpdate(
+        utterance: id, stableText: join(prefix, words.final), isFinal: true, at: now,
+        speechEndedAt: last, leavesOut: leavesOut)
+      update.speaker = speaker
+      update.byEar = byEar.filter { update.text.contains($0.heard) }
+      output.yield(.transcript(update))
     }
-    let isOther = await judge?.isOtherSpeaking ?? false
+    let isOther = await judge?.endsWithOther ?? false
+    let end = now
     reset(followsOther: isOther)
+    otherEnded = isOther ? end : nil
   }
 
   private func join(_ a: String, _ b: String) -> String {
@@ -729,6 +863,7 @@ private struct ParakeetSession {
     if let near, let last = endpoint.lastVoice, !words.final.isEmpty { usual = (near, last) }
     self = ParakeetSession(
       models: models, output: output, nearOnly: nearOnly, owner: owner, nearest: nearest,
+      voices: voices,
       followsOther: followsOther, isNoisy: isNoisy, sense: sense, isCommand: isCommand,
       tuning: tuning)
     id = previous

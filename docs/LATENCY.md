@@ -259,3 +259,33 @@ Where the time goes now: 0.2 s until thinking begins, 0.6 to 0.7 s until the mod
 | "mute" to the red microphone | 0.34 s | -0.16 s | 0.04 s |
 
 In 12 sentences about something else ("What does the word dictate mean", "Don't open Spotify", "Kaido, mute the music") nothing happened early. The slowest are apps with ordinary names ("Mail"), which wait for the next word.
+
+## 1 January 2027: whose voice it is, and names nobody knows
+
+`scripts/hear_test.sh --taught --short`, with and without `--music`: 56 sentences of eight computer voices through the real recognizer and the real engine. The app was taught the voice that's speaking; in six of them somebody else talks right behind it or all the time, 15 to 20 decibels quieter. "Before" is the same test in the state the work on 1.9.1 began with, after the limits had already been raised from those of 1.9.0.
+
+| | Before | Now |
+|---|---:|---:|
+| Words of others that got in, six sentences, quiet | 18 | **0** |
+| The same while the Mac plays something | 137 | **1** |
+| The user's words lost, of 866, quiet and over music | 1 and 1 | 1 and 1 |
+| Long instructions that stay one task, quiet | 10 of 19 | 18 of 19 |
+| The same while the Mac plays something | 10 of 19 | 19 of 19 |
+
+Dictations of 40 seconds into which others talk at every pause ("Dinner is ready", 3 and 9 decibels quieter and 5 louder than the user): no word of the user's lost, but 48 words of the others got in, more than half. That's the worst case, because all of them are computer voices, which resemble each other. The same remarks by 19 voices, compared with the voice of a real person: 8 of 110 get in, of those longer than a second 1 of 44. Short ones ("Oh no") nobody can tell apart.
+
+Measured piece by piece (`VoiceLab`, 1.6 seconds each), against the voice of a real person instead of a computer's: 6 of 100 pieces of strangers pass, and 1 once the app has heard them before. Computer voices resemble each other more than people do: 24 of 100 pass, and 6 now.
+
+**"Stop" in the middle of a long task**, with sound through the whole app and the real model (`KIND=stops SPOKEN=1`): "Stop" 0.35 s after the word, with more words around it before they're over, 0.31 s right after somebody else was talking. "No wait, stop that. Open Spotify" does both. The first run found that a bare "Stop" was thrown away as too quiet, because a single word was measured like a sentence.
+
+**Names and words of other languages.** 60 sentences with a title, a dish or a phrase of another language, each said by a voice of that language in the middle of an English or German sentence:
+
+| | Right |
+|---|---:|
+| As the recognizer writes them down | 8 of 60 |
+| Claude Haiku 5.5, with the sentence | 17 of 51 |
+| Claude Haiku 5.5, with the second hearing as well | **41 of 50** |
+
+The recognizer notices by itself 50 of the 52 it gets wrong, and 1 of the 8 that are right. The second hearing takes 0.17 s, only in sentences with such a word, and the model's answer 2.4 s. In a dictation that's asked for while it goes on. "Play the song Bésame mucho", heard as "Mijamimu", played the right song 2.8 s after the last word, and so did all six of its kind (`KIND=foreign SPOKEN=1`).
+
+All runs with the real model together since 29 December: about 0.40 dollars.

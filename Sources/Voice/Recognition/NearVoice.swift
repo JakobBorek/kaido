@@ -44,6 +44,14 @@ enum NearVoice {
     return levels.sorted(by: >)[evidence - 1]
   }
 
+  /// How loud a single word is. "Stop" is hardly loud for 0.3 seconds in total, so measured like a sentence it was 18 decibels quieter than the sentence
+  /// before, and somebody across the room. Nil when it's more than a word.
+  static func ofOneWord(_ levels: [Float]) -> Float? {
+    let sorted = levels.sorted(by: >)
+    guard sorted.count >= 5, sorted.count(where: { $0 > sorted[2] - 14 }) < 32 else { return nil }
+    return sorted[4]
+  }
+
   /// The hum of the room.
   static func hum(_ levels: [Float]) -> Float {
     levels.isEmpty ? -100 : levels.sorted()[levels.count / 10]
@@ -118,5 +126,12 @@ enum NearVoice {
       if quiet > pause { return min(latest, (index + pause - 5) * frame) }
     }
     return 0
+  }
+}
+
+extension Array {
+  /// What there is of it.
+  subscript(clamped range: Range<Int>) -> ArraySlice<Element> {
+    self[range.clamped(to: startIndex..<endIndex)]
   }
 }

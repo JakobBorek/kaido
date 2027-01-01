@@ -110,6 +110,10 @@ public final class AppCoordinator {
   var isPolished = false
   /// Asks the model for a better version of a text.
   public var polish: ((String) async throws -> String)?
+  /// What words really are that were written down by ear.
+  public var lookUp: (@Sendable ([WordsByEar], String) async throws -> [String: String])?
+  /// Those in the text that's being dictated are asked about while it goes on.
+  var names: [Task<[String: String], Never>] = []
   /// Puts a text on the clipboard.
   var copy: (String) -> Void = {
     NSPasteboard.general.clearContents()

@@ -719,6 +719,41 @@ private final class Rig {
     await rig.app.shutdown()
   }
 
+  /// "Mas Que Nada" was written down as "maskinada". Known once, it's known for good. Only for those who want it: the sentence goes to the model.
+  @Test(arguments: [true, false]) func aNameNobodyKnowsIsLookedUp(_ isWanted: Bool) async throws {
+    let rig = Rig()
+    let actuator = try #require(rig.dependencies.actuator as? MockActuator)
+    rig.dependencies.settings.update { $0.checksNames = isWanted }
+    let asked = Locked<[String]>([])
+    rig.app.lookUp = { words, sentence in
+      asked.update { $0 += words.map(\.heard) + [sentence] }
+      return ["Maskinada": "Mas Que Nada"]
+    }
+    rig.app.start()
+    rig.app.openBar()
+    await rig.wait { rig.voice.isListening }
+    say(rig, 1, "Kaido, dictate")
+    await rig.wait { rig.state.isDictating }
+    say(rig, 2, "I'm home at eight.")
+    var update = TranscriptUpdate(
+      utterance: 3, stableText: "Then we listen to Maskinada.", isFinal: true)
+    update.byEar = [WordsByEar("Maskinada", again: ["Mask nada"])]
+    rig.dependencies.events.send(.voice(.transcript(update)))
+    await rig.wait { rig.state.dictated.contains("Maskinada") }
+    say(rig, 4, "Kaido, stop dictating")
+    await rig.wait { !rig.state.isDictating }
+    let name = isWanted ? "Mas Que Nada" : "Maskinada"
+    #expect(actuator.performed.value == [.type("I'm home at eight. Then we listen to \(name). ")])
+    #expect(
+      asked.value == (isWanted ? ["Maskinada", "Then we listen to Maskinada."] : []),
+      "nothing else of what was dictated")
+    #expect(
+      rig.dependencies.settings.current.vocabulary.contains { $0.text == "Mas Que Nada" }
+        == isWanted
+    )
+    await rig.app.shutdown()
+  }
+
   /// "Kaido, mute": the microphone is red with the word, and as before when it was "mute the music".
   @Test func theMicrophoneIsRedWithTheWord() async {
     let rig = Rig()

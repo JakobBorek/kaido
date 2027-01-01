@@ -10,7 +10,7 @@ public enum Discreet {
     "me.proton.pass", "com.markmcguill.strongbox", "in.sinew.enpass", "com.sinew.enpass",
     "com.roboform.", "com.siber.gsync", "com.apple.passwords", "com.apple.keychainaccess",
     "com.apple.securityagent", "com.apple.localauthentication", "com.apple.loginwindow",
-    "com.apple.systempreferences.passwords",
+    "com.apple.systempreferences.passwords", "org.torproject.",
   ]
   private static let names = [
     "private browsing", "privates surfen", "privater modus", "privates fenster", "private window",
@@ -22,16 +22,6 @@ public enum Discreet {
     let id = bundleID?.lowercased() ?? ""
     if apps.contains(where: id.hasPrefix) { return true }
     let title = title.lowercased()
-    return names.contains(where: title.contains) && isBrowser(id)
-  }
-
-  private static func isBrowser(_ id: String) -> Bool {
-    [
-      "com.apple.safari", "com.google.chrome", "org.mozilla.", "com.brave.",
-      "com.microsoft.edgemac",
-      "company.thebrowser", "com.vivaldi.", "com.operasoftware.", "org.chromium.", "com.kagi.",
-      "com.duckduckgo.",
-      "app.zen-browser", "com.openai.atlas", "ai.perplexity.comet",
-    ].contains(where: id.hasPrefix)
+    return names.contains(where: title.contains) && Browsers.isOne(id)
   }
 }

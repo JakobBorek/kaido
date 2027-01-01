@@ -12,11 +12,13 @@ flags=(); while IFS= read -r flag; do flags+=("$flag"); done < <(testing_flags)
   scripts/build.sh --build-tests --disable-xctest --enable-swift-testing ${flags[@]+"${flags[@]}"} >/dev/null
 home="$(mktemp -d "${TMPDIR:-/tmp}/kaido-word.XXXXXX")"
 trap 'rm -rf "$home"' EXIT
-mkdir "$home/models"
-cp -Rc "$models/parakeet-v3" "$home/models/parakeet-v3"
+# Always at the same place, see hear_test.sh.
+mine="$HOME/Library/Caches/dev.wingsuit.build/voice-home"
+mkdir -p "$mine/models"
+[[ -d "$mine/models/parakeet-v3" ]] || cp -Rc "$models/parakeet-v3" "$mine/models/parakeet-v3"
 parts="${PARTS:-4}"
 [[ -z "${ONLY:-}" ]] || export WINGSUIT_WORD_ONLY="$ONLY"
-export WINGSUIT_HOME="$home" WINGSUIT_WORD_TEST=1 WINGSUIT_WORD_PARTS="$parts"
+export WINGSUIT_HOME="$mine" WINGSUIT_WORD_TEST=1 WINGSUIT_WORD_PARTS="$parts"
 tools=/Library/Developer/CommandLineTools
 [[ ! -d "$tools/Library/Developer/Frameworks" ]] ||
   export DYLD_FRAMEWORK_PATH="$tools/Library/Developer/Frameworks" DYLD_LIBRARY_PATH="$tools/Library/Developer/usr/lib"

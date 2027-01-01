@@ -121,6 +121,9 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
   public var memories: [MemoryNote] = []
   /// Whether finished tasks are kept, so they come to mind when the user gets near them again.
   public var remembersTasks = true
+  /// Words the recognizer doesn't know are shown to the model with their sentence, also in a dictation. Off, because a dictation stays on this Mac
+  /// unless somebody wants it otherwise.
+  public var checksNames = false
   public var skills: [Skill] = []
   /// Names and words speech recognition can't know, oldest first.
   public var vocabulary: [VocabularyWord] = []
@@ -236,6 +239,7 @@ public struct WingsuitSettings: Sendable, Hashable, Codable {
     drawsWithBetterModel = read(.drawsWithBetterModel, defaults.drawsWithBetterModel)
     memories = read(.memories, defaults.memories)
     remembersTasks = read(.remembersTasks, defaults.remembersTasks)
+    checksNames = read(.checksNames, defaults.checksNames)
     skills = read(.skills, defaults.skills)
     vocabulary = read(.vocabulary, defaults.vocabulary)
     voiceOnStart = read(.voiceOnStart, defaults.voiceOnStart)

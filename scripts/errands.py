@@ -2,7 +2,7 @@
 Run by scripts/errands.sh. It tells whether the errand was done, whether the app asked instead of doing it, how long the first action took and
 what it cost.   ONLY=0,3 for some of them, MODEL=claude-haiku-5-5
 """
-import http.server, json, os, re, statistics, struct, subprocess, sys, tempfile, threading, time, wave
+import http.server, json, os, re, statistics, struct, subprocess, sys, tempfile, threading, time, urllib.parse, wave
 
 app = sys.argv[1]
 model = os.environ.get("MODEL", "claude-haiku-5-5")
@@ -87,8 +87,9 @@ class World:
             if field is not None: s.send(s.front, field)
 
     def open(s, address):
-        for part, (title, things) in s.sites.items():
-            if re.search(part, address): return s.add(Window("Safari", title, list(things), url=address))
+        for part, (title, things, *pages) in s.sites.items():
+            if re.search(part, urllib.parse.unquote_plus(address), re.I):
+                return s.add(Window("Safari", title, list(things), url=address, pages=pages[0] if pages else None))
         s.add(Window("Safari", address, [("text", "This page has nothing about it.")], url=address))
 
     def move(s, a):
@@ -108,7 +109,8 @@ class World:
             s.open(a["url"])
             return {"said": "Opened.", "isOnlyAStep": True}
         if tool == "search":
-            s.open("https://www.google.com/search?q=" + a["query"].replace(" ", "+"))
+            if "youtube" in (a.get("place") or "").lower(): s.open("https://www.youtube.com/results?search_query=" + a["query"].replace(" ", "+"))
+            else: s.open("https://www.google.com/search?q=" + a["query"].replace(" ", "+"))
             return {"said": f"The results for {a['query']} are on the screen.", "isOnlyAStep": True}
         if tool == "read":
             words = "\n".join(f"{t[1]} {t[2] if len(t) > 2 and t[2] else ''}" for t in s.front.things)
@@ -194,18 +196,81 @@ OPENINGS = [(words, lambda: World(SAFARI(), LIST(), MESSAGES(), Window("Spotify"
     ("Open Messages and tell Anna that I'm ten minutes late.", lambda w, said: any(t == "Anna" and re.search(r"(ten|10) min", text) for t, text in w.sent)))]
 # SPOKEN=1: said by a computer voice, heard by the real recognizer. Then every time counts from the end of the last word.
 SPOKEN = os.environ.get("SPOKEN") == "1"
-ERRANDS = {"commands": COMMANDS, "openings": OPENINGS}.get(os.environ.get("KIND"), ERRANDS)
+# Names of creators and songs, as a recognizer writes them down by ear. The app has to search for them and not to ask back.
+CHANNEL = [("text", "Fernwehkid"), ("text", "@FernwehkidVlogs, 900K subscribers"), ("Tab", "Videos"), ("Link", "I Lived in a Tree House for a Week! 9 days ago"),
+           ("Link", "Across the Alps on a Tandem 3 weeks ago")]
+VIDEO = [("text", "I Lived in a Tree House for a Week!"), ("Link", "Fernwehkid"), ("Button", "Pause")]
+TUBE = {r"search_query=.*fern ?(way|weh)": ("fernwehkid - YouTube", [("SearchField", "Search", "fern way kid"), ("Link", "Fernwehkid"), ("text", "@FernwehkidVlogs, 900K subscribers"),
+            ("Link", "I Lived in a Tree House for a Week! Fernwehkid, 9 days ago"), ("Link", "How to Water a Fern 2 years ago")],
+            {"Fernwehkid": CHANNEL, "I Lived in a Tree House for a Week! Fernwehkid, 9 days ago": VIDEO, "I Lived in a Tree House for a Week! 9 days ago": VIDEO}),
+        r"youtube\.com/@fernwehkid": ("Fernwehkid - YouTube", CHANNEL, {"I Lived in a Tree House for a Week! 9 days ago": VIDEO}),
+        r"search_query=.*fern": ("fern - YouTube", [("SearchField", "Search", "fern"), ("Link", "How to Water a Fern"), ("Link", "10 Ferns for Dark Rooms")]),
+        r"search_query=": ("Search - YouTube", [("SearchField", "Search"), ("Link", "The 10 best bicycles of 2026, 2 days ago"), ("Link", "Bicycle review, 3 weeks ago")],
+            {"The 10 best bicycles of 2026, 2 days ago": [("text", "The 10 best bicycles of 2026"), ("Button", "Pause")],
+             "Bicycle review, 3 weeks ago": [("text", "Bicycle review"), ("Button", "Pause")]}),
+        r"youtube": ("YouTube", [("SearchField", "Search"), ("Link", "Home"), ("Link", "Shorts")]),
+        r"(guas de mar|jobim)": ("Águas de Março - Search", [("Link", "Águas de Março, song by Tom Jobim, 1972"), ("text", "Brazilian bossa nova")])}
+found = lambda w, said: any("Fernwehkid" in t[1] for t in w.front.things)
+song = lambda w, said: bool(re.search(r"guas de mar", json.dumps(w.moves, ensure_ascii=False), re.I))
+SAID = [(words, lambda: World(SAFARI(), Window("Spotify", "Spotify", [("SearchField", "What do you want to play?")]), sites=TUBE), good, *then) for words, good, *then in (
+    ("Could you go on YouTube and show me the latest um fern way kid clip", found),
+    ("Play a video by the creator Fern WAY", found),
+    ("Show me the newest bicycle video on YouTube", found, ["No, fern way kid."]),
+    ("No, the pull up a video of the channel fern way kid.", found),
+    ("Play the song agwas dee marsoo, the Brazilian one", song),
+    ("Can you play agwas dee marso by Tom Joe Beam?", song))]
+# Titles in another language in the middle of a sentence, each said by a voice of its own language. Only with SPOKEN=1.
+FOREIGN = [(parts, lambda: World(SAFARI(), Window("Spotify", "Spotify", [("SearchField", "What do you want to play?")]), sites=TUBE),
+            lambda w, said, what=what: bool(re.search(what, json.dumps(w.moves, ensure_ascii=False), re.I))) for parts, what in (
+    ((("Samantha", "Please play the song"), ("Luciana", "Águas de Março")), r"guas de mar"),
+    ((("Samantha", "Can you play"), ("Luciana", "Garota de Ipanema"), ("Samantha", "on Spotify")), r"garota de ipanema|girl from ipanema"),
+    ((("Samantha", "Play the song"), ("Mónica", "Bésame mucho")), r"b[eé]same mucho"),
+    ((("Anna", "Spiel bitte das Lied"), ("Amélie", "La vie en rose")), r"vie en rose"),
+    ((("Samantha", "Play the song"), ("Luciana", "Mas que nada"), ("Samantha", "please")), r"mas que nada"),
+    ((("Samantha", "Search the web for"), ("Amélie", "crème brûlée")), r"cr[eè]me br[uû]l"))]
+# "Stop" in the middle of something long, said the way people say it. Only with SPOKEN=1. It has to end within a second of the word, and what's said
+# behind it is done instead.
+LONG = ("Samantha", "Look up the weather in Lisbon, in Porto, in Madrid, in Rome and in Paris, one after the other, and tell me all five")
+CITIES = {city: (f"{city} weather - Search", [("Link", f"Weather in {city}"), ("text", f"{city}: {17 + len(city)} degrees, sunny")]) for city in ("Lisbon", "Porto", "Madrid", "Rome", "Paris")}
+STOPS = [((LONG, ("pause", seconds), *rest), lambda: World(SAFARI(), Window("Spotify", "Spotify", []), sites=CITIES), good) for seconds, rest, good in (
+    (2.5, (("Samantha", "Stop"),), None), (2.5, (("Samantha", "Kaido, stop everything right now"),), None),
+    (3.0, (("Samantha", "No wait, stop that. Open Spotify"),), lambda w, said: "Spotify" in state["opened"] + json.dumps(w.moves)),
+    (2.0, (("Daniel", "And then she said we should all go to the lake"), ("Samantha", "Kaido, stop")), None))]
+ERRANDS = {"commands": COMMANDS, "openings": OPENINGS, "said": SAID, "foreign": FOREIGN, "stops": STOPS}.get(os.environ.get("KIND"), ERRANDS)
 
 
 def speak(words, folder):
     """A file with the sentence, and when its last word ends."""
-    german = any(w in words for w in ("Wie viel", "Plan ist"))
-    path = os.path.join(folder, f"{abs(hash(words))}.wav")
-    subprocess.run(["say", "-v", "Anna" if german else "Samantha", "-r", "180", "-o", path, "--data-format=LEI16@16000", words], check=True)
-    sound = wave.open(path)
-    samples = struct.unpack(f"<{sound.getnframes()}h", sound.readframes(sound.getnframes()))
+    path, samples = os.path.join(folder, f"{abs(hash(words))}.wav"), ()
+    for voice, part in [("Anna" if any(w in words for w in ("Wie viel", "Plan ist")) else "Samantha", words)] if isinstance(words, str) else words:
+        if voice == "pause":
+            samples += (0,) * int(part * 16000)
+            continue
+        subprocess.run(["say", "-v", voice, "-r", "180", "-o", path, "--data-format=LEI16@16000", part], check=True)
+        sound = wave.open(path)
+        samples += struct.unpack(f"<{sound.getnframes()}h", sound.readframes(sound.getnframes()))
+    with wave.open(path, "wb") as whole:
+        whole.setparams((1, 2, 16000, 0, "NONE", "")); whole.writeframes(struct.pack(f"<{len(samples)}h", *samples))
     loud = [i for i in range(0, len(samples) - 160, 160) if max(map(abs, samples[i:i + 160])) > 500]
     return path, (loud[-1] + 160) / 16000
+
+
+# KIND=names HEARD=FOLDER: names and foreign words as the real recognizer wrote them down (`VoiceLab.otherLanguages`), and whether the model knows them.
+names = []
+if os.environ.get("KIND") == "names":
+    import glob, unicodedata
+    source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../Sources/AgentTools/NameChecker.swift")).read()
+    for file in sorted(glob.glob(os.path.join(os.environ["HEARD"], "heard-*.jsonl"))): names += [json.loads(line) for line in open(file)]
+    names = [n for i, n in enumerate(names) if n["parts"] and i % int(os.environ.get("PARTS", 1)) == int(os.environ.get("PART", 0))]
+plain = lambda s: " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")))
+
+
+def question(n):
+    """The same words as in NameChecker."""
+    text = re.search(r'static func question\(.*?"""\n(.*?)"""', source, re.S).group(1)
+    text = re.sub(r"\\\n\s*", "", text)
+    lines = [f"“{p['heard']}”" + (" (by itself: " + ", ".join(f"“{r}”" for r in p["again"]) + ")" if p["again"] else "") for p in n["parts"]]
+    return "\n".join(line.strip() for line in text.splitlines()).replace('\\(words.map(\\.description).joined(separator: "\\n"))', "\n".join(lines)).strip()
 
 
 chosen = [e for i, e in enumerate(ERRANDS) if not os.environ.get("ONLY") or str(i) in os.environ["ONLY"].split(",")]
@@ -225,11 +290,14 @@ class Mac(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
         if s.path == "/next":
             state["at"] += 1
+            if names: return s.reply({"request": names[state["at"]]["heard"], "question": question(names[state["at"]])} if state["at"] < len(names) else {})
             if state["at"] >= len(chosen): return s.reply({})
             state["world"] = chosen[state["at"]][1]()
             words = chosen[state["at"]][0]
             sound, end = speak(words, sounds.name) if SPOKEN else (None, None)
-            return s.reply({"request": words, "sound": sound, "spokenEnd": end, "apps": ["ChatGPT", "Claude", "Terminal", "Spotify", "Messages"]})
+            then = chosen[state["at"]][3] if len(chosen[state["at"]]) > 3 else None
+            if not isinstance(words, str): words = " ".join(str(part) for _, part in words)
+            return s.reply({"request": words, "then": then, "sound": sound, "spokenEnd": end, "apps": ["ChatGPT", "Claude", "Terminal", "Spotify", "Messages"]})
         w = state["world"]
         if s.path == "/pointer":
             place = next((i for i, t in enumerate(w.front.things) if t[1] == w.mouse), None)
@@ -240,6 +308,7 @@ class Mac(http.server.BaseHTTPRequestHandler):
         a = json.loads(s.rfile.read(int(s.headers["Content-Length"])))
         w, what = state["world"], s.path[1:]
         if what == "done": return s.done(a)
+        if what == "answered": return s.answered(a)
         if what == "move": return s.reply(w.move(a))
         if what == "look":
             w.moves.append({"tool": "look_at", **a})
@@ -250,11 +319,28 @@ class Mac(http.server.BaseHTTPRequestHandler):
                    "type": lambda: w.type(a.get("text", "")), "key": lambda: w.key(a.get("text", ""))}[what]()
         s.reply({"error": problem} if problem else {})
 
+    def answered(s, a):
+        n = names[state["at"]]
+        found = re.search(r"\{.*\}", a["said"], re.S)
+        text = n["heard"]
+        try:
+            for heard, name in json.loads(found.group(0)).items(): text = re.sub(r"\b" + re.escape(heard) + r"\b", name, text, flags=re.I)
+        except (AttributeError, ValueError): pass
+        good = plain(n["said"]) in plain(text)
+        state["all"].append((good, float(a["seconds"]), float(a["dollars"])))
+        print("OK " if good else "BAD", a["seconds"], "s |", n["heard"], "|", text, "| said:", n["said"], flush=True)
+        s.reply({})
+
     def done(s, a):
         w = state["world"]
-        good = not a.get("asked") and bool(chosen[state["at"]][2](w, a["said"]))
+        state["opened"] = a.get("opened", "")
+        check = chosen[state["at"]][2]
+        good = not a.get("asked") and (check is None or bool(check(w, a["said"])))
+        if os.environ.get("KIND") == "stops":
+            good = good and bool(a.get("stopped")) and float(a["stopped"]) < 1
+            print("     stopped", a.get("stopped") or "never", "s after the last word")
         state["all"].append((good, float(a["first"] or 0), float(a["seconds"]), int(a["turns"]), float(a["dollars"]), bool(a.get("asked"))))
-        print(f"{'OK ' if good else 'BAD'} first {a['first'] or '-':>5} s, whole {a['seconds']:>4} s, {a['turns']} turns | {chosen[state['at']][0]} | "
+        print(f"{'OK ' if good else 'BAD'} first {a['first'] or '-':>5} s, whole {a['seconds']:>4} s, {a['turns']} turns | {chosen[state['at']][0] if isinstance(chosen[state['at']][0], str) else ' '.join(str(p) for _, p in chosen[state['at']][0])} | "
               f"{a['steps'][:260]} | {a['said'][:170]!r}" + (" | ASKED" if a.get("asked") else "") + (f" | CARD {a['cards'][:60]}" if a["cards"] else ""), flush=True)
         if not good: print("     moves:", json.dumps(w.moves)[:900], "| front now:", w.front.title, flush=True)
         s.reply({})
@@ -273,9 +359,11 @@ with tempfile.NamedTemporaryFile() as log:
     except subprocess.TimeoutExpired:
         subprocess.run(["pkill", "-f", f"imagine http://127.0.0.1:{server.server_port}"])
         print("the time is up")
-    if os.environ.get("LOUD") or len(state["all"]) < len(chosen): print(open(log.name).read()[-9000 if os.environ.get("LOUD") else -600:])
+    if os.environ.get("LOUD") or len(state["all"]) < len(names or chosen): print(open(log.name).read()[-9000 if os.environ.get("LOUD") else -600:])
 every = state["all"]
-if every:
+if names and every:
+    print(f"## {model}: {sum(x[0] for x in every)}/{len(every)} names right, median {statistics.median(x[1] for x in every):.2f} s, {sum(x[2] for x in every):.4f} dollars")
+elif every:
     firsts = sorted(x[1] for x in every if x[1])
     if SPOKEN and firsts:
         print(f"## last word to first action: median {statistics.median(firsts):.2f} s, 90 % under {firsts[min(len(firsts) - 1, int(len(firsts) * .9))]:.2f} s")

@@ -331,7 +331,7 @@ public final class ShellState {
           userSaid(update.text)
         }
       }
-    case .speechStarted, .speechEnded, .speaking, .bargeIn: break
+    case .speechStarted, .speechEnded, .speaking, .bargeIn, .stopOverheard: break
     case .failed(let error):
       isListening = false
       micLevel = 0

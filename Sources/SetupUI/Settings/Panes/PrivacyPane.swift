@@ -24,7 +24,10 @@ struct PrivacyPane: View {
         }
         fact(
           "waveform", "Your voice",
-          "Speech becomes text on this Mac. Audio is never saved or sent.")
+          model.settings.values.checksNames
+            ? "Speech becomes text on this Mac. Audio is never saved or sent. A sentence you dictate only goes to your AI when there’s a word in it \(AppIdentity.name) doesn’t know. You can switch that off in Voice."
+            : "Speech becomes text on this Mac. Audio is never saved or sent. What you dictate stays here."
+        )
       }
       Section("Permissions") {
         ForEach(PermissionKind.allCases, id: \.self) { kind in

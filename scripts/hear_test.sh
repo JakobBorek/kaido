@@ -5,6 +5,7 @@
 #   scripts/hear_test.sh --only click,steps  only the sentences with that in their name
 #   scripts/hear_test.sh --off near,doubt    without a part of the listening, to find the one that loses words
 #   scripts/hear_test.sh --taught            as if you had taught it your voice in Settings (from your other recordings)
+#   scripts/hear_test.sh --music             as if the Mac were playing something, which changes how sure it has to be of a voice
 #   scripts/hear_test.sh --words             only the recognizer, not the engine
 #   scripts/hear_test.sh --trace             with everything that became of each sentence, as in developer mode
 #   scripts/hear_test.sh --short             without the minutes of dictation
@@ -23,6 +24,7 @@ while [[ $# -gt 0 ]]; do
     --lead) export WINGSUIT_VOICE_LEAD="$2"; shift ;;
     --words) export WINGSUIT_VOICE_TASKS=0 ;;
     --taught) export WINGSUIT_VOICE_TAUGHT=1 ;;
+    --music) export WINGSUIT_VOICE_MUSIC=1 ;;
     --trace) export WINGSUIT_VOICE_TRACE=1 ;;
     --short) export WINGSUIT_VOICE_SHORT=1 ;;
     --own-only) export WINGSUIT_VOICE_OWN_ONLY=1 ;;
@@ -45,9 +47,13 @@ flags=(); while IFS= read -r flag; do flags+=("$flag"); done < <(testing_flags)
 # A home of its own: the models are only looked at, and nothing of the user's is touched.
 home="$(mktemp -d "${TMPDIR:-/tmp}/kaido-hear.XXXXXX")"
 trap 'rm -rf "$home"' EXIT
-mkdir "$home/models"
-for model in parakeet-v3 campplus-v2; do [[ ! -d "$models/$model" ]] || cp -Rc "$models/$model" "$home/models/$model"; done
-export WINGSUIT_HOME="$home" WINGSUIT_VOICE_TEST=1 WINGSUIT_VOICE_PARTS="$parts"
+# Always at the same place: macOS prepares a model anew for every place it's at, and that takes longer than the test.
+mine="$HOME/Library/Caches/dev.wingsuit.build/voice-home"
+mkdir -p "$mine/models"
+for model in parakeet-v3 campplus-v2; do
+  [[ ! -d "$models/$model" || -d "$mine/models/$model" ]] || cp -Rc "$models/$model" "$mine/models/$model"
+done
+export WINGSUIT_HOME="$mine" WINGSUIT_VOICE_TEST=1 WINGSUIT_VOICE_PARTS="$parts"
 [[ ! -d "$own" ]] || export WINGSUIT_VOICE_OWN="$own"
 tools=/Library/Developer/CommandLineTools
 [[ ! -d "$tools/Library/Developer/Frameworks" ]] ||

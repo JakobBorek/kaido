@@ -268,6 +268,7 @@ enum HearingTest {
       case .transcript(let update):
         print("heard\(update.isFinal ? " (final)" : ""): \(update.text)")
       case .speechStarted: print("speech")
+      case .stopOverheard: print("stop, in another voice")
       case .speechEnded: print("silence")
       case .failed(let error): print("failed: \(error)")
       case .muted(let muted): print("muted: \(muted)")

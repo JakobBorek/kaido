@@ -48,7 +48,7 @@ struct EchoCanceller: @unchecked Sendable {
   private var heardPower: Float = 0
   private var restPower: Float = 0
   /// How much of the last moments was more than the echo, 0 to 1.
-  private var evidence: Float = 0
+  private(set) var evidence: Float = 0
   /// The last tenth of a second waits here, so a word that turns out to be the user's isn't cut off at its start.
   private var waiting = [[Float]](repeating: [Float](repeating: 0, count: hop), count: delay - 1)
   /// How late the result is, with the overlap of two bits of sound.
@@ -85,6 +85,10 @@ struct EchoCanceller: @unchecked Sendable {
 
   /// Not sure enough to let it through, but enough to turn the music down and listen more closely.
   var mayBeSomebody: Bool { talking > 0 || evidence > 0.28 }
+  /// How much more than the song there has been for a tenth of a second at least, 0 to 1. Over a loud song a voice comes to 0.65 within half a second
+  /// nearly always, and the song by itself eight times a minute; to 0.85 twice a minute (`VoiceLab`).
+  var somebody: Float { lately.min() ?? 0 }
+  private var lately = [Float](repeating: 0, count: 10)
 
   /// Both are `hop` samples long and belong to the same moment. Returns the microphone without the echo.
   mutating func process(microphone: [Float], played new: [Float]) -> [Float] {
@@ -246,6 +250,8 @@ struct EchoCanceller: @unchecked Sendable {
     let isNew = framesOfEcho < Self.schooling
     // A voice is more than the echo for a while. A new note is so only for a moment.
     evidence = isNew ? 0 : 0.88 * evidence + (1 - 0.88) * min(1, Float(over) / 4)
+    lately.removeFirst()
+    lately.append(evidence)
     // Only what's surely the echo teaches what an echo is like.
     do {
       // While somebody talks, nearly nothing. Without that little, a louder song would count as a voice for good.

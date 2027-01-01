@@ -33,10 +33,12 @@ actor EngineCore {
   private var instruction: Instruction?
   /// When they've begun to speak.
   private var speaksSince: MonotonicTime?
+  /// Words of the last sentence that were only written down by ear.
+  private var byEar: [WordsByEar] = []
   /// What this sentence read like a moment ago.
   private var lastReading: (utterance: Int, text: String)?
   /// The task that ended last, and what it did.
-  private var lastEnded: (id: TaskID, done: [String])?
+  private var lastEnded: (id: TaskID, done: [String], at: MonotonicTime)?
   /// What the user pointed at when they said "that one", in the sentence that's being spoken or was just typed.
   private var pointed: Task<Pointing?, Never>?
   private var quiet: Task<Void, Never>?
@@ -130,7 +132,9 @@ actor EngineCore {
     if request.mode != .teach, let back = environment.takeback(text) {
       (commands, rest) = ([.direct(back)], nil)
     } else if request.mode != .teach, !Wording.asksToBeShown(text) {
-      while let words = rest, commands.count < 4, let parsed = dependencies.instant.parse(words) {
+      while let words = rest, commands.count < 4, let parsed = dependencies.instant.parse(words),
+        isWellHeard(parsed.command)
+      {
         commands.append(parsed.command)
         rest = parsed.remainder
       }
@@ -306,7 +310,12 @@ actor EngineCore {
   private func begin(_ brief: TaskRunner.Brief) async -> TaskID {
     let id = TaskID()
     var brief = brief
-    brief.pointed = pointed
+    (brief.pointed, brief.byEar) = (pointed, byEar)
+    if let lastEnded, clock.now() - lastEnded.at < .seconds(120), Wording.putsRight(brief.request) {
+      brief.earlier.append(
+        "what they say now puts right what you did last. So do the last request again, with this in place of what was wrong, at once and without a question"
+      )
+    }
     brief.isPicture = Wording.asksForPicture(brief.request)
     if !brief.isPicture, Wording.asksForBetterPicture(brief.request) {
       brief.isPicture = await environment.overlay.marks().contains { $0.kind == .picture }
@@ -489,7 +498,7 @@ actor EngineCore {
     // Asked for once and together: the next request may come at any await, and has to find this task either running or over.
     let left = await runner.left(ending)
     transcripts[id] = left.transcript
-    lastEnded = (id, left.done)
+    lastEnded = (id, left.done, clock.now())
     if instruction?.task == id { instruction?.done = left.done }
     if case .stopped(let cause) = ending, cause.isByUser {
       stopped = (left.request, left.done, Date())
@@ -708,6 +717,8 @@ actor EngineCore {
     case .transcript(let update):
       restScreenSoon()
       await hear(update)
+    case .stopOverheard:
+      if order.contains(where: isActive) { await stopAll() }
     case .listening(true), .muted(false):
       Task { [environment] in await environment.connect() }
     case .speechStarted(let at):
@@ -761,20 +772,88 @@ actor EngineCore {
     pointed = Task { await reader.pointing() }
   }
 
-  private func hear(_ update: TranscriptUpdate) async {
-    if update.utterance != speech.utterance {
+  /// Everything that's under way ends, at once and without a word about it.
+  private func stopAll() async {
+    speech.isHolding = false
+    (awaited, instruction) = (nil, nil)
+    await dependencies.voice.stopSpeaking()
+    let running = order.filter(isActive)
+    await stop(nil, .stopButton)
+    // "Go on" may come right behind it.
+    for id in running { await taskEnded(id, .stopped(.stopButton)) }
+  }
+
+  /// "Stop" comes before everything else, whatever is said around it. Returns what's left to do, and nil when that was all.
+  private func withoutStop(_ update: TranscriptUpdate) async -> TranscriptUpdate? {
+    guard let stop = StopWish.find(in: update.text), ordered == nil || speech.hasStopped else {
+      // "Stop … the music": it went on.
+      speech.stopSeenAt = nil
+      return update
+    }
+    if !speech.hasStopped {
+      let now = clock.now()
+      // The recognizer reads five times a second. Twice "stop" and nothing behind it is a stop. Waiting for the end of the sentence never ends with
+      // other people in the room.
+      let isSettled =
+        update.isFinal || update.isLikelyOver || stop.isCertain
+        || speech.stopSeenAt.map { now - $0 >= .milliseconds(150) } ?? false
+      guard isSettled else {
+        speech.stopSeenAt = speech.stopSeenAt ?? now
+        if let focused, isActive(focused), let running = runners[focused] {
+          await holdStill(running)
+        }
+        return nil
+      }
+      await stopAll()
+      speech = SpeechSession(utterance: update.utterance)
+      speech.hasStopped = true
+    }
+    // "No wait, stop it. Can you open …": what they want instead, and nothing else that's only talk.
+    guard let start = OrderWords.start(in: stop.rest) else {
+      if update.isFinal { await endSpeech() }
+      return nil
+    }
+    var rest = update
+    (rest.stableText, rest.volatileText) = (String(stop.rest[start...]), "")
+    return rest
+  }
+
+  /// Somebody else in the room, most likely: their voice isn't certainly the user's, nobody has called the app, and it's no order either.
+  private func isOnlyTalk(_ update: TranscriptUpdate) async -> Bool {
+    guard update.speaker.isInDoubt, awaited == nil, !Wording.namesTheApp(update.text),
+      !OrderWords.isOne(update.text), Wording.agreement(update.text) == nil
+    else { return false }
+    return await !isAnswer(update.text)
+  }
+
+  private func hear(_ heard: TranscriptUpdate) async {
+    if heard.utterance != speech.utterance {
       pointed = nil
       await endSpeech()
-      speech = SpeechSession(utterance: update.utterance)
-      if let instruction, (speaksSince ?? update.at) <= instruction.until {
+      speech = SpeechSession(utterance: heard.utterance)
+      if let instruction, (speaksSince ?? heard.at) <= instruction.until {
         speech.before = instruction
       }
       instruction = nil
       // It counts when they begin to speak. The sentence itself may take a while.
       if let ordered, clock.now() > ordered.until { self.ordered = nil }
     }
-    if update.isFinal, update.text.isEmpty { return await endSpeech() }
-    guard !speech.isClosed, !update.text.isEmpty else { return }
+    byEar = heard.byEar
+    if !byEar.isEmpty, let task = speech.task ?? focused { await runners[task]?.heard(byEar) }
+    if heard.isFinal, heard.text.isEmpty { return await endSpeech() }
+    guard !speech.isClosed, !heard.text.isEmpty, let update = await withoutStop(heard) else {
+      return
+    }
+    if await isOnlyTalk(update) {
+      // "And then …": it takes a second to know whose voice it is, and until then the user may be going on. Holding still costs nothing.
+      if !update.isFinal, Self.isMore(update.text), let focused, isActive(focused),
+        let running = runners[focused]
+      {
+        await holdStill(running)
+      }
+      if update.isFinal { await endSpeech() }
+      return
+    }
     notePointing(update.text)
     // Ahead of everything else, whatever is open, asked or begun.
     if asksToQuit(update.text) {
@@ -888,7 +967,12 @@ actor EngineCore {
       }
       // Whoever talks while it works wants something. It holds still at the second word and hears them out: working on
       // meanwhile is what made people feel ignored.
-      if !update.isFinal, Wording.isTalk(update.text) { await holdStill(running) }
+      if !update.isFinal, Wording.isTalk(update.text),
+        !update.speaker.isInDoubt || Self.isMore(update.text) || Wording.namesTheApp(update.text)
+          || OrderWords.isOne(update.text)
+      {
+        await holdStill(running)
+      }
       if case .paused(.waitingForAnswer) = await running.state {
         guard update.isFinal else { return }
         speech.isClosed = true
@@ -969,7 +1053,7 @@ actor EngineCore {
     else { return }
     if update.isFinal {
       guard let parsed = dependencies.instant.parse(Wording.withoutCallings(update.text)),
-        parsed.remainder == nil
+        parsed.remainder == nil, isWellHeard(parsed.command)
       else { return }
     } else {
       guard await earlyCommand(update) != nil else { return }
@@ -1098,13 +1182,20 @@ actor EngineCore {
   }
 
   private static let links: Set = [
-    "and", "then", "or", "but", "also", "with", "plus", "because", "und", "dann", "oder", "aber",
-    "auch", "mit", "weil",
+    "and", "then", "or", "but", "also", "with", "plus", "because", "after", "afterwards", "next",
+    "und", "dann", "oder", "aber", "auch", "mit", "weil", "danach", "außerdem", "anschließend",
   ]
   private static let corrections: Set = [
     "no", "nope", "wait", "sorry", "actually", "rather", "nein", "nee", "warte", "doch",
     "sondern",
   ]
+
+  /// Begins like something that goes on: "and then", "also", "it should have a pool".
+  private static func isMore(_ text: String) -> Bool {
+    Wording.normalized(text).split(separator: " ").first.map {
+      links.contains(String($0)) || ["it", "it's", "they", "es", "sie", "er"].contains(String($0))
+    } ?? false
+  }
 
   /// Whether that still belongs to what they said a moment ago. A quick command, the app called by its name and a thank-you don't.
   private func goesOn(_ text: String) -> Bool {
@@ -1128,7 +1219,7 @@ actor EngineCore {
     var commands: [InstantCommand] = []
     while commands.count < 4,
       let parsed = dependencies.instant.parse(Wording.withoutCallings(rest)),
-      let command = within(parsed.command)
+      let command = within(parsed.command), isWellHeard(command)
     {
       commands.append(command)
       rest = parsed.remainder ?? ""
@@ -1249,6 +1340,19 @@ actor EngineCore {
       case .paused(.waitingForAnswer) = await runner.state
     else { return false }
     return true
+  }
+
+  /// "Play Maskinada": the recognizer has only written down how it sounded. Nothing is called that, and the model knows which song it is.
+  private func isWellHeard(_ command: InstantCommand) -> Bool {
+    let words: String
+    switch command {
+    case .direct(.play(let what, _)), .direct(.search(let what, _)): words = what.lowercased()
+    default: return true
+    }
+    return !dependencies.internet.isThere
+      || !byEar.contains { part in
+        part.heard.lowercased().split(separator: " ").contains { words.contains($0) }
+      }
   }
 
   /// Not for the memory, the vocabulary, a single button or anything else that needs no model.
@@ -1436,6 +1540,10 @@ struct SpeechSession: Sendable {
   var isHolding = false
   /// The microphone is shown as muted already, until it's clear that this was all.
   var mayMute = false
+  /// When "stop" was read for the first time, as long as it may still become "stop the music".
+  var stopSeenAt: MonotonicTime?
+  /// Everything was stopped in this sentence. Only what comes behind it counts.
+  var hasStopped = false
   var isClosed = false
 
   mutating func consume(_ words: String) {

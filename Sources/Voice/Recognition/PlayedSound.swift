@@ -147,6 +147,33 @@ final class EchoGuard: Sendable {
   private let isInTheRoom: @Sendable () -> Bool
   private let (opening, already): (Duration, Duration)
   private let speaking: Duration
+  private let tries = Mutex(Tries())
+  /// Long enough for the first words, and to tell whose they are.
+  private static let closeLook = Duration.milliseconds(1600)
+
+  /// Over a loud song somebody may be speaking, and only a moment of quiet can tell. Each time it was the song after all, it takes more to try again,
+  /// so the music doesn't go up and down with every line of it.
+  struct Tries: Sendable {
+    private var fruitless = 0
+    private var last: MonotonicTime?
+    private static let steps: [(sureness: Float, pause: Duration)] = [
+      (0.62, .seconds(2)), (0.7, .seconds(4)), (0.78, .seconds(8)), (0.85, .seconds(14)),
+    ]
+
+    mutating func mayTry(_ somebody: Float, at now: MonotonicTime) -> Bool {
+      if let last, now - last > .seconds(40) { fruitless = max(0, fruitless - 1) }
+      let step = Self.steps[min(fruitless, Self.steps.count - 1)]
+      guard somebody > step.sureness, last.map({ now - $0 >= step.pause }) ?? true else {
+        return false
+      }
+      (last, fruitless) = (now, fruitless + 1)
+      return true
+    }
+
+    /// It was the user.
+    mutating func wasRight() { (fruitless, last) = (0, nil) }
+  }
+
   /// How long a bit of the microphone's sound waits for the played sound that belongs to it.
   private static let patience = Duration.milliseconds(120)
 
@@ -178,6 +205,7 @@ final class EchoGuard: Sendable {
 
   /// A sentence for the app is complete, so the music needn't wait any longer.
   func heard() {
+    tries.withLock { $0.wasRight() }
     manners.withLock { $0.talked(at: .now()) }
     ducker?.finish()
   }
@@ -289,7 +317,14 @@ final class EchoGuard: Sendable {
             played: played?.map { $0 * loudness }
               ?? [Float](repeating: 0, count: EchoCanceller.hop))
         }
-        if canceller!.mayBeSomebody { makeRoom() }
+        if isDeaf {
+          let somebody = canceller!.somebody
+          if somebody > 0.6, tries.withLock({ $0.mayTry(somebody, at: now) }) {
+            ducker?.lower(for: Self.closeLook)
+          }
+        } else if canceller!.mayBeSomebody {
+          makeRoom()
+        }
         output.yield(AudioChunk(samples: cleaned, startedAt: chunk.startedAt))
       }
       output.finish()

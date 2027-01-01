@@ -28,6 +28,8 @@ actor TaskRunner {
     var recognizedAt: MonotonicTime
     /// Where the user's own mouse was when they said "that one".
     var pointed: Task<Pointing?, Never>?
+    /// What the recognizer has only written down by ear.
+    var byEar: [WordsByEar] = []
   }
 
   /// How the task reaches the engine that owns it.
@@ -179,6 +181,13 @@ actor TaskRunner {
   /// What was last drawn, for placing a caption beside it.
   var lastMark: ScreenRect?
   var hasDriven = false
+  /// What the recognizer has only written down by ear.
+  private(set) var byEar: [WordsByEar] = []
+  /// Names that were searched for as a whole.
+  var searchedFor: Set<String> = []
+  /// How often it said that it didn't know what they meant.
+  var misunderstandings = 0
+  var hasLookedItUp = false
   /// This task has put something on the clipboard.
   var hasCopied = false
   var newsWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -263,6 +272,7 @@ actor TaskRunner {
     earlier = brief.earlier
     recognizedAt = brief.recognizedAt
     pointed = brief.pointed
+    byEar = brief.byEar
     if let instruction = brief.instruction {
       draft.messages = [UserMessage(text: instruction, kind: .request, instruction: 0)]
       if let note = settings.skillNote(for: instruction) { draft.note(note) }
@@ -276,6 +286,8 @@ actor TaskRunner {
     environment.board.post(snapshot)
     report(environment, .taskAdded(snapshot))
   }
+
+  func heard(_ words: [WordsByEar]) { byEar = words }
 
   /// Begins. Everything after this happens on its own.
   func start() {

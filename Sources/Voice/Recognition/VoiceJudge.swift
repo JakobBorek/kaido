@@ -65,35 +65,48 @@ actor VoiceJudge {
   /// What the user has taught it. Without that, only what's quieter is compared, with whoever was closest.
   private let profile: [Float]?
   private let nearest: NearestVoice
+  private let room: RoomVoices
   private var likeness: [Stretch: Float] = [:]
+  private var voices: [Stretch: [Float]] = [:]
   private var pending: [Stretch: Task<Void, Never>] = [:]
 
-  /// `isLenient`: with music in the room every voice sounds less like itself, so only a clear stranger is left out.
+  /// `isLenient`: with music in the room every voice sounds a little less like itself.
   init(
     own: OwnVoice, profile: [Float]?, nearest: NearestVoice = NearestVoice(),
-    followsOther: Bool = false,
-    isLenient: Bool = false
+    room: RoomVoices = RoomVoices(), followsOther: Bool = false, isLenient: Bool = false
   ) {
+    self.room = room
+    shift = room.shift(inMusic: isLenient)
     self.own = own
     self.profile = profile
     self.nearest = nearest
-    strictness = isLenient ? -0.2 : followsOther ? 0.05 : 0
+    self.isLenient = isLenient
+    strictness = followsOther ? 0.03 : 0
   }
 
   /// How alike a stretch has to be to be the user. Measured with ten recordings of a person: against the mean of their voice, 2 of 1000 pieces
-  /// came below 0.54 at 1.5 seconds, 0.39 at one, 0.32 at 0.8, 0.29 at 0.6 and 0.23 at half a second. Of other voices 95 of 100 stay below
-  /// 0.41 from 1.5 seconds on, and two out of three below these limits at 0.6. On the lenient side, because a word of the user's that gets
-  /// lost is worse than one of somebody else's that gets in.
-  static func limit(for seconds: Double) -> Float {
+  /// came below 0.54 at 1.5 seconds, 0.39 at one, 0.32 at 0.8, 0.29 at 0.6 and 0.23 at half a second. Of 43 other voices against that person's
+  /// (`VoiceLab`) none passes from 1.5 seconds on, and one in ten at 0.8.
+  ///
+  /// With music in the room it had been 0.2 lower, and every second stranger passed, the family at the next table as well. Voices do sound less
+  /// like themselves then, but strangers do so too: at these limits 5 of 100 pass, and 1 or 2 of 100 pieces of the user's are lost.
+  static func limit(for seconds: Double, inMusic: Bool = false) -> Float {
     switch seconds {
-    case 1.5...: 0.46
-    case 1.1...: 0.4
-    case 0.95...: 0.37
-    case 0.75...: 0.31
-    case 0.58...: 0.27
-    case 0.5...: 0.25
+    case 1.5...: inMusic ? 0.37 : 0.46
+    case 1.1...: inMusic ? 0.35 : 0.42
+    case 0.95...: inMusic ? 0.33 : 0.39
+    case 0.75...: inMusic ? 0.3 : 0.35
+    case 0.58...: inMusic ? 0.27 : 0.3
+    case 0.5...: 0.26
     default: 0.2
     }
+  }
+  private let isLenient: Bool
+  /// The same for the whole sentence, or words would come and go.
+  private let shift: Float
+  private func limit(for stretch: Stretch) -> Float {
+    Self.limit(for: stretch.seconds, inMusic: isLenient) + strictness
+      + shift * (stretch.seconds < 0.75 ? 0.5 : 1)
   }
   /// Right after somebody else, it takes more to be the user.
   private let strictness: Float
@@ -127,6 +140,15 @@ actor VoiceJudge {
       }
     }
     return result
+  }
+
+  /// The first 0.8 seconds of what's being said. A stretch is over after 1.6 seconds or with a pause, and nobody wants to wait that long to be noticed.
+  static func beginning(_ levels: [Float], above limit: Float, offset: Int) -> Stretch? {
+    guard let start = levels.firstIndex(where: { $0 > limit }), levels.count - start >= shortest
+    else { return nil }
+    let said = levels[start..<start + shortest]
+    return said.count(where: { $0 > limit }) >= shortest * 3 / 5
+      ? at(start, start + shortest, offset) : nil
   }
 
   private static func at(_ start: Int, _ end: Int, _ offset: Int) -> Stretch {
@@ -252,7 +274,10 @@ actor VoiceJudge {
       print(of: first, in: audio, offset: offset) { await self.keep($0, of: first) }
     }
     guard let print = prints[first] else { return nil }
-    if let profile { return OwnVoice.likeness(print, profile) > 0.36 }
+    if let profile {
+      let likeness = OwnVoice.likeness(print, profile)
+      return likeness > 0.36 + shift / 2 && !room.isOther(print, likeness: likeness)
+    }
     return await nearest.likeness(print).map { $0 > 0.33 }
   }
 
@@ -266,14 +291,27 @@ actor VoiceJudge {
       guard from >= 0, let piece = Self.piece(of: audio, from, to) else { continue }
       pending[stretch] = Task { [own] in
         let print = try? await own.print(of: piece)
-        self.note(stretch, print.map { OwnVoice.likeness($0, profile) } ?? 1)
+        await self.note(stretch, print, profile)
       }
     }
   }
 
-  private func note(_ stretch: Stretch, _ value: Float) {
-    likeness[stretch] = value
-    pending[stretch] = nil
+  private func note(_ stretch: Stretch, _ print: [Float]?, _ profile: [Float]) async {
+    defer { pending[stretch] = nil }
+    guard let print else { return likeness[stretch] = 1 }
+    let value = OwnVoice.likeness(print, profile)
+    // How they sound here and now, with this room and this music, says more than how they sounded when they taught it. Only what's certainly them
+    // teaches that, so nobody else can sneak in.
+    let today = await nearest.likeness(print).map { $0 - 0.08 } ?? 0
+    likeness[stretch] = max(value, min(today, value + 0.12))
+    voices[stretch] = print
+    guard stretch.seconds >= 1.1 else { return }
+    if value >= limit(for: stretch) + 0.08 {
+      await nearest.learn(print, at: 0)
+      room.hearUser(value, inMusic: isLenient)
+    } else if value < limit(for: stretch) - 0.06 {
+      room.hearOther(print)
+    }
   }
 
   /// Waits for what's still being looked at, but never long.
@@ -295,8 +333,14 @@ actor VoiceJudge {
   ///
   /// Only of the stretches there are now. While somebody goes on speaking, the last one gets longer, and what was said about the shorter one
   /// no longer counts.
-  func others(among stretches: [Stretch], in audio: [Float], offset: Int) -> Set<Stretch> {
+  ///
+  /// What nobody has looked at yet is whose it was when it was a little shorter. As long as they go on (`isOver`), it also belongs to whoever has just been
+  /// speaking: or the words of somebody else come and go with every reading.
+  func others(among stretches: [Stretch], in audio: [Float], offset: Int, isOver: Bool = true)
+    -> Set<Stretch>
+  {
     let known = stretches.filter { likeness[$0] != nil }
+    isOpen = known.count < stretches.count
     var result: Set<Stretch> = []
     for stretch in known where isOther(stretch) {
       let touchesUser = known.contains { other in
@@ -315,13 +359,71 @@ actor VoiceJudge {
       look(at: halves, in: audio, offset: offset)
       for half in halves where likeness[half] != nil && isOther(half) { result.insert(half) }
     }
+    for (index, stretch) in stretches.enumerated() where likeness[stretch] == nil {
+      if let before = shorter(than: stretch) {
+        if isOther(before) { result.insert(stretch) }
+      } else if !isOver, index > 0, result.contains(stretches[index - 1]),
+        stretch.start - stretches[index - 1].end < 8000
+      {
+        result.insert(stretch)
+      }
+    }
     return result
+  }
+
+  /// The one that was looked at and is mostly the same.
+  private func shorter(than stretch: Stretch) -> Stretch? {
+    func shared(_ other: Stretch) -> Int {
+      min(other.end, stretch.end) - max(other.start, stretch.start)
+    }
+    guard let nearest = likeness.keys.max(by: { shared($0) < shared($1) }) else { return nil }
+    return Double(shared(nearest)) > 0.6 * Double(stretch.end - stretch.start) ? nearest : nil
+  }
+
+  /// Something was long enough to tell who it is.
+  var hasLooked: Bool { !likeness.isEmpty }
+  /// The last time somebody asked, there was something in it that nobody had looked at yet.
+  private(set) var isOpen = false
+  /// The last one who could be told apart was somebody else.
+  var endsWithOther: Bool {
+    guard profile != nil, let last = likeness.keys.max(by: { $0.end < $1.end }) else {
+      return false
+    }
+    return isOther(last)
   }
 
   private var halfKeys: Set<Stretch> = []
   private func isHalf(_ stretch: Stretch) -> Bool { halfKeys.contains(stretch) }
   private func isOther(_ stretch: Stretch) -> Bool {
-    likeness[stretch].map { $0 < Self.limit(for: stretch.seconds) + strictness } ?? false
+    guard let likeness = likeness[stretch] else { return false }
+    return likeness < limit(for: stretch)
+      || voices[stretch].map { room.isOther($0, likeness: likeness) } ?? false
+  }
+
+  /// The last thing that was said isn't clearly a stranger's.
+  var mayBeUser: Bool {
+    guard let last = likeness.keys.max(by: { $0.end < $1.end }) else { return true }
+    return likeness[last, default: 1] >= limit(for: last) - 0.16
+  }
+
+  /// Whether what's left is certainly the user. Then it counts over a loud song as well, and without the app's name.
+  /// `beginning` says it until there's more.
+  func speaker(among stretches: [Stretch], without others: Set<Stretch>, beginning: Stretch? = nil)
+    -> TranscriptUpdate.Speaker
+  {
+    guard profile != nil else { return .unknown }
+    var theirs = stretches.filter { !others.contains($0) && likeness[$0] != nil }
+    if theirs.isEmpty, others.isEmpty, let beginning, !isOther(beginning) { theirs = [beginning] }
+    if theirs.contains(where: isCertainly) { return .user }
+    return theirs.contains { $0.seconds >= 0.58 && likeness[$0] != nil } ? .likely : .unsure
+  }
+  private func isCertainly(_ stretch: Stretch) -> Bool {
+    stretch.seconds >= 0.58 && likeness[stretch, default: 0] >= limit(for: stretch) + 0.07
+  }
+
+  /// Those that are certainly the user's.
+  func theirs(among stretches: [Stretch], without others: Set<Stretch>) -> [Stretch] {
+    stretches.filter { !others.contains($0) && isCertainly($0) }
   }
 
   /// Somebody else is speaking right now, and has been for a while.
@@ -330,6 +432,6 @@ actor VoiceJudge {
       let value = likeness[last],
       last.seconds >= 1.5
     else { return false }
-    return value < Self.limit(for: last.seconds) + strictness - 0.04
+    return value < limit(for: last) - 0.04
   }
 }

@@ -223,7 +223,8 @@ struct MoveGrammar {
   // MARK: Searching
 
   private static let searchVerbs: [[String]] = [
-    ["search", "for"], ["look", "for"], ["look", "up"], ["find"], ["search"], ["suche", "nach"],
+    ["search", "for"], ["search", "up"], ["look", "for"], ["look", "up"], ["pull", "up"], ["find"],
+    ["search"], ["suche", "nach"],
     ["such", "nach"], ["suche"], ["such"], ["finde"],
   ]
   private static let sites: Set<String> = [

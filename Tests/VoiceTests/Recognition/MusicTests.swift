@@ -244,10 +244,13 @@ import WingsuitMocks
       count.withLock { $0 += 1 }
       _ = output.withLock { $0?.yield(.speechStarted(at: .now())) }
     }
-    func say(_ text: String, isFinal: Bool = true) {
-      let update = TranscriptUpdate(
+    func say(
+      _ text: String, isFinal: Bool = true, by speaker: TranscriptUpdate.Speaker = .unknown
+    ) {
+      var update = TranscriptUpdate(
         utterance: count.withLock { $0 }, stableText: text, volatileText: "", isFinal: isFinal,
         at: .now())
+      update.speaker = speaker
       _ = output.withLock { $0?.yield(.transcript(update)) }
     }
   }
@@ -296,6 +299,23 @@ import WingsuitMocks
     engine.begin()
     engine.say("Kaido, turn it down")
     await mac.wait("by name") { heard.value.last == "Kaido, turn it down" }
+    // And so does a voice it has been taught, without the name.
+    await mac.wait("loud again") { mac.now > 0.995 && mac.guardian.isDeaf }
+    try await Task.sleep(for: .milliseconds(50))
+    engine.begin()
+    engine.say("who will carry me home", by: .unsure)
+    engine.begin()
+    engine.say("the river is calling", by: .likely)
+    engine.begin()
+    engine.say("skip this one", by: .user)
+    await mac.wait("by voice") { heard.value.last == "skip this one" }
+    #expect(heard.value.filter { $0.contains("home") || $0.contains("river") }.isEmpty)
+    // Not beyond doubt, but it sounds like an order.
+    await mac.wait("loud once more") { mac.now > 0.995 && mac.guardian.isDeaf }
+    try await Task.sleep(for: .milliseconds(50))
+    engine.begin()
+    engine.say("turn it up again", by: .likely)
+    await mac.wait("an order") { heard.value.last == "turn it up again" }
     await voice.stopListening()
     listening.cancel()
     mac.close()

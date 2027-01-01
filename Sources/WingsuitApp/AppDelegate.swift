@@ -108,7 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     coordinator.photograph = { await ScreenPhoto.take() }
     let polisher = TextPolisher(parts)
     coordinator.polish = { try await polisher.polish($0) }
+    let names = NameChecker(parts)
+    coordinator.lookUp = { try await names.names(for: $0, in: $1) }
     self.coordinator = coordinator
+    Task.detached(priority: .utility) { Browsers.look() }
     LaunchTrace.reached("engine, chat and coordinator")
     practice.onStart = { [weak windows] in windows?.hideBar() }
     practice.onProven = { [weak coordinator] in coordinator?.accessChanged() }

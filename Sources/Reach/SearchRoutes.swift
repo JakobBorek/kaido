@@ -164,16 +164,6 @@ enum SearchRoute: Hashable, Sendable {
     return .ask
   }
 
-  static func isBrowser(_ bundleID: String) -> Bool {
-    browsers.contains { bundleID.hasPrefix($0) }
-  }
-
-  private static let browsers = [
-    "com.apple.Safari", "com.google.Chrome", "org.mozilla.", "com.microsoft.edgemac", "com.brave.",
-    "company.thebrowser.", "com.operasoftware.", "com.vivaldi.", "org.chromium.", "com.kagi.",
-    "app.zen-browser", "com.duckduckgo.",
-  ]
-
   /// The keys these apps have for searching everything in them, not only the page that's open.
   private static let shortcuts: [String: (String, enters: Bool)] = [
     "com.apple.mail": ("alt+super+f", true), "com.apple.Notes": ("alt+super+f", true),

@@ -32,6 +32,30 @@ import WingsuitMocks
   ])
   func asksToHaveItDone(_ text: String) { #expect(!Wording.asksToBeShown(text)) }
 
+  /// The name of a creator was written down by ear, and it asks back instead of searching for it.
+  @Test(arguments: [
+    "Which garden video do you mean: a channel, a title, or should I search YouTube for “garden” and sort by date?",
+    "I'm still not sure what you want, so I've stopped. The page shows results for “blue lamp”.",
+    "I'm not sure what “with a SHI” means here. Could you say what you mean, for example a filter?",
+    "I'm not sure what you want me to add to “garden.” Should I put a word into the search?",
+    "I haven't changed anything. Could you tell me what “Was it there?” refers to?",
+    "Ich bin nicht sicher, was du meinst.",
+  ])
+  func itAsksBack(_ said: String) { #expect(Wording.doesNotUnderstand(said)) }
+
+  @Test(arguments: [
+    "Your flight leaves at 06:55.", "The song is playing.",
+    "I'm not sure when the shop closes today, the page doesn't say.",
+    "Which file is newer? The one from Tuesday.", "Der Film beginnt um acht.",
+  ])
+  func itAnswers(_ said: String) { #expect(!Wording.doesNotUnderstand(said)) }
+
+  @Test func puttingItRight() {
+    #expect(Wording.putsRight("No, garden shit") && Wording.putsRight("I said Gardenshi"))
+    #expect(Wording.putsRight("Garden shit is the name of the channel"))
+    #expect(!Wording.putsRight("Now open Safari") && !Wording.putsRight("Notes should be short"))
+  }
+
   @Test(arguments: [
     "stop", "Stop!", "stop it", "please stop", "Never mind.", "cancel that", "Stopp!", "para",
     "arrête", "stop, please",

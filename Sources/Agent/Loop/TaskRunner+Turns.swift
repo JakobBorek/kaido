@@ -325,6 +325,11 @@ extension TaskRunner {
     turn.content += draft.said.map { .instruction($0.text) }
 
     var notes = draft.notes
+    for message in draft.said {
+      if let note = NamesByEar.note(for: message.text, byEar, page: list?.snapshot.url) {
+        notes.append(note)
+      }
+    }
     if self.turn == 0 {
       // The menu bar's clock may be hidden, and no model knows the date.
       notes.append("it is \(Self.clockText(Date()))")
@@ -453,10 +458,15 @@ extension TaskRunner {
     status = StatusWords.next(after: history.last, request: self.request)
     reply = Task { await read(stream, attempt: attempt) }
     waitingNote?.cancel()
-    waitingNote = Task { [clock, tuning] in
+    waitingNote = Task { [clock, tuning, internet = dependencies.internet] in
       do { try await clock.sleep(tuning.slowAnswer) } catch { return }
       guard sent?.attempt == attempt, sent?.firstEventAt == nil else { return }
-      setStatus("The model takes its time, still waiting")
+      let isSlow = needsInternet ? await internet.isSlow() : false
+      guard !Task.isCancelled, sent?.attempt == attempt, sent?.firstEventAt == nil else { return }
+      setStatus(
+        isSlow
+          ? "Your internet is very slow right now, still waiting"
+          : "The model takes its time, still waiting")
     }
     updateExposure()
     environment.overlay.send { $0.setMode(.idle) }

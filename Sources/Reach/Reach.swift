@@ -768,7 +768,7 @@ public final class Reach: DirectMoving {
     if let place, !place.isEmpty {
       // The app when it's there, else the website of the same name.
       if let app = apps.resolve(place), app.confidence >= 0.9, let id = app.bundleID,
-        !SearchRoute.isBrowser(id)
+        !Browsers.isOne(id)
       {
         switch SearchRoute.app(id, for: words) {
         case .link(let url, let owner?): try await open(url, with: owner)
@@ -793,7 +793,7 @@ public final class Reach: DirectMoving {
         try await open(url, with: Self.browser(front))
         return done
       }
-      if apps.resolve(place).flatMap(\.bundleID).map(SearchRoute.isBrowser) == true {
+      if apps.resolve(place).flatMap(\.bundleID).map(Browsers.isOne) == true {
         try await open(google(words), with: apps.resolve(place)?.bundleID)
         return done
       }
@@ -804,7 +804,7 @@ public final class Reach: DirectMoving {
       try await open(google(words), with: nil)
       return done
     }
-    if SearchRoute.isBrowser(id) {
+    if Browsers.isOne(id) {
       let page = try? await reader.snapshot(AXSnapshotOptions(maxElements: 30)).url
       let url = page.flatMap { SearchRoute.site(at: $0, for: words) } ?? google(words)
       try await open(url, with: id)
@@ -830,7 +830,7 @@ public final class Reach: DirectMoving {
   }
 
   private static func browser(_ front: NSRunningApplication?) -> String? {
-    guard let id = front?.bundleIdentifier, SearchRoute.isBrowser(id) else { return nil }
+    guard let id = front?.bundleIdentifier, Browsers.isOne(id) else { return nil }
     return id
   }
 

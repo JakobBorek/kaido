@@ -420,7 +420,7 @@ extension TaskRunner {
     guard let tool = environment.tools[wanted.toolName] else {
       throw ActionStop.failed("\(wanted.toolName) isn't available here.")
     }
-    let (action, command) = try await named(wanted)
+    let (action, command) = try await named(withWholeName(wanted))
     guard Self.needsHands(action, tool.definition.access) else {
       let target = ActionTarget(app: app)
       _ = try await clear(action, input: nil, target: target, call)

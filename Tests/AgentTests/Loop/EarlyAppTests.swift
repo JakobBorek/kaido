@@ -187,6 +187,26 @@ import WingsuitMocks
     #expect(rig.accessibility.actions.value.isEmpty)
   }
 
+  /// Nothing is called "Maskinada", so searching for it finds nothing. The model knows that it's "Mas Que Nada".
+  @Test func aNameWrittenDownByEarIsForTheModel() async throws {
+    let provider = StagedProvider()
+    let (rig, moves) = rig(provider, ["Spotify"])
+    rig.instant.commands.value["play maskinada"] = InstantParse(
+      command: .direct(.play("Maskinada", app: nil)))
+    var update = TranscriptUpdate(
+      utterance: 1, stableText: "Play Maskinada", isFinal: true, at: rig.clock.now())
+    update.byEar = [WordsByEar("Maskinada", again: ["Mask nada"])]
+    rig.voice.send(.transcript(update))
+    let first = await provider.next()
+    #expect(first.request.instructions == ["Play Maskinada"] && moves.made.value.isEmpty)
+    #expect(first.request.context.contains("“Maskinada” (by itself: “Mask nada”)"))
+    first.call(.direct(.play("Mas Que Nada", app: nil)))
+    first.finish()
+    await rig.wait("the song") {
+      rig.tools["media"]?.runs.value == [.direct(.play("Mas Que Nada", app: nil))]
+    }
+  }
+
   @Test func aPauseWithinAQuickCommandChangesNothing() async throws {
     let provider = StagedProvider()
     let (rig, _) = rig(provider, [])

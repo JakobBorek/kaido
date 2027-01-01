@@ -58,6 +58,11 @@ struct Ordered: Sendable {
     let news = parts.events.subscribe()
     let listener = _Concurrency.Task {
       for await event in news {
+        if Spoken.setting("LOUD") == "1", let start = began.value {
+          print(
+            "TRACE" + String(format: "%+7.2f ", (.now() - start).seconds - heard.spoken.end)
+              + "\(event)".prefix(230))
+        }
         if case .actionStarted(let id, let record) = event {
           let isOpening = record.toolName == "instant" && record.summary.hasPrefix("Opening")
           notes.update { $0.append((.now(), isOpening ? .opening(id) : .action(id))) }
@@ -151,6 +156,7 @@ private struct Replay: SpeechEngine {
           let wait = due - .now()
           if wait > .zero { try? await Task.sleep(for: wait) }
           switch event {
+          case .stopOverheard: output.yield(.stopOverheard)
           case .speechStarted(let time): output.yield(.speechStarted(at: moved(time)))
           case .speechEnded(let time): output.yield(.speechEnded(at: moved(time)))
           case .transcript(var update):

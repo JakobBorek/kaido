@@ -202,8 +202,8 @@ enum Wording {
 
   /// Nothing but an order to stop. "Stop the music" is a request, not this.
   static func isStop(_ text: String) -> Bool {
-    let words = droppingCourtesy(normalized(text))
-    return stopPhrases.contains(words) || callsStop(text)
+    if let stop = StopWish.find(in: text) { return OrderWords.start(in: stop.rest) == nil }
+    return stopPhrases.contains(droppingCourtesy(normalized(text))) || callsStop(text)
   }
 
   /// "Kaido, stop." with somebody else's words around it. The name and the order right beside each other, and nothing behind them that they could
@@ -290,6 +290,42 @@ enum Wording {
       "nachgeschaut", "geöffnet", "geprüft", "gelesen", "gesucht", "angezeigt",
     ].contains { contains(words, $0) } && !contains(words, "yes") && !contains(words, "no")
       && !contains(words, "ja") && !contains(words, "nein")
+  }
+
+  /// "I'm not sure what you mean by garden", "could you say what you want?" It was a name, and names have to be searched for, not explained.
+  static func doesNotUnderstand(_ said: String) -> Bool {
+    let words = " " + normalized(said) + " "
+    if [
+      "not sure what you", "not sure which", "not sure who you", "not sure what that",
+      "not sure what this", "not sure i understand", "not sure i understood", "don't know what you",
+      "do not know what you", "don't know which", "don't understand", "didn't understand",
+      "didn't catch", "did not catch", "what do you mean", "what you mean", "what you meant",
+      "do you mean", "did you mean", "could you say", "could you tell me", "can you tell me",
+      "could you clarify", "can you clarify", "please clarify", "to clarify", "could you repeat",
+      "could you rephrase", "what would you like", "what you want", "what you'd like",
+      "tell me what", "tell me which", "tell me who", "let me know what", "let me know which",
+      "if you meant", "if you mean", "doesn't make sense", "what should i", "refers to",
+      "is unclear", "isn't clear", "not clear what", "nicht sicher was", "weiß nicht was du",
+      "was meinst du", "was du meinst", "meinst du", "nicht verstanden", "verstehe nicht",
+      "verstehe ich nicht", "kannst du mir sagen", "kannst du sagen", "was genau", "ist unklar",
+      "wenn du etwas anderes", "sag mir was", "sag mir welche",
+    ].contains(where: { words.contains(" " + $0) }) {
+      return true
+    }
+    return words.contains(#/ which (?:\S+ ){1,6}(?:do|did|should|would) (?:you|i) /#)
+      || words.contains(#/ not sure what (?:\S+ ){1,6}(?:means|is|refers) /#)
+      || words.contains(#/ welche[nrsm]? (?:\S+ ){1,6}(?:meinst|soll|möchtest|willst) /#)
+  }
+
+  /// "No, garden shit", "I said …", "… is the name of the creator": they're putting right what was done last.
+  static func putsRight(_ text: String) -> Bool {
+    let words = normalized(text)
+    return [
+      "no", "nope", "nah", "nein", "nee", "not that", "not this", "wrong", "that's wrong",
+      "that's not", "i said", "i meant", "i mean", "it's called", "the name is", "falsch",
+      "ich sagte", "ich meinte", "ich meine", "das ist falsch", "es heißt",
+    ].contains { words == $0 || words.hasPrefix($0 + " ") }
+      || words.contains(#/ (?:is|ist) (?:the|der) (?:name|creator|channel|singer|artist|song)/#)
   }
 
   /// "Which service do you mean?", "it's not clear which plan you're on": a question back.

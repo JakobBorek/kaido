@@ -313,6 +313,7 @@ struct SpeechBenchmark {
     var stable = ""
     for try await event in engine.transcribe(try await input.start()) {
       switch event {
+      case .stopOverheard: break
       case .speechStarted:
         started += 1
         stable = ""

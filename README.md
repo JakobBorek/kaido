@@ -12,7 +12,8 @@ shortcut brings it back.
 - **It's there with the word.** Say "open Spotify and play something calm", and Spotify opens while you're still talking. The dictation box opens
   with the word "dictate", and "Kaido, mute" turns the microphone red right away.
 - **It listens to you, all of it.** Teach it your voice, and it can tell you from others in the room, in dictation too. Pause to think as often as you like:
-  one instruction stays one. "Click on that one" is where your mouse is. "Kaido, stop" and "go on" mean just that.
+  one instruction stays one. "Click on that one" is where your mouse is. "Stop" and "go on" mean just that, also over a loud song.
+- **It looks names up.** Creators, songs and words of other languages are written down by ear and then searched for. No "What do you mean by that?"
 - **Sees every window.** What's on another desktop, behind other windows or minimized is looked up in a tenth of a second, and nothing on your screen
   moves. "How much usage do I have left in my plan?" gets an answer, not a question.
 - **Software, built while you do something else.** "Build me a website for my bakery." Kaido makes a plan and gives the pieces to Codex and Claude Code, on
@@ -85,7 +86,8 @@ chose. What a window or a file is called, and the picture of a window that isn't
 a document or your calendar only when you ask about it. In the background it never looks into password managers or private browser windows. Where
 your mouse is and what you've selected goes along when you say "this" or "that one". With the AI on your Mac all of that stays on it. When you order software, your order and the project's files go to Codex (OpenAI) and Claude
 Code (Anthropic), the way they always do when you use them. Messages to your phone go through Telegram, if you've connected it, and so do the pictures
-of your screen that come with them. Speech becomes text on your Mac. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you
+of your screen that come with them. Speech becomes text on your Mac, and what you dictate stays on it. If you switch on
+"Look up names and foreign words", a dictated sentence with a word in it that Kaido doesn't know goes to your provider. Your key is in the macOS Keychain, and your ChatGPT sign-in in a file only you
 can read. So are your earlier tasks and the names of the buttons that stood behind the tabs of an app: only what fits goes along with a request, and
 Settings, Teach has a switch for it. Once a day Kaido asks its website whether there's a new version, which you can switch off. There's no account and
 no tracking.

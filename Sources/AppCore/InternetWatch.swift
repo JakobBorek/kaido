@@ -26,4 +26,18 @@ public final class InternetWatch: InternetWatching {
 
   public var isThere: Bool { state.withLock { $0 } }
   public func changes() -> AsyncStream<Bool> { feed.subscribe() }
+
+  /// Asks for the little page with which Apple's own devices find out whether there's internet.
+  public func isSlow() async -> Bool {
+    guard let page = URL(string: "https://www.apple.com/library/test/success.html") else {
+      return false
+    }
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let request = URLRequest(
+      url: page, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 2)
+    let start = ContinuousClock.now
+    guard (try? await session.data(for: request)) != nil else { return true }
+    return ContinuousClock.now - start > .milliseconds(1300)
+  }
 }
